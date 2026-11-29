@@ -1,8 +1,9 @@
 Dynamic diffraction (Bloch wave)
 ================================
 
-pyEMAPS simulates dynamic diffraction with the Bloch wave method, so this guide also calls it
-the Bloch simulation.
+pyEMAPS simulates electron dynamical diffraction using the Bloch wave method
+(also known as the Bloch simulation). Here is an example script for the Bloch simulation
+of silicon.
 
 .. code-block:: python
 
@@ -20,21 +21,22 @@ the Bloch simulation.
             showBloch(images)                 # grey scale
             showBloch(images, bColor=True)    # with a color map
 
-:py:meth:`~pyemaps.crystals.Crystal.generateBloch` runs a Bloch wave simulation, here with 20
-sampling points along the disk radius instead of the default 8. For all its controls and
-parameters, see :py:meth:`~pyemaps.crystals.Crystal.generateBloch`.
+:py:meth:`~pyemaps.crystals.Crystal.generateBloch` performs a Bloch wave simulation.
+In this example, the number of sampling points along the disk radius is set to 20,
+compared with the default value of 8. For a complete description of the available options
+and parameters, see :py:meth:`~pyemaps.crystals.Crystal.generateBloch`.
 
-It returns the images as a :py:class:`BImgList <pyemaps.ddiffs.BlochImgs>`, and
+The function returns the simulated images as a :py:class:`BImgList <pyemaps.ddiffs.BlochImgs>`, and
 :py:func:`~pyemaps.display.showBloch`, from the :py:mod:`display module <pyemaps.display>`,
-shows them.
+shows the images.
 
 .. note::
 
-   *generateBloch* can make images at a range of sample thicknesses (*sample_thickness*), and
-   save them in a raw image file (*bSave*). Third-party tools such as
+   *generateBloch* can generate diffraction patterns over a range of sample thicknesses (*sample_thickness*), and
+   save the resulting images in a raw image file by setting *bSave* to True. Third-party tools such as
    `ImageJ <https://imagej.net/ij/>`_ and
    `DigitalMicrograph <https://www.gatan.com/products/tem-analysis/gatan-microscopy-suite-software>`_
-   can import the file. See :doc:`third_party`.
+   can import the file for further visualization and analysis. For details, see :doc:`third_party`.
 
 .. note::
 
@@ -45,11 +47,11 @@ shows them.
 
 See :doc:`crystals` for the built-in crystals you can simulate.
 
-Displaying a series of images
------------------------------
+Simulating a series of CBED patterns
+------------------------------------
 
-This example makes Bloch images of Silicon at six sample thicknesses and shows them as a
-table:
+This example simulates CBED patterns of Silicon at six sample thicknesses
+and shows them in an animated image below:
 
 * zone axis (1, 1, 1)
 * accelerating voltage 100 kV

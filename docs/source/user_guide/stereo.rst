@@ -1,13 +1,15 @@
 Stereodiagrams
 ==============
 
-:py:meth:`~pyemaps.crystals.Crystal.generateStereo` calculates a crystal's stereodiagram: the
-projected poles, each a dictionary with its center, radius and Miller indices.
+:py:meth:`~pyemaps.crystals.Crystal.generateStereo` calculates a crystal's stereodiagram by
+determining the projected positions (poles) of crystallographic directions. Each pole is
+represented by a dictionary containing its center coordinates, radius, and Miller indices.
 :py:func:`~pyemaps.display.showStereo`, from the :py:mod:`display module <pyemaps.display>`,
 draws a list of stereodiagrams.
 
-This example makes Silicon stereodiagrams at six zone axes, in parallel processes, and shows
-them as a table. The animation below shows the six, one after another:
+This example demonstrates Silicon stereodiagrams at six zone axes orientations,
+calculated in parallel processes, and shows the resulting images in a table. The animation
+below shows the six stereodiagrams, one after another:
 
 .. code-block:: python
 
