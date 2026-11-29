@@ -16,8 +16,17 @@ the way the atom site table does, as in most published structures with hydrogen 
 
 pyEMAPS 2.3.0 gave atoms other atoms' values for all three.
 
+Two more write their symmetry operators in a style pyEMAPS 2.9 couldn't match to its space
+group database, upper case with an explicit `+` (`+X,+Y,+Z`, `1/2-X,1/2+Y,1/2-Z`). The same
+script checks that each now loads with the right space group setting:
+
+| File | Structure | Space group |
+|---|---|---|
+| `2310002.cif` | α-glycine, C2 H5 N O2 (Acta Cryst. A, 2012) | P 1 21/n 1 (14, setting 2) |
+| `7105574.cif` | paracetamol form II, C8 H9 N O2 (Chem. Commun., 2010) | P b c a (61, setting 1) |
+
 ## Source and license
 
 From the Crystallography Open Database (COD), <https://www.crystallography.net/cod/>, entries
-2200018, 2200017 and 4000009, unchanged. COD: "All data in the COD and the database itself are
+2200018, 2200017, 4000009, 2310002 and 7105574, unchanged. COD: "All data in the COD and the database itself are
 dedicated to the public domain and licensed under the CC0 License."

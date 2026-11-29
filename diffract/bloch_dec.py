@@ -184,9 +184,14 @@ def add_bloch(target):
         if ret == 2:
             raise BlochError('Predefined Bloch computation resource limit reached')
 
+        if ret == -200:
+            raise BlochError('Too many beams to diagonalize for this crystal and zone (the limit '
+                             'is 1500): lower omega, or gmax or the excitation error limits in '
+                             'em_controls, and retry')
+
         if ret != 0:
             raise BlochError('Error computing dynamic diffraction')
-        
+
         nsampling = bloch.get_nsampling()
         sampling_points = farray(np.zeros((2, nsampling)), dtype=int)
         sampling_points, ret = bloch.get_samplingpoints(sampling_points)

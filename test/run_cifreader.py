@@ -299,6 +299,83 @@ def c_single_atom():
     return 'one atom written without loop_'
 
 
+def symop_cif(itnum, ops):
+    '''CIF text with a space group number and these symmetry operators, one atom.'''
+    return ('data_s\n_cell_length_a 5.1\n_cell_length_b 11.9\n_cell_length_c 5.5\n'
+            '_cell_angle_alpha 90\n_cell_angle_beta 111.7\n_cell_angle_gamma 90\n'
+            f'_symmetry_Int_Tables_number {itnum}\n'
+            'loop_\n_space_group_symop_id\n_space_group_symop_operation_xyz\n' +
+            ''.join(f"{i} '{op}'\n" for i, op in enumerate(ops, 1)) +
+            'loop_\n_atom_site_label\n_atom_site_fract_x\n_atom_site_fract_y\n'
+            '_atom_site_fract_z\nC1 0.1 0.2 0.3\n')
+
+
+def c_symop_parse():
+    from pyemaps.fileutils import _parseSymop
+    ref = _parseSymop('-x+1/2,y+1/2,-z+1/2')
+    assert ref == (((-1, 0, 0), (0, 1, 0), (0, 0, -1)), (0.5, 0.5, 0.5)), ref
+    for op in ("1/2-X,1/2+Y,1/2-Z", "'+1/2 - x, y+0.5, -z+1/2'", "-x-1/2, y-1/2, -z+3/2",
+               "y+1/2-x+0-y, 1/2+y, -z+1/2"):
+        got = _parseSymop(op)
+        assert got is not None and got[0] == ref[0], (op, got)
+        assert all(abs(a - b) % 1.0 < 1e-9 for a, b in zip(got[1], ref[1])), (op, got)
+    hexop = _parseSymop('-x+y,-x,z+1/3')
+    assert hexop == (((-1, 1, 0), (-1, 0, 0), (0, 0, 1)), (0.0, 0.0, 1 / 3)), hexop
+    assert _parseSymop('x,-z,-y+1/2,') is not None              # a trailing comma is ignored
+    for bad in ('x,y', 'x,y,z,w', 'x,y,q', 'x,,z', 'x,y,1/0', 'x,y,1.5z'):
+        assert _parseSymop(bad) is None, bad
+    return 'case, spaces, quotes, +, term order, fractions, decimals, hexagonal, invalid refused'
+
+
+def c_symop_match():
+    '''The operators pick the setting of P21/c (No. 14) however they're written.'''
+    p21n = ['x,y,z', '-x+1/2,y+1/2,-z+1/2', '-x,-y,-z', 'x+1/2,-y+1/2,z+1/2']
+    cases = {
+        'lowercase': (p21n, 2),
+        'uppercase, explicit + (glycine, COD 2310002)':
+            (['+X,+Y,+Z', '1/2-X,1/2+Y,1/2-Z', '-X,-Y,-Z', '1/2+X,1/2-Y,1/2+Z'], 2),
+        'other lattice translations (paracetamol, COD 2104364)':
+            (['x, y, z', '-x+1/2, y+1/2, -z+1/2', '-x, -y, -z', 'x-1/2, -y-1/2, z-1/2'], 2),
+        'decimals and spaces':
+            (['x,y,z', '0.5 - x, 0.5 + y, 0.5 - z', '-x,-y,-z', 'x+0.5,-y+0.5,z+0.5'], 2),
+        'P21/c stays setting 1':
+            (['x,y,z', '-x,y+1/2,-z+1/2', '-x,-y,-z', 'x,-y+1/2,z+1/2'], 1),
+        'P21/a stays setting 3':
+            (['x,y,z', '-x+1/2,y+1/2,-z', '-x,-y,-z', 'x+1/2,-y+1/2,z'], 3),
+    }
+    for name, (ops, setting) in cases.items():
+        _, data, _ = load(symop_cif(14, ops))
+        got = (data['spg']['number'], data['spg']['setting'])
+        assert got == (14, setting), f'{name}: {got}, expected (14, {setting})'
+    # C2/c listing the 2-fold only with the C-centering translation added
+    c2c = ['x,y,z', 'x+1/2,y+1/2,z', '-x+1/2,y+1/2,-z+1/2', '-x,-y,-z',
+           '-x+1/2,-y+1/2,-z', 'x,-y,z+1/2', 'x+1/2,-y+1/2,z+1/2']
+    _, data, _ = load(symop_cif(15, c2c))
+    got = (data['spg']['number'], data['spg']['setting'])
+    assert got == (15, 1), f'C2/c with a centered operator: {got}'
+    return f'{len(cases) + 1} ways of writing the operators, each gives its own setting'
+
+
+def c_symop_cod():
+    '''Real COD structures whose symmetry operators pyEMAPS 2.9 couldn't match.'''
+    from pyemaps import Crystal
+    import io
+    from contextlib import redirect_stdout
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cifcases')
+    notes = []
+    for name, spg, natoms in (('2310002.cif', (14, 2), 10),     # glycine, P 1 21/n 1
+                              ('7105574.cif', (61, 1), 20)):    # paracetamol II, P b c a
+        with redirect_stdout(io.StringIO()):
+            cr = Crystal.from_cif(os.path.join(folder, name))
+        got = (cr.spg.number, cr.spg.setting)
+        assert got == spg and len(cr.atoms) == natoms, (name, got, len(cr.atoms))
+        notes.append(f'{name[:-4]} {spg[0]}/{spg[1]}')
+    return ', '.join(notes)
+
+
+SYMOP_CASES = ('2310002.cif', '7105574.cif')
+
+
 def c_real_cod():
     '''Real COD structures: every atom's displacement values, by its own label.'''
     import re
@@ -314,7 +391,7 @@ def c_real_cod():
         return v if isinstance(v, list) else [v]
 
     folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cifcases')
-    names = sorted(f for f in os.listdir(folder) if f.endswith('.cif'))
+    names = sorted(f for f in os.listdir(folder) if f.endswith('.cif') and f not in SYMOP_CASES)
     assert len(names) == 3, names
     notes = []
     for name in names:
@@ -358,7 +435,10 @@ def main():
                      ('anisotropic U matched to atoms by label', c_aniso_by_label),
                      ('anisotropic B matched to atoms by label', c_aniso_b),
                      ('a single atom written without loop_', c_single_atom),
-                     ('real COD structures: displacement parameters by label', c_real_cod)):
+                     ('real COD structures: displacement parameters by label', c_real_cod),
+                     ('symmetry operators parsed into rotation and translation', c_symop_parse),
+                     ('symmetry operators pick the setting however written', c_symop_match),
+                     ('real COD structures with uppercase symmetry operators', c_symop_cod)):
         check(name, fn)
     for name, ok, msg in RESULTS:
         print(f'{"PASS" if ok else "FAIL"}  {name}: {msg}')
