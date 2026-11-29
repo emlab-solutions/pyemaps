@@ -111,7 +111,10 @@ html_title = 'pyEMAPS'
 html_static_path = ['_static']
 html_css_files = ['fonts/fonts.css', 'custom.css']
 html_theme_options = {
-    'logo': {'text': 'pyEMAPS'},
+    # the icon, an electron diffraction pattern, also makes pyemaps.ico (the favicon); see
+    # _static/pyemaps-logo.svg
+    'logo': {'text': 'pyEMAPS', 'image_light': '_static/pyemaps-logo.svg',
+             'image_dark': '_static/pyemaps-logo.svg', 'alt_text': 'pyEMAPS - Home'},
     'navbar_align': 'left',
     'header_links_before_dropdown': 6,
     'show_toc_level': 2,
