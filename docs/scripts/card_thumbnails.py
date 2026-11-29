@@ -101,13 +101,16 @@ def kinematic(sizes):
 
 
 def bloch(sizes):
-    """Silicon's Bloch-wave CBED pattern at [001], 1750 Å thick, in grey scale (showBloch's default)."""
-    from pyemaps import Crystal, EMC
+    """Silicon's Bloch-wave CBED pattern at [111], 1750 Å thick, in grey scale (showBloch's default):
+    the last frame of the Dynamic diffraction page's thickness animation (its example's controls,
+    with 40 sampling points), the sharpest of the series."""
+    from pyemaps import Crystal, EMC, SIMC
+    emc = EMC(zone=(1, 1, 1), vt=100, cl=1000, simc=SIMC(excitation=(0.3, 1.0), bmin=0.1))
     res = Crystal.from_builtin('Silicon').generateBloch(
-        sampling=20, sample_thickness=(1750, 1750, 100), em_controls=EMC())
+        sampling=40, em_controls=emc, sample_thickness=(1750, 1750, 100))
     image = np.asarray(res.blochList[0][1])
     for size, name in sizes:
-        show_image(image, size, name, cmap='gray', zoom=1.45, background='black')
+        show_image(image, size, name, cmap='gray', zoom=1.0, background='black')
 
 
 def stereo(sizes):
