@@ -24,7 +24,7 @@ def add_mxtal(target):
     def printXYZ( mx):
         """
         Print a crystal structure from :py:meth:`~pyemaps.crystals.Crystal.generateMxtal` in XYZ format. See
-        `XYZ format <https://wiki.jmol.org/index.php/File_formats/Formats/XYZ>`_.
+        `XYZ format <https://en.wikipedia.org/wiki/XYZ_file_format>`_.
 
         :param mx: the crystal structure.
         :type mx: :py:class:`~pyemaps.xtal.Xtal`, required
