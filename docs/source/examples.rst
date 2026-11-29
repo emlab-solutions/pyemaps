@@ -16,9 +16,12 @@ pyEMAPS also ships with Jupyter notebooks that walk through the samples step by 
 copies both. Files already in those folders aren't overwritten, so copying again keeps your
 changes. To read them with their results, without running anything, see the
 `notebooks folder <https://github.com/emlab-solutions/pyemaps/tree/main/notebooks>`_ on GitHub.
-The 4D-STEM indexing notebooks are also shown here with their results:
-:doc:`al_ediom.ipynb <notebooks/al_ediom>`, :doc:`al_orientmap.ipynb <notebooks/al_orientmap>`
-and :doc:`al_cu_phasemap.ipynb <notebooks/al_cu_phasemap>`.
+Six of them are also shown in these docs with their results:
+:doc:`probe.ipynb <notebooks/probe>` and :doc:`si_multislice.ipynb <notebooks/si_multislice>`
+for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
+:doc:`al_orientmap.ipynb <notebooks/al_orientmap>`,
+:doc:`al_cu_phasemap.ipynb <notebooks/al_cu_phasemap>` and :doc:`adf.ipynb <notebooks/adf>` for
+4D-STEM.
 
 .. container:: pe-gallery
 

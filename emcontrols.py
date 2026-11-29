@@ -8,8 +8,6 @@
 # combination with the separately licensed backend, emaps.
 
 """
-Microscope and simulation controls.
-
 This module defines two control classes: :py:class:`EMControl` for the microscope, sample
 and detector, and :py:class:`SIMControl` for the simulation. The simulation controls change
 less often, so an EMControl holds a SIMControl.
