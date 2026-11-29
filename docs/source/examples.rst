@@ -30,6 +30,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
       .. grid-item-card:: si_dif.py
          :img-top: _static/images/cards/kinematic.png
+         :img-alt: Kinematic diffraction pattern of silicon at [001], with Kikuchi lines
 
          Kinematic diffraction patterns for Silicon, varying one microscope control at a
          time: tilt, zone axis, deflection, high voltage or camera length.
@@ -39,6 +40,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
       .. grid-item-card:: si_bloch.py
          :img-top: _static/images/cards/bloch.png
+         :img-alt: Bloch-wave CBED pattern of silicon at [001]
 
          Dynamic (Bloch wave) CBED patterns for Silicon, in parallel processes.
 
@@ -46,6 +48,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
       .. grid-item-card:: si_stereo.py
          :img-top: _static/images/cards/stereo.png
+         :img-alt: Stereodiagram of silicon at [001]
 
          Indexed stereodiagrams for Silicon over a series of tilts and a series of zone
          axes.
@@ -54,11 +57,13 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
       .. grid-item-card:: powder.py
          :img-top: _static/images/cards/powder.png
+         :img-alt: Electron powder diffraction profile of silicon
 
          Electron powder diffraction profiles for Silicon and Diamond.
 
       .. grid-item-card:: si_constructor.py
          :img-top: _static/images/cards/crystal.png
+         :img-alt: Silicon supercell, atoms and bonds
 
          Builds a Silicon supercell and saves it as an *.xyz* file.
 
@@ -66,6 +71,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
       .. grid-item-card:: ronchigram.py
          :img-top: _static/images/cards/ronchigram.png
+         :img-alt: Ronchigram of an uncorrected lens
 
          Ronchigrams of a corrected probe, with astigmatism, and of an uncorrected one.
 
@@ -74,6 +80,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
       .. grid-item-card:: stem_probe.py
          :img-top: _static/images/cards/stem_probe.png
+         :img-alt: Intensity of a corrected STEM probe, on a log scale
 
          STEM probes and their sizes: uncorrected, corrected, and with a corrector's
          residual aberrations.
@@ -82,6 +89,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
       .. grid-item-card:: ctf.py
          :img-top: _static/images/cards/ctf.png
+         :img-alt: Contrast transfer function of an objective lens, in two dimensions
 
          The contrast transfer function at and around the Scherzer defocus, with its
          envelopes, and for a corrected lens.
@@ -90,6 +98,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
       .. grid-item-card:: hrem.py
          :img-top: _static/images/cards/hrem.png
+         :img-alt: Thon rings: the diffractogram of an HREM image of amorphous carbon
 
          HREM images of amorphous carbon and their Thon rings.
 
@@ -97,6 +106,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
       .. grid-item-card:: crystal_thickness.py :bdg-info:`Licensed`
          :img-top: _static/images/cards/multislice.png
+         :img-alt: CBED pattern of silicon [110], 300 Å thick, by multislice
 
          Silicon [110] through the thickness by the multislice method: HREM images and CBED
          patterns at several thicknesses.
@@ -106,6 +116,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
       .. grid-item-card:: al_ediom.py :bdg-info:`Licensed`
          :img-top: _static/images/cards/al_ediom.png
+         :img-alt: Experimental diffraction pattern of aluminium, the sample image al.img
 
          Generates an Aluminium pattern database and indexes the sample image *al.img*.
 
@@ -114,6 +125,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
       .. grid-item-card:: al_orientmap.py :bdg-info:`Licensed`
          :img-top: _static/images/cards/orientmap.png
+         :img-alt: Orientation map of a synthetic aluminium scan, in inverse pole figure colours
 
          An orientation map of a synthetic Aluminium 4D-STEM scan, compared with the true
          orientations. Experimental.
@@ -123,6 +135,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
       .. grid-item-card:: al_cu_phasemap.py :bdg-info:`Licensed`
          :img-top: _static/images/cards/phasemap.png
+         :img-alt: Phase map of a synthetic scan of aluminium and copper grains
 
          A phase map of a synthetic 4D-STEM scan of aluminium and copper grains, compared with
          the true phases. Experimental.
