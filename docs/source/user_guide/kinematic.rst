@@ -43,9 +43,12 @@ animation shows the six, one after another:
 
 .. The animations on this page are made by docs/scripts/guide_animations.py.
 
-.. image:: ../_static/images/dif_zones.gif
-   :alt: Kinematic CBED patterns of Silicon at six zone axes, one after another
-   :width: 400px
+.. raw:: html
+
+   <video class="pe-anim" width="500" autoplay loop muted playsinline aria-label="Kinematic CBED patterns of Silicon at six zone axes, one after another">
+     <source src="../_static/images/dif_zones.webm" type="video/webm">
+     <source src="../_static/images/dif_zones.mp4" type="video/mp4">
+   </video>
 
 .. code-block:: python
 
@@ -106,6 +109,9 @@ changes:
 The animation tilts Silicon at the [001] zone axis about x, from 0 to 2 degrees, to -2 and back,
 then the same about y:
 
-.. image:: ../_static/images/dif_tilt.gif
-   :alt: The kinematic pattern of Silicon at the [001] zone axis as the sample tilts about x, then y
-   :width: 400px
+.. raw:: html
+
+   <video class="pe-anim" width="500" autoplay loop muted playsinline aria-label="The kinematic pattern of Silicon at the [001] zone axis as the sample tilts about x, then y">
+     <source src="../_static/images/dif_tilt.webm" type="video/webm">
+     <source src="../_static/images/dif_tilt.mp4" type="video/mp4">
+   </video>

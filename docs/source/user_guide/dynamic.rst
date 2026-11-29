@@ -60,9 +60,12 @@ The animation goes through the same thickness range in finer steps, every 50 Å:
 
 .. The animations on this page are made by docs/scripts/guide_animations.py.
 
-.. image:: ../_static/images/bloch_thickness.gif
-   :alt: Bloch images of Silicon at the [111] zone axis from 500 to 1750 Å thick
-   :width: 400px
+.. raw:: html
+
+   <video class="pe-anim" width="500" autoplay loop muted playsinline aria-label="Bloch images of Silicon at the [111] zone axis from 500 to 1750 Å thick">
+     <source src="../_static/images/bloch_thickness.webm" type="video/webm">
+     <source src="../_static/images/bloch_thickness.mp4" type="video/mp4">
+   </video>
 
 .. code-block:: python
 
@@ -114,10 +117,16 @@ The sample *si_bloch.py* makes a series of each in parallel processes. The anima
 Silicon 1750 Å thick at the zone axes (0, i, 1) for i from -3 to 2, and at the [001] zone axis
 tilting about x, from 0 to 1.5 degrees, to -1.5 and back, then the same about y:
 
-.. image:: ../_static/images/bloch_zones.gif
-   :alt: Bloch images of Silicon at six zone axes, one after another
-   :width: 400px
+.. raw:: html
 
-.. image:: ../_static/images/bloch_tilt.gif
-   :alt: The Bloch image of Silicon at the [001] zone axis as the sample tilts about x, then y
-   :width: 400px
+   <video class="pe-anim" width="500" autoplay loop muted playsinline aria-label="Bloch images of Silicon at six zone axes, one after another">
+     <source src="../_static/images/bloch_zones.webm" type="video/webm">
+     <source src="../_static/images/bloch_zones.mp4" type="video/mp4">
+   </video>
+
+.. raw:: html
+
+   <video class="pe-anim" width="500" autoplay loop muted playsinline aria-label="The Bloch image of Silicon at the [001] zone axis as the sample tilts about x, then y">
+     <source src="../_static/images/bloch_tilt.webm" type="video/webm">
+     <source src="../_static/images/bloch_tilt.mp4" type="video/mp4">
+   </video>

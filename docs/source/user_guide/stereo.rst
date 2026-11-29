@@ -49,9 +49,12 @@ them as a table. The animation below shows the six, one after another:
 
 .. The animations on this page are made by docs/scripts/guide_animations.py.
 
-.. image:: ../_static/images/stereo_zones.gif
-   :alt: Stereodiagrams of Silicon at six zone axes, one after another
-   :width: 500px
+.. raw:: html
+
+   <video class="pe-anim" width="500" autoplay loop muted playsinline aria-label="Stereodiagrams of Silicon at six zone axes, one after another">
+     <source src="../_static/images/stereo_zones.webm" type="video/webm">
+     <source src="../_static/images/stereo_zones.mp4" type="video/mp4">
+   </video>
 
 Tilting the sample
 ------------------
@@ -72,6 +75,9 @@ projection as the crystal turns:
 The animation tilts Silicon at the [001] zone axis about x, from 0 to 20 degrees, to -20 and
 back, then the same about y:
 
-.. image:: ../_static/images/stereo_tilt.gif
-   :alt: The stereodiagram of Silicon at the [001] zone axis as the sample tilts about x, then y
-   :width: 500px
+.. raw:: html
+
+   <video class="pe-anim" width="500" autoplay loop muted playsinline aria-label="The stereodiagram of Silicon at the [001] zone axis as the sample tilts about x, then y">
+     <source src="../_static/images/stereo_tilt.webm" type="video/webm">
+     <source src="../_static/images/stereo_tilt.mp4" type="video/mp4">
+   </video>
