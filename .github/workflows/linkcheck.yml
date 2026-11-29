@@ -1,0 +1,53 @@
+name: Link check
+
+# Checks the documentation's links to other sites (sphinx-build -b linkcheck), run by hand from
+# the Actions tab. Sites that refuse automated requests are skipped; see linkcheck_ignore in
+# docs/source/conf.py. The report, output.txt, is uploaded as the "linkcheck" artifact.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linkcheck:
+    name: Check links
+    # The API pages import pyemaps, which imports emaps; emaps ships Windows wheels only.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      KMP_DUPLICATE_LIB_OK: 'TRUE'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install the docs tools and pyemaps
+        run: |
+          python -m pip install --upgrade pip build setuptools wheel
+          python -m pip install -r docs\requirements.txt
+          python build_pyemaps -v 0.0.0.dev0
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -m pip install --no-deps dist\pyemaps-0.0.0.dev0-py3-none-any.whl
+          python -m pip install emaps numpy matplotlib
+
+      - name: Check the links
+        run: |
+          sphinx-build -b linkcheck docs\source docs\_build\linkcheck
+          $failed = $LASTEXITCODE
+          $report = 'docs\_build\linkcheck\output.txt'
+          $broken = @(Select-String -Path $report -Pattern '\[broken\]|\[timeout\]')
+          "Broken or timed-out links: $($broken.Count)" >> $env:GITHUB_STEP_SUMMARY
+          foreach ($b in $broken) { "- $($b.Line)" >> $env:GITHUB_STEP_SUMMARY }
+          exit $failed
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: linkcheck
+          path: docs/_build/linkcheck/output.txt

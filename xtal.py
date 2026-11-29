@@ -96,7 +96,7 @@ class Xtal:
     cell constants of the block and a list of atoms.
 
     Index it like a list to get an atom, an :py:class:`~pyemaps.xtal.ACoord`. Printing it gives
-    the structure in `XYZ format <https://wiki.jmol.org/index.php/File_formats/Formats/XYZ>`_.
+    the structure in `XYZ format <https://en.wikipedia.org/wiki/XYZ_file_format>`_.
     """
     def __init__(self):
         
@@ -188,7 +188,7 @@ class Xtal:
 
     def __repr__(self):
         """
-        Return the structure in `XYZ format <https://wiki.jmol.org/index.php/File_formats/Formats/XYZ>`_:
+        Return the structure in `XYZ format <https://en.wikipedia.org/wiki/XYZ_file_format>`_:
         the number of atoms, the cell constants, then one line per atom with its symbol and
         position. For example, for silicon:
 

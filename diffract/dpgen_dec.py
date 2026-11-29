@@ -87,7 +87,7 @@ def add_dpgen(target):
         :raise ~pyemaps.errors.LicenseError: without an active pyEMAPS license (emaps 2.6.0
             and later).
 
-        .. image:: https://github.com/emlab-solutions/imagepypy/raw/main/stereoprojectionmap.png
+        .. image:: https://raw.githubusercontent.com/emlab-solutions/imagepypy/main/stereoprojectionmap.png
            :width: 75%
            :align: center
         """

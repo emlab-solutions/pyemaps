@@ -868,7 +868,7 @@ class StackImage():
         Display the stereographic projection map of the loaded diffraction pattern database.
         Each point on the map is an orientation with a pattern in the database:
 
-        .. image:: https://github.com/emlab-solutions/imagepypy/raw/main/stereoprojectionmap.png
+        .. image:: https://raw.githubusercontent.com/emlab-solutions/imagepypy/main/stereoprojectionmap.png
             :width: 75%
             :align: center
 
@@ -912,7 +912,7 @@ class StackImage():
         The stereographic projection map represents the database: each point is an orientation
         with a pattern in it.
 
-        .. image:: https://github.com/emlab-solutions/imagepypy/raw/main/stereoprojectionmap.png
+        .. image:: https://raw.githubusercontent.com/emlab-solutions/imagepypy/main/stereoprojectionmap.png
            :width: 75%
            :align: center
         """
@@ -1049,19 +1049,19 @@ class StackImage():
 
         1. The stereographic projection map of the database, once it's loaded:
 
-           .. image:: https://github.com/emlab-solutions/imagepypy/raw/main/stereoprojmap.png
+           .. image:: https://raw.githubusercontent.com/emlab-solutions/imagepypy/main/stereoprojmap.png
                :width: 75%
                :align: center
 
         2. The experimental image, once it's loaded, so you can check it:
 
-           .. image:: https://github.com/emlab-solutions/imagepypy/raw/main/expimagoriginal.png
+           .. image:: https://raw.githubusercontent.com/emlab-solutions/imagepypy/main/expimagoriginal.png
                :width: 75%
                :align: center
 
         3. The indexing result, drawn on the experimental image:
 
-           .. image:: https://github.com/emlab-solutions/imagepypy/raw/main/expimgindexed.png
+           .. image:: https://raw.githubusercontent.com/emlab-solutions/imagepypy/main/expimgindexed.png
                :width: 75%
                :align: center
 
@@ -1069,14 +1069,14 @@ class StackImage():
            (:py:meth:`~pyemaps.stackimg.StackImage.showMatchingIndexMap`). The best match between
            the database patterns and the experimental pattern is in red:
 
-           .. image:: https://github.com/emlab-solutions/imagepypy/raw/main/matchingindexmap.png
+           .. image:: https://raw.githubusercontent.com/emlab-solutions/imagepypy/main/matchingindexmap.png
                :width: 75%
                :align: center
 
            Afterwards, :py:meth:`~pyemaps.stackimg.StackImage.showMatchedDBDP` displays the best
            matching database pattern:
 
-           .. image:: https://github.com/emlab-solutions/imagepypy/raw/main/matchingDPDB.png
+           .. image:: https://raw.githubusercontent.com/emlab-solutions/imagepypy/main/matchingDPDB.png
                :width: 75%
                :align: center
 
