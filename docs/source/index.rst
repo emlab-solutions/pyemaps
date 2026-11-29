@@ -185,3 +185,4 @@ follow the kinematic and dynamical theory in Spence and Zuo, *Electron Microdiff
    Examples <examples>
    API Reference <api/index>
    Help <help>
+   Contact <contact>

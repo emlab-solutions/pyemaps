@@ -148,10 +148,13 @@ tools to the education and research communities.
 We're looking for experts in electron microscopy and crystallography, and Python enthusiasts, to
 join the project. Contact us at support@emlabsoftware.com if you're interested.
 
+- [CONTRIBUTING.md](https://github.com/emlab-solutions/pyemaps/blob/main/CONTRIBUTING.md)
+  explains how to report a bug, suggest an idea and contribute changes. For licenses and everything
+  else, see [Contact](https://emlab-solutions.github.io/pyemaps/contact.html).
 - [DEVELOPMENT.md](https://github.com/emlab-solutions/pyemaps/blob/main/DEVELOPMENT.md)
   explains how to build pyEMAPS, run its tests and build the documentation, and how we work.
 - Please read and agree to our
-  [Contributor License Agreement](https://github.com/emlab-solutions/pyemaps/blob/main/CONTRIBUTING.md)
+  [Contributor License Agreement](https://github.com/emlab-solutions/pyemaps/blob/main/CLA.md)
   before contributing.
 - We follow the
   [Contributor Covenant](https://www.contributor-covenant.org/version/2/0/code_of_conduct/) as our

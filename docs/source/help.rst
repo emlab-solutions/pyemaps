@@ -1,7 +1,7 @@
 Help
 ====
 
-.. grid:: 1 2 4 4
+.. grid:: 1 2 3 3
    :gutter: 2
 
    .. grid-item-card:: :fas:`circle-info` About
@@ -28,7 +28,13 @@ Help
 
       Terms for pyEMAPS and its backend.
 
-Support: support@emlabsoftware.com
+   .. grid-item-card:: :fas:`envelope` Contact
+      :link: contact
+      :link-type: doc
+
+      Feedback and ideas, licenses, and contributing.
+
+Support: support@emlabsoftware.com, or see :doc:`contact` for the best way to reach us.
 
 .. toctree::
    :hidden:
