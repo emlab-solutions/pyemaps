@@ -54,3 +54,6 @@ dt.sig .sig-name { font-weight: 600; }
 dt.sig .sig-prename { color: var(--pst-color-text-muted); }
 dl.py > dd { margin-top: .4rem; }
 dl.py > dd > p:last-child { margin-bottom: .25rem; }
+
+/* Animations in the User Guide: silent looping videos (docs/scripts/guide_animations.py) */
+video.pe-anim { display: block; max-width: 100%; height: auto; margin: 1rem 0; }
