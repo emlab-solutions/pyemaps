@@ -10,8 +10,9 @@
    .. rst-class:: pe-lead
 
    Electron diffraction simulation and crystallography in Python: kinematic and
-   dynamical (Bloch wave) diffraction, stereodiagrams, powder patterns, structure
-   factors, supercells and 4D-STEM analysis.
+   dynamical (Bloch wave) diffraction simulation, powder patterns, electron structure
+   factors, stereodiagrams, supercells, 4D-STEM, diffraction pattern indexing,
+   orientation and phase mapping.
 
    .. container:: pe-install
 
@@ -60,7 +61,7 @@ What you can simulate
          :link: user_guide/kinematic
          :link-type: doc
 
-         Spot patterns, Kikuchi and HOLZ lines, and CBED disks for any zone axis.
+         Selected area electron diffraction, CBED, Kikuchi and HOLZ lines for any crystal orientation; simulated crystal tilt.
 
       .. grid-item-card:: Dynamic diffraction
          :img-top: _static/images/cards/bloch.png
@@ -68,7 +69,8 @@ What you can simulate
          :link: user_guide/dynamic
          :link-type: doc
 
-         Bloch-wave CBED and large-angle CBED, with the scattering matrix and thickness series.
+         Bloch wave calculation, CBED simulation, large-angle CBED, and the scattering matrix for
+         large-angle rocking-beam electron diffraction (LARBED).
 
       .. grid-item-card:: Stereodiagrams
          :img-top: _static/images/cards/stereo.png
@@ -84,7 +86,7 @@ What you can simulate
          :link: examples
          :link-type: doc
 
-         Electron powder profiles, with and without absorption.
+         Simulated electron powder diffraction patterns.
 
       .. grid-item-card:: Crystal structures
          :img-top: _static/images/cards/crystal.png
@@ -92,16 +94,16 @@ What you can simulate
          :link: user_guide/crystals
          :link-type: doc
 
-         44 built-in crystals, CIF import, structure factors and supercells.
+         Built-in crystals, CIF import, JSON input, electron structure factors, and construction of supercells.
 
-      .. grid-item-card:: Probes, Ronchigrams, CTF and HREM
+      .. grid-item-card:: Electron probes, Ronchigrams, CTF and HREM
          :img-top: _static/images/cards/ronchigram.png
          :img-alt: Ronchigram of an uncorrected lens
          :link: user_guide/probe/index
          :link-type: doc
 
-         What a lens with aberrations does: Ronchigrams, STEM probes, the contrast transfer
-         function and HREM images, for corrected and uncorrected microscopes.
+         Simulation of electron lens optical properties and impact of aberration correction
+         on electron probes, Ronchigrams, CTF and HREM images.
 
       .. grid-item-card:: 4D-STEM :bdg-info:`Licensed`
          :img-top: _static/images/cards/orientmap.png
@@ -173,7 +175,7 @@ Learn more
 
       Every class and function.
 
-pyEMAPS is developed by EMLab Solutions. The simulations
+pyEMAPS is developed by EMLab Solutions, Inc. The simulations
 follow the kinematic and dynamical theory in Spence and Zuo, *Electron Microdiffraction*
 (Plenum, 1992). Questions: support@emlabsoftware.com.
 

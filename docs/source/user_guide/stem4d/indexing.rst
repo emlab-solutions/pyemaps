@@ -1,5 +1,5 @@
-Indexing a diffraction pattern
-==============================
+Indexing an electron diffraction pattern
+========================================
 
 Electron diffraction pattern (DP) indexing uses template matching: it compares an acquired DP
 with the patterns in a database that pyEMAPS' DPGEN module generates. The crystal orientation
@@ -25,7 +25,7 @@ First, generate a DP database for the crystal, here Aluminium:
    aluminium = Crystal.from_builtin('Aluminium')
    ret, db_file = aluminium.generateDPDB(emc=EMC(zone=(0, 0, 1)), res=200, xa=(2, 0, 0))
 
-*ret* is 0 on success, and *db_file* is the database file name.An optional *vertices* argument,
+*ret* is 0 on success, and *db_file* is the database file name. An optional *vertices* argument,
 an array of 3 or 4 zone axis indexes, encloses the orientation area within which the
 diffraction patterns are generated. For details, see
 :py:obj:`generateDPDB <pyemaps.crystals.Crystal.generateDPDB>`.

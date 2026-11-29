@@ -34,12 +34,14 @@ the patterns in a :py:class:`DPList <pyemaps.kdiffs.Diffraction>`. Its options s
 Kikuchi lines (*kShow*), the Miller indices of the diffracted beams (*iShow*) and the non-default
 controls (*cShow*).
 
-Displaying a series of patterns
--------------------------------
+Simulating and displaying a series of diffraction patterns
+----------------------------------------------------------
 
-This example makes CBED patterns of Silicon at six zone axes, with a camera length of 2500 mm.
-It runs the simulations in parallel processes, then shows the patterns as a table. The
-animation shows the six, one after another:
+This example demonstrates how to simulate a series of CBED patterns for silicon at six different
+zone-axis orientations using a camera length of 2500 mm. The simulations are performed in parallel
+across multiple CPU cores to improve computational efficiency. The resulting diffraction patterns
+are then displayed together in a tabular layout for easy comparison. The animation below shows
+the six, one after another:
 
 .. The animations on this page are made by docs/scripts/guide_animations.py.
 
