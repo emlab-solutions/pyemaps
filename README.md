@@ -1,3 +1,5 @@
+<p align="center"><img src="https://emlab-solutions.github.io/pyemaps/_static/pyemaps-logo.svg" alt="pyEMAPS icon: an electron diffraction pattern" width="96"></p>
+
 # pyEMAPS
 
 **pyEMAPS** is a Python package for transmission electron diffraction simulations and
@@ -10,6 +12,13 @@ kinematical and dynamical electron diffraction described by J. C. H. Spence and 
 [Examples](https://emlab-solutions.github.io/pyemaps/examples.html) ·
 [Release notes](https://emlab-solutions.github.io/pyemaps/rn.html) ·
 [Issues](https://github.com/emlab-solutions/pyemaps/issues)
+
+<p align="center">
+  <a href="https://emlab-solutions.github.io/pyemaps/user_guide/kinematic.html"><img src="https://emlab-solutions.github.io/pyemaps/_static/images/cards/kinematic.png" alt="Kinematic diffraction pattern of silicon" width="180"></a>
+  <a href="https://emlab-solutions.github.io/pyemaps/user_guide/dynamic.html"><img src="https://emlab-solutions.github.io/pyemaps/_static/images/cards/bloch.png" alt="Bloch-wave CBED pattern of silicon" width="180"></a>
+  <a href="https://emlab-solutions.github.io/pyemaps/user_guide/probe/ctf.html"><img src="https://emlab-solutions.github.io/pyemaps/_static/images/cards/ctf.png" alt="Contrast transfer function of an objective lens" width="180"></a>
+  <a href="https://emlab-solutions.github.io/pyemaps/user_guide/stem4d/phase.html"><img src="https://emlab-solutions.github.io/pyemaps/_static/images/cards/phasemap.png" alt="Phase map of aluminium and copper grains" width="180"></a>
+</p>
 
 ## Features
 
