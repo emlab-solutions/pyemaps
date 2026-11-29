@@ -101,13 +101,16 @@ def kinematic(sizes):
 
 
 def bloch(sizes):
-    """Silicon's Bloch-wave CBED pattern at [001], 1750 Å thick, in grey scale (showBloch's default)."""
-    from pyemaps import Crystal, EMC
+    """Silicon's Bloch-wave CBED pattern at [111], 1750 Å thick, in grey scale (showBloch's default):
+    the last frame of the Dynamic diffraction page's thickness animation (its example's controls,
+    with 40 sampling points), the sharpest of the series."""
+    from pyemaps import Crystal, EMC, SIMC
+    emc = EMC(zone=(1, 1, 1), vt=100, cl=1000, simc=SIMC(excitation=(0.3, 1.0), bmin=0.1))
     res = Crystal.from_builtin('Silicon').generateBloch(
-        sampling=20, sample_thickness=(1750, 1750, 100), em_controls=EMC())
+        sampling=40, em_controls=emc, sample_thickness=(1750, 1750, 100))
     image = np.asarray(res.blochList[0][1])
     for size, name in sizes:
-        show_image(image, size, name, cmap='gray', zoom=1.45, background='black')
+        show_image(image, size, name, cmap='gray', zoom=1.0, background='black')
 
 
 def stereo(sizes):
@@ -228,8 +231,27 @@ def _quiet_sample(module):
     return mod
 
 
+MAP_SCAN = (30, 50)     # the phase map's synthetic scan: larger than the sample's, at the cards' shape
+MAP_GRAINS = 12         # grains in it, placed at random (seeded), so the map isn't blocky
+
+
+def _mosaic(mod, make_grain):
+    """Give a 4D-STEM sample a larger scan of more grains (its SCAN and GRAINS), for a finer map.
+    *make_grain(i, angle, seed)* makes the i-th grain's entry in the sample's GRAINS format."""
+    rng = np.random.default_rng(3)
+    seeds = [(int(r), int(c)) for r, c in zip(rng.integers(0, MAP_SCAN[0], MAP_GRAINS),
+                                               rng.integers(0, MAP_SCAN[1], MAP_GRAINS))]
+    angles = rng.uniform(0.0, 360.0, MAP_GRAINS)
+    mod.SCAN = MAP_SCAN
+    mod.GRAINS = [make_grain(i, float(angles[i]), seeds[i]) for i in range(MAP_GRAINS)]
+    return mod
+
+
 def orientmap(sizes):
-    """The orientation map of the al_orientmap.py sample's synthetic scan, in IPF colours."""
+    """The orientation map of the al_orientmap.py sample's synthetic scan, in IPF colours. It stays
+    the sample's own small scan: a larger one needs grains at more zone axes, and the sample's
+    synthetic patterns at most others ([001], [011], [012], [013], [113], [123], [133]) have too
+    few peaks to index reliably, so their grains come out black."""
     m = _quiet_sample('al_orientmap').map_scan()
     colours = m.ipf_colors()
     for size, name in sizes:
@@ -237,8 +259,11 @@ def orientmap(sizes):
 
 
 def phasemap(sizes):
-    """The phase map of the al_cu_phasemap.py sample's synthetic scan of aluminium and copper."""
-    pm = _quiet_sample('al_cu_phasemap').map_scan()
+    """The phase map of a synthetic scan of aluminium and copper made as al_cu_phasemap.py makes
+    its own, but larger and with more grains."""
+    mod = _quiet_sample('al_cu_phasemap')
+    kinds = [(g[0], g[1]) for g in mod.GRAINS]
+    pm = _mosaic(mod, lambda i, angle, seed: kinds[i % len(kinds)] + (angle, seed)).map_scan()
     colours = pm.phase_colors()
     for size, name in sizes:
         show_image(colours, size, name, interpolation='nearest')

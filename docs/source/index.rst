@@ -56,6 +56,7 @@ What you can simulate
 
       .. grid-item-card:: Kinematic diffraction
          :img-top: _static/images/cards/kinematic.png
+         :img-alt: Kinematic diffraction pattern of silicon at [001], with Kikuchi lines
          :link: user_guide/kinematic
          :link-type: doc
 
@@ -63,6 +64,7 @@ What you can simulate
 
       .. grid-item-card:: Dynamic diffraction
          :img-top: _static/images/cards/bloch.png
+         :img-alt: Bloch-wave CBED pattern of silicon at [001]
          :link: user_guide/dynamic
          :link-type: doc
 
@@ -70,6 +72,7 @@ What you can simulate
 
       .. grid-item-card:: Stereodiagrams
          :img-top: _static/images/cards/stereo.png
+         :img-alt: Stereodiagram of silicon at [001]
          :link: user_guide/stereo
          :link-type: doc
 
@@ -77,6 +80,7 @@ What you can simulate
 
       .. grid-item-card:: Powder diffraction
          :img-top: _static/images/cards/powder.png
+         :img-alt: Electron powder diffraction profile of silicon
          :link: examples
          :link-type: doc
 
@@ -84,6 +88,7 @@ What you can simulate
 
       .. grid-item-card:: Crystal structures
          :img-top: _static/images/cards/crystal.png
+         :img-alt: Silicon supercell, atoms and bonds
          :link: user_guide/crystals
          :link-type: doc
 
@@ -91,6 +96,7 @@ What you can simulate
 
       .. grid-item-card:: Probes, Ronchigrams, CTF and HREM
          :img-top: _static/images/cards/ronchigram.png
+         :img-alt: Ronchigram of an uncorrected lens
          :link: user_guide/probe/index
          :link-type: doc
 
@@ -99,6 +105,7 @@ What you can simulate
 
       .. grid-item-card:: 4D-STEM :bdg-info:`Licensed`
          :img-top: _static/images/cards/orientmap.png
+         :img-alt: Orientation map of a synthetic aluminium scan, in inverse pole figure colours
          :link: user_guide/stem4d/index
          :link-type: doc
 
