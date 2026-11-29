@@ -1,0 +1,49 @@
+name: Bug report
+description: Something in pyEMAPS doesn't work as documented, or crashes.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug. For ideas and questions, please use
+        [Discussions](https://github.com/emlab-solutions/pyemaps/discussions) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead, with any error message.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The shortest code that shows the problem, and the crystal or image file if it needs one.
+      render: python
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: "The output of: python -c \"import importlib.metadata as m; print('pyemaps', m.version('pyemaps'), 'emaps', m.version('emaps'))\""
+      placeholder: pyemaps 2.9.0 emaps 2.6.0
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python and operating system
+      placeholder: Python 3.12, Windows 11
+    validations:
+      required: true
+  - type: dropdown
+    id: licensed
+    attributes:
+      label: Does it involve a licensed feature?
+      options:
+        - "No"
+        - "Yes: 4D-STEM (indexing, maps, imaging)"
+        - "Yes: diffraction pattern databases"
+        - "Yes: multislice"
+        - "Not sure"

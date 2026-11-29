@@ -62,7 +62,8 @@ production environments.
 
 To buy a license for the 4D-STEM features:
 
-1. Write to support@emlabsoftware.com with the license you need.
+1. Write to support@emlabsoftware.com with the license you need: :ref:`contact:Licenses` has an
+   email ready with the details we need.
 2. We create your order, and you receive a 19-character license activation token, in the form
    ``XXXX-XXXX-XXXX-XXXX``, by email.
 3. Activate the license with the token. Activation works online or offline:

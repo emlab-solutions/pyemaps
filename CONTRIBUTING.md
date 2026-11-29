@@ -1,37 +1,30 @@
-# pyEMAPS Contributor License Agreement
+# Contributing to pyEMAPS
 
-Thank you for your interest in contributing to pyEMAPS ("the Project"). In order to clarify the intellectual property license granted with contributions from any person or entity, EMLab Solutions, Inc., the Project maintainers, require that you agree to the following Contributor License Agreement (CLA).
+Thank you for your interest in pyEMAPS. There are many ways to help:
 
-You accept and agree to the following terms and conditions for Your present and future Contributions submitted to the Project. Except for the license granted herein to EMLab Solutions, Inc. and recipients of software distributed by EMLab Solutions, Inc., You reserve all right, title, and interest in and to Your Contributions.
+- **Report a bug:** open an issue with the
+  [bug report form](https://github.com/emlab-solutions/pyemaps/issues/new?template=bug_report.yml).
+- **Suggest an idea or ask a question:** start a discussion in
+  [Ideas](https://github.com/emlab-solutions/pyemaps/discussions/new?category=ideas) or
+  [Q&A](https://github.com/emlab-solutions/pyemaps/discussions/new?category=q-a).
+- **Share your work:** tell others how you use pyEMAPS in
+  [Show and tell](https://github.com/emlab-solutions/pyemaps/discussions/new?category=show-and-tell).
+- **Contribute code, documentation, samples or notebooks:** see below.
 
-### 1. Definitions
+## Contributing changes
 
-"Contribution" means any original work of authorship, including any modifications or additions to an existing work, that is intentionally submitted by You to EMLab Solutions, Inc. for inclusion in, or documentation of, any of the products owned or managed by EMLab Solutions, Inc.
+pyEMAPS is the Python package in this repository: its modules, documentation, sample scripts and
+notebooks. Its simulation backend, emaps, is installed from PyPI and isn't open to contributions.
 
-"Submitted" means any form of communication sent to EMLab Solutions, Inc., including but not limited to electronic mailing lists, source code control systems, and issue tracking systems that are managed by, or on behalf of, EMLab Solutions, Inc. for the purpose of discussing and improving the Project, but excluding communication that is conspicuously marked or otherwise designated in writing by You as "Not a Contribution."
+1. For a larger change, start a discussion or an issue first, so we can agree on the approach.
+2. Fork the repository and make your change on a branch from `main`.
+3. Build, install and test it as [DEVELOPMENT.md](DEVELOPMENT.md) explains: the sanity tests
+   run on every pull request, on Python 3.12 to 3.15, and must pass.
+4. If you change the documentation, build it and check that it has no warnings.
+5. Open a pull request that explains what you changed and why.
 
-### 2. Grant of Copyright License
+By contributing, you agree to our [Contributor License Agreement](CLA.md). We follow the
+[Contributor Covenant](https://www.contributor-covenant.org/version/2/0/code_of_conduct/) as our
+code of conduct; report unacceptable behavior to support@emlabsoftware.com.
 
-Subject to the terms and conditions of this Agreement, You hereby grant to EMLab Solutions, Inc. and to recipients of software distributed by EMLab Solutions, Inc. a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and distribute Your Contributions and such derivative works.
-
-### 3. Grant of Patent License
-
-Subject to the terms and conditions of this Agreement, You hereby grant to EMLab Solutions, Inc. and to recipients of software distributed by EMLab Solutions, Inc. a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable (except as stated in this section) patent license to make, have made, use, offer to sell, sell, import, and otherwise transfer the Work, where such license applies only to those patent claims licensable by You that are necessarily infringed by Your Contribution(s) alone or by combination of Your Contribution(s) with the Work to which such Contribution(s) was submitted.
-
-### 4. You Represent
-
-You represent that You are the copyright owner in Your Contributions, or that You have sufficient rights to grant the rights conveyed by this Contributor License Agreement.
-
-### 5. No Implied Warranties
-
-Your Contributions are provided on an "as is" basis and without warranties. You bear the risk of using Your Contributions. EMLab Solutions, Inc. and the Project are not responsible for any damages or other liability arising from Your Contributions.
-
-### 6. Acceptance
-
-You accept and agree to the terms of this Contributor License Agreement by providing Your Contribution to the Project.
-
----
-
-Thank you for your contributions to pyEMAPS!
-
-EMLab Solutions, Inc.
+More ways to reach us: https://emlab-solutions.github.io/pyemaps/contact.html

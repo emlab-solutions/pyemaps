@@ -232,7 +232,8 @@ setup(name                              ="pyemaps",
                                                 'setup_win.cfg',
                                                 'setup_lin.cfg',
                                                 'README.md',
-                                                'CONTRIBUTING.md'
+                                                'CONTRIBUTING.md',
+                                                'CLA.md'
                                                 ],
                                             'pyemaps.stem4d':['*.i', 
                                                             '*.cpp',

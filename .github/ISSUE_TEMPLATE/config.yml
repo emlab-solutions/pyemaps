@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ideas and suggestions
+    url: https://github.com/emlab-solutions/pyemaps/discussions/new?category=ideas
+    about: Suggest a feature or an improvement in Discussions.
+  - name: Questions
+    url: https://github.com/emlab-solutions/pyemaps/discussions/new?category=q-a
+    about: Ask how to do something with pyEMAPS in Discussions.
+  - name: Licenses and private messages
+    url: https://emlab-solutions.github.io/pyemaps/contact.html
+    about: License requests and anything you'd rather not post publicly.

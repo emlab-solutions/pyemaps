@@ -142,7 +142,7 @@ release is published.
 ## Contributor License Agreement and Code of Conduct
 
 Please read and agree to our
-[Contributor License Agreement](https://github.com/emlab-solutions/pyemaps/blob/main/CONTRIBUTING.md)
+[Contributor License Agreement](https://github.com/emlab-solutions/pyemaps/blob/main/CLA.md)
 before contributing.
 
 We're committed to a welcoming and inclusive environment for all contributors, and follow the
