@@ -250,7 +250,8 @@ def add_bloch(target):
        """
        Before the session's images are made: raise BlochError if they need more memory than is
        free, and warn if they will take long. The time is measured on this computer, by solving
-       one sampling point on its own (about 1% of the work) and scaling to all of them.
+       one sampling point on its own (about 1% of the work) and scaling to all of them; only
+       when at least PILOT_MIN_NDIAG (400) beams are diagonalized, since smaller runs are short.
        """
        ndiag, ntilt = int(bloch.ndiag_max), int(bloch.ntilt)
        threads = min(_res.openmp_threads(), max(ntilt, 1))
@@ -266,6 +267,8 @@ def add_bloch(target):
             warnings.warn(f'The images need {_res.gb(need)} of memory, more than half of the '
                           f'{_res.gb(free)} free; the computer may slow down.', stacklevel=3)
 
+       if ndiag < _res.PILOT_MIN_NDIAG:
+            return          # a short run: not worth timing
        start = time.perf_counter()
        _, ret = bloch.compute_scm([0, 0])
        seconds = _res.PILOT_FACTOR * ntilt * (time.perf_counter() - start)
@@ -317,9 +320,9 @@ def add_bloch(target):
              quarter of the image memory;
            - the number of sampling points *sampling*.
 
-           Before making the images, pyEMAPS checks that they fit in the free memory, and times
-           one sampling point on this computer. If the images will take more than a minute, a
-           Python warning says roughly how long. The time grows with the square of *sampling*
+           Before making the images, pyEMAPS checks that they fit in the free memory. When 400
+           or more beams are diagonalized, it also times one sampling point on this computer, and
+           if the images will take more than a minute, a Python warning says roughly how long. The time grows with the square of *sampling*
            and steeply with the number of beams diagonalized, which *omega* and *gmax* set.
        """
        from copy import deepcopy

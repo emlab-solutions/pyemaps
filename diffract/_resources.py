@@ -38,6 +38,10 @@ PILOT_FACTOR = 0.5
 # Runs estimated to take longer than this get a warning
 LONG_RUN_SECONDS = 60
 
+# The timing point is solved only when this many beams or more are diagonalized: below it, runs on
+# a 6-core PC took under 10 seconds at the default sampling, and the point would cost up to 3%.
+PILOT_MIN_NDIAG = 400
+
 
 def available_memory():
     '''Free physical memory in bytes, or None if it can't be found.'''

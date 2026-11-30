@@ -28,19 +28,22 @@ def check(name, fn):
         RESULTS.append((name, False, f'{type(e).__name__}: {e}'))
 
 
-def bloch(free=None, long_run=None):
+def bloch(free=None, long_run=None, pilot_min=None):
     '''
     Silicon's default Bloch run, with the free memory faked as *free* (a function returning
-    bytes, or None) and the long-run limit set to *long_run* seconds. Returns (result or
-    BlochError, warning messages).
+    bytes, or None), the long-run limit set to *long_run* seconds, and the fewest beams
+    diagonalized for the timing point set to *pilot_min*. Returns (result or BlochError, warning
+    messages).
     '''
     from pyemaps import Crystal, BlochError
     from pyemaps.diffract import _resources as R
-    saved = R.available_memory, R.LONG_RUN_SECONDS
+    saved = R.available_memory, R.LONG_RUN_SECONDS, R.PILOT_MIN_NDIAG
     if free is not None:
         R.available_memory = free
     if long_run is not None:
         R.LONG_RUN_SECONDS = long_run
+    if pilot_min is not None:
+        R.PILOT_MIN_NDIAG = pilot_min
     try:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter('always')
@@ -50,7 +53,7 @@ def bloch(free=None, long_run=None):
             except BlochError as e:
                 result = e
     finally:
-        R.available_memory, R.LONG_RUN_SECONDS = saved
+        R.available_memory, R.LONG_RUN_SECONDS, R.PILOT_MIN_NDIAG = saved
     return result, [str(w.message) for w in caught]
 
 
@@ -140,11 +143,21 @@ def c_half():
 
 
 def c_long_run():
-    result, warns = bloch(long_run=-1)
+    result, warns = bloch(long_run=-1, pilot_min=0)
     assert not isinstance(result, Exception), result
     long = [w for w in warns if 'will take' in w]
     assert long and 'sampling points' in long[0] and 'lower sampling' in long[0], warns
     return long[0][:90] + '...'
+
+
+def c_short_run():
+    # Silicon diagonalizes 21 beams, below PILOT_MIN_NDIAG: no timing point is solved, so even
+    # with the long-run limit below zero there's no warning
+    from pyemaps.diffract import _resources as R
+    result, warns = bloch(long_run=-1)
+    assert not isinstance(result, Exception), result
+    assert not [w for w in warns if 'will take' in w], warns
+    return f'fewer than {R.PILOT_MIN_NDIAG} beams diagonalized: no timing point, no warning'
 
 
 def c_unknown_memory():
@@ -162,6 +175,7 @@ def main():
                      ('images bigger than the free memory', c_images),
                      ('more than half the free memory', c_half),
                      ('the long-run warning', c_long_run),
+                     ('short runs skip the timing point', c_short_run),
                      ('free memory unknown', c_unknown_memory)):
         check(name, fn)
     for name, ok, msg in RESULTS:
