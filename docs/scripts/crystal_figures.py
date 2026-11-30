@@ -70,7 +70,7 @@ def molecular(cod, title, name):
     from pyemaps import Crystal, EMC
     with redirect_stdout(io.StringIO()):
         cr = Crystal.from_cif(os.path.join(CIFS, f'{cod}.cif'))
-    # The two xz directions must be perpendicular; in a monoclinic cell a and c aren't, so x is b
+    # z along [001] and x along b, perpendicular to it, as the Organic crystals example has them
     elems, xyz, _, _ = ballstick.whole_molecules(cr, [[0, 0, 0], [2, 2, 1]],
                                                  [[0, 1, 0], [0, 0, 1]])
     with redirect_stdout(io.StringIO()):

@@ -100,7 +100,10 @@ def add_mxtal(target):
             units. Defaults to ``[[0, 0, 0], [3, 3, 3]]``.
         :type cellbox: list or array, optional
         :param xz: two real-space directions, ``[x_direction, z_direction]``, to align with the
-            output's x and z axes. Defaults to ``[[1, 0, 0], [0, 0, 1]]``.
+            output's x and z axes. Defaults to ``[[1, 0, 0], [0, 0, 1]]``. z follows
+            *z_direction*. If *x_direction* isn't perpendicular to it, as with the default in a
+            monoclinic or triclinic cell, x is the part of *x_direction* perpendicular to z.
+            Before emaps 2.8.0, the structure came out sheared instead.
         :type xz: list or array, optional
         :param orShift: shift added to the atom positions in cell coordinates, before they're
             oriented. Defaults to ``[0, 0, 0]``.
