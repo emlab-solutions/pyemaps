@@ -51,7 +51,11 @@ structure (a supercell) from its unit cell, and
    si.writeXYZ(mx)
 
 The file is saved in the *mxtal* subfolder of the data folder. Tools such as
-`Jmol <https://jmol.sourceforge.net/>`_ can import it to show the structure in 3D:
+`Jmol <https://jmol.sourceforge.net/>`_ can import it to show the structure in 3D.
 
-.. image:: ../../_static/images/mxtal01.png
-   :alt: A crystal structure from generateMxtal, shown in Jmol
+.. figure:: ../../_static/images/mxtal01.png
+   :alt: Silicon's 3 x 3 x 3 block from generateMxtal, drawn as balls and sticks down [110]
+
+   The block this example builds, 3 × 3 × 3 cells of Silicon, drawn as balls and sticks in
+   Jmol's colors and viewed down [110], where the diamond structure's hexagonal channels show.
+   The drawing isn't made by pyEMAPS.

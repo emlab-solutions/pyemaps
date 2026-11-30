@@ -392,7 +392,7 @@ def c_real_cod():
 
     folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cifcases')
     names = sorted(f for f in os.listdir(folder) if f.endswith('.cif') and f not in SYMOP_CASES)
-    assert len(names) == 3, names
+    assert len(names) == 4, names
     notes = []
     for name in names:
         fn = os.path.join(folder, name)
