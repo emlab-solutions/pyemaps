@@ -8,7 +8,7 @@ ballstick.py from pyEMAPS's own generateMxtal output, on a white background:
     glycine      _static/images/glycine_bloch.png   Organic crystals: the structure and Bloch
     paracetamol  _static/images/paracetamol_bloch.png  images down [001], 500 to 1500 Å thick
 
-The organic crystals are read from test/cifcases (COD 2310002 and 2104364). Run it from
+The organic crystals are read from test/cifdata/organic (COD 2310002 and 2104364). Run it from
 anywhere, with emaps and this pyemaps installed:
 
     python docs/scripts/crystal_figures.py              # all of them
@@ -29,7 +29,7 @@ sys.path.insert(0, HERE)
 import ballstick                                          # noqa: E402
 
 IMAGES = os.path.normpath(os.path.join(HERE, '..', 'source', '_static', 'images'))
-CIFS = os.path.normpath(os.path.join(HERE, '..', '..', 'test', 'cifcases'))
+CIFS = os.path.normpath(os.path.join(HERE, '..', '..', 'test', 'cifdata', 'organic'))
 
 # Silicon as the Inorganic crystals page builds it, viewed down [110], slightly tilted: diamond's
 # hexagonal channels

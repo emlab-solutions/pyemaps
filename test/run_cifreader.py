@@ -356,12 +356,18 @@ def c_symop_match():
     return f'{len(cases) + 1} ways of writing the operators, each gives its own setting'
 
 
+# Real structures: cifcases holds the displacement-parameter cases; cifdata/organic the organic
+# (molecular) crystals, outside the run_features.py corpus, which reads only cifdata itself
+CIFCASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cifcases')
+ORGANIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cifdata', 'organic')
+
+
 def c_symop_cod():
     '''Real COD structures whose symmetry operators pyEMAPS 2.9 couldn't match.'''
     from pyemaps import Crystal
     import io
     from contextlib import redirect_stdout
-    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cifcases')
+    folder = ORGANIC
     notes = []
     for name, spg, natoms in (('2310002.cif', (14, 2), 10),     # glycine, P 1 21/n 1
                               ('7105574.cif', (61, 1), 20)):    # paracetamol II, P b c a
@@ -371,9 +377,6 @@ def c_symop_cod():
         assert got == spg and len(cr.atoms) == natoms, (name, got, len(cr.atoms))
         notes.append(f'{name[:-4]} {spg[0]}/{spg[1]}')
     return ', '.join(notes)
-
-
-SYMOP_CASES = ('2310002.cif', '7105574.cif')
 
 
 def c_real_cod():
@@ -390,12 +393,13 @@ def c_real_cod():
         v = b[key]
         return v if isinstance(v, list) else [v]
 
-    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cifcases')
-    names = sorted(f for f in os.listdir(folder) if f.endswith('.cif') and f not in SYMOP_CASES)
-    assert len(names) == 4, names
+    names = sorted(f for f in os.listdir(CIFCASES) if f.endswith('.cif'))
+    assert len(names) == 3, names
+    # and paracetamol form I, an organic crystal whose table lists only its 11 non-hydrogen atoms
+    files = [os.path.join(CIFCASES, n) for n in names] + [os.path.join(ORGANIC, '2104364.cif')]
     notes = []
-    for name in names:
-        fn = os.path.join(folder, name)
+    for fn in files:
+        name = os.path.basename(fn)
         b = read_cif(fn)[0]
         labels = col(b, '_atom_site_label')
         iso = [value(v) for v in col(b, '_atom_site_U_iso_or_equiv')]
