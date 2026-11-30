@@ -44,7 +44,9 @@ program parameter file, with lines such as ``kv 200``, ``df -5.14`` or ``a1 1.34
 ``1 / size`` 1/Å; a Ronchigram reaches ``1000 * wavelength * sampling / (2 * size)`` mrad from
 its center. :py:meth:`~pyemaps.probe.Probe.show` displays any result with its axes, and
 :py:meth:`~pyemaps.probe.Probe.extent` gives those axes for your own plots. The sampling can be
-up to 32768 pixels, as memory allows.
+up to 32768 pixels, as memory allows: a map takes about 36 bytes a pixel, 2.25 GB at 8192 and
+36 GB at 32768. Each simulation checks this against the free memory first, and stops with a
+``MemoryError`` before allocating anything if it can't fit.
 
 **The aberration function.** :py:meth:`~pyemaps.probe.Probe.phase_map` returns χ(k) itself, in
 radians, the phase the lens adds at each spatial frequency. Where it stays within about π/4 of

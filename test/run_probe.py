@@ -275,10 +275,10 @@ def c_errors_not_crashes():
     # Bugs that crashed Python or gave silent wrong answers: each is now a clear error.
     import subprocess
     from pyemaps import Probe
-    # maps too large: a Python error, not a crash. 65536 pixels overflowed 32-bit integers;
-    # the work maps of 32768 x 32768 need about 40 GB, which normally fails to allocate.
+    # a map too large: a Python error, not a crash. 65536 pixels overflowed 32-bit integers.
+    # (Maps that don't fit in the free memory: c_memory, with the free memory faked.)
     code = ('from pyemaps import Probe\n'
-            'for n in (65536, 32768):\n'
+            'for n in (65536,):\n'
             '    try:\n'
             '        Probe(size=100, sampling=n).probe()\n'
             '    except (ValueError, MemoryError) as e:\n'
@@ -319,6 +319,51 @@ def c_errors_not_crashes():
     assert a.aberrations['a1'] == (0.0, 0.0), a.aberrations['a1']
     return ('large map, probe outside the map or inside a pixel, 1e8 atoms, seeds and copies: '
             'errors or correct results')
+
+
+def c_memory():
+    # Before each backend call the maps' memory is checked against the free memory, faked here
+    # so the outcome is the same on any machine: too little stops with MemoryError before
+    # anything is allocated, above half warns, and unknown free memory skips the check.
+    import warnings
+    from pyemaps import Probe, Crystal
+    from pyemaps.diffract import _resources as R
+    saved = R.available_memory
+    try:
+        R.available_memory = lambda: 1024**2                   # 1 MB free
+        lens = Probe(size=100, sampling=1024)
+        si = Crystal.from_builtin('Silicon')
+        for name, call, words in (
+                ('probe', lens.probe, '1024 x 1024 pixels needs about 36 MB'),
+                ('Ronchigram', lens.ronchigram, '1024 x 1024 pixels needs about 36 MB'),
+                ('CTF', lens.ctf, '1024 x 1024 pixels needs about 36 MB'),
+                ('random potential', lens.random_potential, '1024 x 1024 pixels needs about 36 MB'),
+                ('crystal potential', lambda: lens.crystal_potential(si), 'needs about 44 MB'),
+                ('multislice', lambda: lens.crystal_exit_wave(si), 'The multislice at 1024'),
+                ('PSF', lambda: lens.apply_psf(np.zeros((1024, 1024))), 'Use a smaller image')):
+            try:
+                call()
+            except MemoryError as e:
+                assert words in str(e) and '1 MB free' in str(e), f'{name}: {e}'
+            else:
+                raise AssertionError(f'{name}: no MemoryError with 1 MB free')
+        small = Probe(size=10, sampling=64)                    # 36 bytes x 64 x 64
+        R.available_memory = lambda: 2 * 36 * 64 * 64 - 1      # just under twice that
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            img = small.probe()
+        assert img.shape == (64, 64), img.shape
+        assert any('more than half' in str(w.message) for w in caught), \
+            [str(w.message) for w in caught]
+        R.available_memory = lambda: None
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            img = small.probe()
+        assert img.shape == (64, 64) and not [w for w in caught if 'memory' in str(w.message)]
+    finally:
+        R.available_memory = saved
+    return ('with 1 MB free, 7 routines stop with MemoryError before allocating; above half a '
+            'warning; unknown memory, no check')
 
 
 def c_phase_map():
@@ -699,6 +744,7 @@ def main():
                      ('settings', c_settings),
                      ('parameter files', c_from_file),
                      ('errors, not crashes or wrong answers', c_errors_not_crashes),
+                     ('memory checked before allocating', c_memory),
                      ('phase map', c_phase_map),
                      ('STEM image, MTF and PSF', c_stem_mtf_psf),
                      ('focal series and optimizer', c_focal_series_optimize),
