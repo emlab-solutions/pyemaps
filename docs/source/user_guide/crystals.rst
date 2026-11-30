@@ -86,9 +86,11 @@ simulates Bloch images down the same axis, [001], at three sample thicknesses:
    if __name__ == '__main__':
        gly = Crystal.from_cif('2310002.cif')
 
-       # A 2 x 2 x 1 block of cells, with z along [001]. The two directions in xz must be
-       # perpendicular. In this monoclinic cell a and c aren't, so x is along b.
-       mx = gly.generateMxtal(cellbox=[[0, 0, 0], [2, 2, 1]], xz=[[0, 1, 0], [0, 0, 1]])
+       # A 2 x 2 x 1 block of cells, with z along [001]. The two
+       # directions in xz must be perpendicular. In this monoclinic
+       # cell a and c aren't, so x is along b.
+       mx = gly.generateMxtal(cellbox=[[0, 0, 0], [2, 2, 1]],
+                              xz=[[0, 1, 0], [0, 0, 1]])
        gly.writeXYZ(mx)
 
        images = gly.generateBloch(disk_size=0.04,
@@ -103,9 +105,9 @@ detector.
 .. figure:: ../_static/images/glycine_bloch.png
    :alt: Glycine molecules down [001], and Bloch images at 500, 1000 and 1500 Å thick
 
-   α-Glycine. Left: the molecules of the *generateMxtal* block, completed where the cell edges
-   cut them and drawn as balls and sticks in Jmol's colors. Right: the Bloch images, with the
-   square root of the intensity shown.
+   α-Glycine. Top left: the molecules of the *generateMxtal* block, completed where the cell
+   edges cut them and drawn as balls and sticks in Jmol's colors. The others: the Bloch images,
+   with the square root of the intensity shown.
 
 Paracetamol (COD `2104364 <https://www.crystallography.net/cod/2104364.html>`_, form I),
 simulated in the same way:
