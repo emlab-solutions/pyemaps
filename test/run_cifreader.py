@@ -379,6 +379,47 @@ def c_symop_cod():
     return ', '.join(notes)
 
 
+def c_mxtal_axes():
+    '''generateMxtal's structure keeps its bond lengths whatever the axes: in monoclinic
+    glycine (beta 112 degrees) the default directions, a and c, aren't perpendicular.'''
+    import io
+    import importlib.metadata as md
+    from contextlib import redirect_stdout
+    import numpy as np
+    from pyemaps import Crystal
+
+    def bonds(xz):
+        with redirect_stdout(io.StringIO()):
+            cr = Crystal.from_cif(os.path.join(ORGANIC, '2310002.cif'))
+            mx = cr.generateMxtal(cellbox=[[0, 0, 0], [2, 2, 2]], xz=xz)
+        el = [''.join(c for c in a.symb if c.isalpha()).upper() for a in mx.acoordList]
+        x = np.array([a.coord for a in mx.acoordList], dtype=float)
+        d = np.linalg.norm(x[:, None] - x[None], axis=2)
+        np.fill_diagonal(d, 99.0)
+        wrong = []
+        # every pair closer than the window's top must be a bond of the right length: a shear
+        # stretches or squeezes some (glycine's C-O came out 1.18 and 1.55 A)
+        for a, b, top, lo, hi in (('C', 'O', 1.7, 1.24, 1.28), ('N', 'H', 1.4, 1.01, 1.05),
+                                  ('C', 'H', 1.4, 1.07, 1.11)):
+            ia = [i for i, e in enumerate(el) if e == a]
+            ib = [i for i, e in enumerate(el) if e == b]
+            near = d[np.ix_(ia, ib)]
+            near = near[near < top]
+            if not len(near) or near.min() < lo or near.max() > hi:
+                wrong.append(f'{a}-{b} {np.round(near.min(), 3) if len(near) else None} to '
+                             f'{np.round(near.max(), 3) if len(near) else None} A')
+        return wrong
+
+    wrong = bonds([[0, 1, 0], [0, 0, 1]])               # b and c, perpendicular
+    assert not wrong, f'b and c: {wrong}'
+    version = md.version('emaps')
+    if tuple(int(p) for p in version.split('.')[:2]) < (2, 8):
+        return f'b and c: bond lengths right (default axes not checked: emaps {version} shears them)'
+    wrong = bonds([[1, 0, 0], [0, 0, 1]])               # the default, a and c
+    assert not wrong, f'default axes: {wrong}'
+    return 'default axes (a, c) and b, c: C-O 1.24-1.28, N-H 1.01-1.05, C-H 1.07-1.11 A'
+
+
 def c_real_cod():
     '''Real COD structures: every atom's displacement values, by its own label.'''
     import re
@@ -442,7 +483,8 @@ def main():
                      ('real COD structures: displacement parameters by label', c_real_cod),
                      ('symmetry operators parsed into rotation and translation', c_symop_parse),
                      ('symmetry operators pick the setting however written', c_symop_match),
-                     ('real COD structures with uppercase symmetry operators', c_symop_cod)):
+                     ('real COD structures with uppercase symmetry operators', c_symop_cod),
+                     ('generateMxtal keeps bond lengths with oblique axes', c_mxtal_axes)):
         check(name, fn)
     for name, ok, msg in RESULTS:
         print(f'{"PASS" if ok else "FAIL"}  {name}: {msg}')

@@ -18,9 +18,8 @@ three sample thicknesses:
    if __name__ == '__main__':
        gly = Crystal.from_cif('2310002.cif')
 
-       # A 2 x 2 x 1 block of cells, with z along [001]. The two
-       # directions in xz must be perpendicular. In this monoclinic
-       # cell a and c aren't, so x is along b.
+       # A 2 x 2 x 1 block of cells, with z along [001] and x along b,
+       # perpendicular to it.
        mx = gly.generateMxtal(cellbox=[[0, 0, 0], [2, 2, 1]],
                               xz=[[0, 1, 0], [0, 0, 1]])
        gly.writeXYZ(mx)
