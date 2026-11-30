@@ -15,7 +15,8 @@ nothing on a shared CI runner. Run it locally (performance/run_perf_test.py -r a
 The stem4d checks (run_stem4d.py) need an activated license, so they aren't run here.
 The image reading checks (run_expimage.py) need no license and no other package.
 The probe checks (run_probe.py) need no license; they're skipped with an emaps that has no
-probe module.
+probe module. The Bloch memory and long-run checks (run_bloch_resources.py) fake the free
+memory, so they behave the same on any runner.
 '''
 import os
 import re
@@ -35,6 +36,7 @@ SUITES = [
     ('images', 'run_expimage.py', r'Image reading checks SUCCEEDED', 1),
     ('cif', 'run_cifreader.py', r'CIF reader checks SUCCEEDED', 1),
     ('orientmap', 'run_orientmap.py', r'Orientation map checks SUCCEEDED', 1),
+    ('bloch resources', 'run_bloch_resources.py', r'Bloch resource checks SUCCEEDED', 1),
     # SKIPPED with an emaps that has no probe module (before emaps' first release with it)
     ('probe', 'run_probe.py', r'Probe checks (SUCCEEDED|SKIPPED)', 1),
 ]

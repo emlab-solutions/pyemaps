@@ -66,6 +66,9 @@ def add_bloch(target):
     import numpy as np
     from numpy import asfortranarray as farray
     from .. import TY_NORMAL, TY_LACBED
+    import time
+    import warnings
+    from . import _resources as _res
 
     BIMG_EXT = '.im3'
     MAX_BIMGFN = 256
@@ -128,8 +131,10 @@ def add_bloch(target):
         :return: ``(n, points)``: the number of sampling points, and the points as a list of
             ``(i, j)`` tuples.
         :rtype: tuple
-        :raise ~pyemaps.errors.BlochError: if an input is invalid, the backend's resource limit is reached, or the
-            simulation fails.
+        :raise ~pyemaps.errors.BlochError: if an input is invalid, the backend's resource limit is reached, the
+            beam matrix (8 bytes for each pair of beams) needs more memory than is free, or the
+            simulation fails. The memory is checked before the session allocates it, and a
+            Python warning says if it needs more than half of what's free.
         """
         if aperture is None or not isinstance(aperture, (int, float)):
             raise BlochError('Objective aperture must be valid numberal')
@@ -176,18 +181,34 @@ def add_bloch(target):
         if ret == 0:
             dif.diff_internaldelete(1)
             raise BlochError('Error bloch runtime1')
-        
+
+        # The session allocates the beam matrix first, 8 bytes per pair of beams: stop here,
+        # before it does, if it can't fit in the free memory.
+        nbeams = dif.get_nbeams()
+        need, free = _res.beam_matrix_bytes(nbeams), _res.available_memory()
+        if free is not None and need > free:
+            dif.diff_internaldelete(1)
+            raise BlochError(f'This crystal and zone have {nbeams:,} beams, which need '
+                             f'{_res.gb(need)} of memory for the Bloch run, and this computer has '
+                             f'{_res.gb(free)} free. Lower gmax or the excitation error limits '
+                             f'in em_controls, or choose another zone, and retry')
+        if free is not None and need > _res.MEMORY_WARN_FRACTION * free:
+            warnings.warn(f'This crystal and zone have {nbeams:,} beams, which need '
+                          f'{_res.gb(need)} of memory for the Bloch run, more than half of the '
+                          f'{_res.gb(free)} free; the computer may slow down. Lowering gmax or '
+                          f'the excitation error limits in em_controls uses less.', stacklevel=2)
+
         dif.diff_internaldelete(1)
-        
+
         ret = bloch.dobloch(aperture,omega,sampling,0.0)
-        
+
         if ret == 2:
             raise BlochError('Predefined Bloch computation resource limit reached')
 
         if ret == -200:
-            raise BlochError('Too many beams to diagonalize for this crystal and zone (the limit '
-                             'is 1500): lower omega, or gmax or the excitation error limits in '
-                             'em_controls, and retry')
+            raise BlochError(f'Too many beams to diagonalize ({int(bloch.ndiag_max):,}) for this '
+                             f'crystal and zone: lower omega, or gmax or the excitation error '
+                             f'limits in em_controls, and retry')
 
         if ret != 0:
             raise BlochError('Error computing dynamic diffraction')
@@ -225,7 +246,36 @@ def add_bloch(target):
         self.session_controls=em_controls
         return nsampling, sp
 
-    def getBlochImages(self, 
+    def _checkBlochImages(self, det_size, nslices):
+       """
+       Before the session's images are made: raise BlochError if they need more memory than is
+       free, and warn if they will take long. The time is measured on this computer, by solving
+       one sampling point on its own (about 1% of the work) and scaling to all of them.
+       """
+       ndiag, ntilt = int(bloch.ndiag_max), int(bloch.ntilt)
+       threads = min(_res.openmp_threads(), max(ntilt, 1))
+       need, free = _res.images_bytes(ndiag, threads, det_size, nslices), _res.available_memory()
+       if free is not None and need > free:
+            images = f'{nslices:,} image' + ('' if nslices == 1 else 's')
+            raise BlochError(f'The images need {_res.gb(need)} of memory ({ndiag:,} beams '
+                             f'diagonalized on {threads} threads, and {images} of '
+                             f'{det_size} x {det_size}), and this computer has {_res.gb(free)} '
+                             f'free. Lower omega, gmax or the excitation error limits, or make '
+                             f'fewer or smaller images, and retry')
+       if free is not None and need > _res.MEMORY_WARN_FRACTION * free:
+            warnings.warn(f'The images need {_res.gb(need)} of memory, more than half of the '
+                          f'{_res.gb(free)} free; the computer may slow down.', stacklevel=3)
+
+       start = time.perf_counter()
+       _, ret = bloch.compute_scm([0, 0])
+       seconds = _res.PILOT_FACTOR * ntilt * (time.perf_counter() - start)
+       if ret == 0 and seconds > _res.LONG_RUN_SECONDS:
+            warnings.warn(f'These Bloch images will take {_res.duration(seconds)} on this '
+                          f'computer: {ndiag:,} beams are diagonalized at each of {ntilt} '
+                          f'sampling points. To shorten it, lower sampling (the time grows with '
+                          f'its square), omega, or gmax in em_controls.', stacklevel=3)
+
+    def getBlochImages(self,
                   sample_thickness = DEF_THICKNESS,
                   pix_size = DEF_PIXSIZE,
                   det_size = DEF_DETSIZE,
@@ -255,7 +305,8 @@ def add_bloch(target):
        :rtype: :py:class:`~pyemaps.ddiffs.BlochImgs`
        :raise ~pyemaps.errors.BlochListError: if *sample_thickness*, *pix_size* or *det_size* is invalid, or there
            are too many thicknesses.
-       :raise ~pyemaps.errors.BlochError: if the images can't be made or the file can't be written.
+       :raise ~pyemaps.errors.BlochError: if the images need more memory than is free, they can't be made, or
+           the file can't be written.
 
        .. warning::
 
@@ -265,6 +316,11 @@ def add_bloch(target):
            - the detector size *det_size*: 256 instead of the default 512, for example, uses a
              quarter of the image memory;
            - the number of sampling points *sampling*.
+
+           Before making the images, pyEMAPS checks that they fit in the free memory, and times
+           one sampling point on this computer. If the images will take more than a minute, a
+           Python warning says roughly how long. The time grows with the square of *sampling*
+           and steeply with the number of beams diagonalized, which *omega* and *gmax* set.
        """
        from copy import deepcopy
 
@@ -295,6 +351,8 @@ def add_bloch(target):
 
        if ndep > MAX_DEPTH:
             raise BlochListError(f'Number of sample thickness cannot exceed {MAX_DEPTH}')
+
+       self._checkBlochImages(det_size, ndep * (bloch.getncalcbeams() if nType == TY_LACBED else 1))
 
        # save the input as optional control attributes
        imgfn =''
@@ -596,7 +654,8 @@ def add_bloch(target):
         :type bSave: bool, optional
         :return: the images, each with the controls and thickness it was made with.
         :rtype: :py:class:`~pyemaps.ddiffs.BlochImgs`
-        :raise ~pyemaps.errors.BlochError: if an input is invalid or the simulation fails.
+        :raise ~pyemaps.errors.BlochError: if an input is invalid, the run needs more memory than is free, or
+            the simulation fails.
         :raise ~pyemaps.errors.BlochListError: if *sample_thickness*, *pix_size* or *det_size* is invalid.
 
         .. warning::
@@ -607,6 +666,10 @@ def add_bloch(target):
             - the detector size *det_size*: 256 instead of the default 512, for example, uses a
               quarter of the image memory;
             - the number of sampling points *sampling*.
+
+            The run stops with a ``BlochError`` before allocating memory that isn't free, and a
+            Python warning says if the images will take more than a minute, timed on this
+            computer (see :py:meth:`~pyemaps.crystals.Crystal.getBlochImages`).
         """
         try:
            
@@ -659,6 +722,7 @@ def add_bloch(target):
     target.getSCMatrix = getSCMatrix
     target.getBlochImages = getBlochImages
     target.getCalculatedBeams = getCalculatedBeams
+    target._checkBlochImages = _checkBlochImages
     # target.getLACBEDImage = getLACBEDImage
     # ---These calls must be between beginBloch and endBloch calls
 
