@@ -23,49 +23,26 @@ Crystals can also be loaded from your own data:
 A file name without a folder is looked for in the current working directory, then in the data
 folder. See :doc:`configuration`.
 
-Built-in crystals
------------------
+The crystals are in two groups:
 
-:py:meth:`~pyemaps.crystals.Crystal.list_all_builtin_crystals` returns the names of the built-in
-crystals:
+.. grid:: 1 2 2 2
+   :gutter: 2
 
-.. code-block:: python
+   .. grid-item-card:: Inorganic crystals
+      :link: crystals/inorganic
+      :link-type: doc
 
-   from pyemaps import Crystal
+      The built-in crystal library, and constructing crystal structures (supercells).
 
-   print(Crystal.list_all_builtin_crystals())
+   .. grid-item-card:: Organic crystals
+      :link: crystals/organic
+      :link-type: doc
 
-The library has 44 crystals:
+      Molecular crystals from CIF files, hydrogen atoms included: their structures and Bloch
+      images.
 
-::
+.. toctree::
+   :hidden:
 
-   'Aluminium', 'AluminiumOxide', 'Aluminium_FCC', 'BariumTitanate_180k', 'BariumTitanate_270k',
-   'BariumTitanate_Tetra', 'BiMnO3', 'Boron_Tetra', 'CadmiumSelenide_Hex', 'CadmiumSulfide_Cubic',
-   'CadmiumSulfide_Hex', 'Chromium_BCC', 'CopperOxide', 'Copper_FCC', 'CoSb3_Skutterudite',
-   'Cu2O_Cuprite', 'Diamond', 'ErbiumPyrogermanate', 'FePd_Tetra', 'FeS2_Pyrite',
-   'GalliumAntimonide', 'GalliumArsenide', 'GalliumNitride', 'Germanium', 'Gold_FCC',
-   'IndiumArsenide', 'LaMnO3', 'LeadZirconateTitanate', 'Li2MnO3', 'limno2', 'NaFeO2', 'Nb3Sn',
-   'Pentacene', 'Silicon', 'StrontiumTitanate', 'TelluriumDioxide', 'TinDioxide_RT',
-   'TitaniumDioxide_Anatase', 'TitaniumDioxide_Rutile', 'TungstenDiselenide', 'VanadiumDioxide_RT',
-   'ZincOxide', 'Zinc_HCP', 'ZirconiumNitride'
-
-Constructing crystal structures
--------------------------------
-
-:py:meth:`~pyemaps.crystals.Crystal.generateMxtal` builds a block of the crystal's atomic
-structure (a supercell) from its unit cell, and
-:py:meth:`~pyemaps.crystals.Crystal.writeXYZ` saves it as an ``.xyz`` file:
-
-.. code-block:: python
-
-   from pyemaps import Crystal
-
-   si = Crystal.from_builtin('Silicon')
-   mx = si.generateMxtal()
-   si.writeXYZ(mx)
-
-The file is saved in the *mxtal* subfolder of the data folder. Tools such as
-`Jmol <https://jmol.sourceforge.net/>`_ can import it to show the structure in 3D:
-
-.. image:: ../_static/images/mxtal01.png
-   :alt: A crystal structure from generateMxtal, shown in Jmol
+   crystals/inorganic
+   crystals/organic

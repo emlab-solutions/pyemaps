@@ -14,7 +14,8 @@ the way the atom site table does, as in most published structures with hydrogen 
 | `2200017.cif` | C8 H14 N2 (Acta Cryst. E, 2001) | the non-hydrogen atoms; 14 hydrogens left out |
 | `4000009.cif` | C4 H18 Mn N4 O12 V4 (Chem. Mater., 2000) | 13 of 22 atoms, a different subset |
 
-pyEMAPS 2.3.0 gave atoms other atoms' values for all three.
+pyEMAPS 2.3.0 gave atoms other atoms' values for all three. The same check also runs on
+paracetamol form I, in `test/cifdata/organic` with the other organic crystals.
 
 ## Source and license
 

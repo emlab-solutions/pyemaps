@@ -67,7 +67,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Builds a Silicon supercell and saves it as an *.xyz* file.
 
-         Guide: :doc:`user_guide/crystals`
+         Guide: :doc:`user_guide/crystals/inorganic`
 
       .. grid-item-card:: ronchigram.py
          :img-top: _static/images/cards/ronchigram.png

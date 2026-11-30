@@ -145,10 +145,21 @@ def powder(sizes):
 
 
 def crystal(sizes):
-    """The silicon supercell picture, cropped to the card."""
-    image = plt.imread(os.path.join(IMAGES, 'mxtal01.png'))[..., :3]
+    """The silicon supercell of the Inorganic crystals page, drawn as balls and sticks the way
+    crystal_figures.py draws it, the whole block fitted to the card's height."""
+    sys.path.insert(0, HERE)
+    import ballstick
+    from crystal_figures import SILICON_TILT, SILICON_VIEW, silicon_atoms
+    elems, xyz = silicon_atoms()
     for size, name in sizes:
-        show_image(image, size, name, zoom=1.12)
+        fig, ax = canvas(size)
+        p = ballstick.draw(ax, elems, xyz, tilt=SILICON_TILT, ball=0.8, bond_width=1.8,
+                           view=SILICON_VIEW)
+        cx, cy = (p[:, 0].min() + p[:, 0].max()) / 2, (p[:, 1].min() + p[:, 1].max()) / 2
+        hx, hy = fit_window(0.54 * (p[:, 1].max() - p[:, 1].min()), size)
+        ax.set_xlim(cx - hx, cx + hx)
+        ax.set_ylim(cy - hy, cy + hy)
+        save(fig, name)
 
 
 def ronchigram(sizes):

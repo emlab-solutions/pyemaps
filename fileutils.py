@@ -283,84 +283,115 @@ def _getCIFInt(s):
     
     return int(sw)
 
-def _scrubCIFSymmXYZ(cf, maxlen):
-    '''
-    scrub off those items white space and longer than MAX_SPG_LEN
+_SYMOP_TERM_RX = re.compile(r'[+-]?[^+-]+')
+_SYMOP_COEF_RX = re.compile(r'^(\d+(?:\.\d*)?|\.\d+)?\*?([xyz])$')
+_SYMOP_AXES = {'x': 0, 'y': 1, 'z': 2}
+_SYMOP_TOL = 2e-3   # translations given as decimals, e.g. 0.333 for 1/3
 
+
+def _parseSymopNumber(s):
+    if '/' in s:
+        num, den = s.split('/', 1)
+        return float(num) / float(den)
+    return float(s)
+
+
+def _parseSymop(op):
     '''
-    
+    Parse one symmetry operator such as ``-x+1/2,y+1/2,-z+1/2`` into its rotation
+    (a tuple of three integer rows) and translation (three numbers reduced to [0, 1)).
+
+    Case, spaces, quotes, term order, an explicit ``+`` and decimal or fractional
+    translations don't matter, so ``1/2-X, +Y, 0.5-Z`` parses the same as ``-x+1/2,y,-z+1/2``.
+    A trailing comma is ignored. Returns None if *op* isn't a valid operator.
+    '''
+    s = re.sub(r'\s+', '', op).strip('\'"').lower().rstrip(',')
+    parts = s.split(',')
+    if len(parts) != 3:
+        return None
+
+    rot = []
+    trans = []
+    for p in parts:
+        if not p or ''.join(_SYMOP_TERM_RX.findall(p)) != p:
+            return None
+        row = [0, 0, 0]
+        t = 0.0
+        for term in _SYMOP_TERM_RX.findall(p):
+            sign = -1 if term[0] == '-' else 1
+            body = term.lstrip('+-')
+            m = _SYMOP_COEF_RX.match(body)
+            try:
+                if m:
+                    coef = float(m.group(1)) if m.group(1) else 1.0
+                    if coef != int(coef):
+                        return None
+                    row[_SYMOP_AXES[m.group(2)]] += sign * int(coef)
+                else:
+                    t += sign * _parseSymopNumber(body)
+            except (ValueError, ZeroDivisionError):
+                return None
+        rot.append(tuple(row))
+        trans.append(t % 1.0)
+
+    return tuple(rot), tuple(trans)
+
+
+def _parseCIFSymmXYZ(cf):
+    '''
+    Parse the symmetry operators of a CIF; operators that don't parse are left out.
+    '''
     res = []
-    l = 0
     for c in cf:
-        toks = re.split(r'\s+', c)
-        s = ''.join(toks)
-        if len(s) <= maxlen:
-            l += 1
-            res.append(s)
-            
-    return l, res
+        op = _parseSymop(c)
+        if op is not None:
+            res.append(op)
+    return len(res), res
 
-def _simplifyCIF(str1, str2):
-    s1 = str1.replace('-', '+-').strip('+')
-    s2 = str2.replace('-', '+-').strip('+')
-    
-    l1 = re.split(r'[+]', s1)
-    l2 = re.split(r'[+]', s2)
 
-    if len(l1) != len(l2):
-        
-        return 1
+_SYMOP_IDENTITY = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
 
-    exp1 = set(l1)
-    exp2 = set(l2)
-    
-    if exp1 == exp2:
-        return 0
 
-    return 1
-
-def _isCIFEquivalent(c, cc):
+def _isSymopEquivalent(op1, op2, centerings=((0.0, 0.0, 0.0),)):
     '''
-    Compare two expressions of symmetry in the form of
-    expr1,expr2,expr3
-    If they are the same arithmetic expressions, return True
-    otherwise False
-    '''  
-    # import concurrent.futures
-    
-    ct = re.split(r',', c)
-    cct = re.split(r',', cc)
-
-    if len(ct) != 3 or len(cct) != 3: 
+    True if two parsed operators are the same: equal rotations, and translations that
+    differ by a lattice translation, or by one of the *centerings* plus a lattice translation.
+    '''
+    if op1[0] != op2[0]:
         return False
+    for c in centerings:
+        same = True
+        for t1, t2, tc in zip(op1[1], op2[1], c):
+            d = abs(t1 - t2 - tc) % 1.0
+            if min(d, 1.0 - d) > _SYMOP_TOL:
+                same = False
+                break
+        if same:
+            return True
+    return False
 
-    sym_pairs = list(zip(ct, cct))
-    for p in sym_pairs:
-        res = _simplifyCIF(p[0], p[1])
-        if res != 0:
-            return False
-    return True
 
-def _compareCIFSymmetry(n, coords, cf_coords):
+def _compareCIFSymmetry(n, coords, cf_ops):
     '''
-    compare two symmrety array if:
-    1. coords contained in cf_coords, return 0
-    2. otherwise return 1
-    the comparison is done using sympy module with expression equivalence
-    ''' 
+    Return 0 if each of the first *n* operators in *coords* (pyemaps space group
+    database strings) is one of the parsed CIF operators *cf_ops*, otherwise 1.
+
+    A CIF may list an operator combined with a centering translation, e.g. ``-y+1/2,x+1/2,z``
+    for ``-y,x,z`` in an F-centered cell, so translations are compared modulo the CIF's
+    centering vectors: the translations of its operators with an identity rotation.
+    '''
+    centerings = [t for r, t in cf_ops if r == _SYMOP_IDENTITY] or [(0.0, 0.0, 0.0)]
     count = 0
     for c in coords:
         count += 1
         if count > n:
             break
         cstr = ''.join([c[i].decode() for i in range(SPG_SYMMETRY_MAXLEN)]).strip()
-        
-        found = False
-        for cfc in cf_coords: 
-            if _isCIFEquivalent(cstr, cfc):
-                found = True
-                break
-        if not found:
+        op = _parseSymop(cstr)
+        if op is None:
+            return 1
+
+        if not any(_isSymopEquivalent(op, cfo, centerings) for cfo in cf_ops):
             return 1
     return 0
 
@@ -739,7 +770,7 @@ def loadCrystalCIFData(fn):
         elif '_space_group_symop_operation_xyz' in c_dict:
             cif_coords = c_dict['_space_group_symop_operation_xyz']
         
-        l, pact = _scrubCIFSymmXYZ(cif_coords, SPG_SYMMETRY_MAXLEN)
+        l, pact = _parseCIFSymmXYZ(_as_list(cif_coords))
         
         max_match = -1
         new_pairs = []

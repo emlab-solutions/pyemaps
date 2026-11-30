@@ -11,7 +11,7 @@ follow the links into the :doc:`../api/index`.
       :link: crystals
       :link-type: doc
 
-      Load built-in crystals or CIF files, and construct supercells.
+      Load built-in crystals or CIF files, inorganic and organic, and construct supercells.
 
    .. grid-item-card:: Kinematic diffraction
       :link: kinematic
