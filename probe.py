@@ -46,6 +46,7 @@ And around them:
 
 import math
 import os
+import warnings
 
 import numpy as np
 
@@ -82,6 +83,11 @@ MAX_SEED = 2**31 - 2
 
 #: The most atoms :py:meth:`Probe.crystal_potential` places, as for the random potential.
 MAX_ATOMS = 10**8
+
+# Memory the backend takes, in bytes per pixel of the sampling x sampling map: the five work
+# maps every probe routine sets up (three complex, two real) take _MAP_BYTES; each method adds
+# its output and any maps of its own. It is checked against the free memory before a call.
+_MAP_BYTES = 32
 
 def _lattice(cell):
     # the direct lattice vectors as rows, in A: a along x, b in the xy plane
@@ -577,6 +583,23 @@ class Probe:
                 and self.size > 0):
             raise ValueError(f'Probe simulation failed: {_ERRORS[1]}')
 
+    def _check_memory(self, per_pixel, what, n=None, hint='Lower sampling, and retry'):
+        # Before a backend call: it takes about per_pixel bytes for each pixel of the n x n
+        # map. Stop with MemoryError before anything is allocated if that can't fit in the
+        # free memory, and warn above half of it. If the free memory is unknown, no check.
+        from .diffract import _resources as res
+        n = self.sampling if n is None else n
+        need, free = per_pixel * n * n, res.available_memory()
+        if free is None:
+            return
+        if need > free:
+            raise MemoryError(f'{what} at {n} x {n} pixels needs about {res.gb(need)} of memory, '
+                              f'and this computer has {res.gb(free)} free. {hint}')
+        if need > res.MEMORY_WARN_FRACTION * free:
+            warnings.warn(f'{what} at {n} x {n} pixels needs about {res.gb(need)} of memory, '
+                          f'more than half of the {res.gb(free)} free; the computer may slow '
+                          f'down.', stacklevel=3)
+
     def _mic(self):
         self._check_map()
         return np.array([self.kv, self.aperture, self.defocus, self.cs, self.c5, self.cc,
@@ -612,12 +635,14 @@ class Probe:
         :rtype: numpy.ndarray
         :raise ValueError: if a setting is invalid, or the sample would have more than 10⁸
             atoms (size² × thickness × density).
+        :raise MemoryError: if it needs more memory than is free.
 
         The defaults are those of the probe program: 100 Å of amorphous aluminium.
         '''
         if not 1 <= int(seed) <= MAX_SEED:
             raise ValueError(f'seed must be an integer from 1 to {MAX_SEED}')
         self._check_map()
+        self._check_memory(_MAP_BYTES + 4, 'The random potential')
         v, ierr = _backend().potential(self.size, self.sampling, density, z, thickness,
                                        int(seed))
         if ierr == 2:
@@ -654,6 +679,7 @@ class Probe:
         :raise ValueError: if a setting is invalid, an element has no scattering factor, or
             the slab would have more than 10⁸ atoms (:py:data:`MAX_ATOMS`).
         :raise ImportError: if emaps is older than 2.6.0.
+        :raise MemoryError: if it needs more memory than is free.
 
         Each atom's potential comes from its electron scattering factor, by the Mott–Bethe
         formula from emaps' X-ray scattering factors, as emaps' structure factors have it. It
@@ -670,6 +696,7 @@ class Probe:
         the map's center, where the probe is.
         '''
         self._check_map()
+        self._check_memory(44, 'The crystal potential')
         routine = _routine('crystalpotential')
         if not float(thickness) > 0:
             raise ValueError('thickness must be positive')
@@ -795,6 +822,7 @@ class Probe:
         :raise ValueError: if a setting is invalid, an element has no scattering factor, or
             the map doesn't fit in memory.
         :raise ImportError: if emaps is older than 2.6.0.
+        :raise MemoryError: if it needs more memory than is free.
 
         The crystal repeats along the zone axis, so the slices of one repeat serve for every
         repeat. Each slice's transmission function is exp(iσV) for its projected potential V,
@@ -808,6 +836,7 @@ class Probe:
         routine = _routine('msexitwave')
         a, period, nsub, nsl, many = self._multislice(crystal, zone, thickness,
                                                       slice_thickness, x_axis, shift, fit)
+        self._check_memory(16 * nsub + 60 + 8 * len(nsl), 'The multislice')
         waves, ierr = routine(self.kv, self.size, self.sampling, a['x'], a['y'], a['z'],
                               a['it'], a['w'], a['zt'], a['abx'], a['bt'], period, nsub, nsl,
                               1 if bandlimit else 0)
@@ -833,6 +862,7 @@ class Probe:
         :raise ValueError: if a setting is invalid, an element has no scattering factor, or
             the map doesn't fit in memory.
         :raise ImportError: if emaps is older than 2.6.0.
+        :raise MemoryError: if it needs more memory than is free.
 
         The probe sits at the map's center. As for :py:meth:`ronchigram`, the chromatic
         aberration isn't included.
@@ -841,6 +871,7 @@ class Probe:
         a, period, nsub, nsl, many = self._multislice(crystal, zone, thickness,
                                                       slice_thickness, x_axis, shift, fit)
         amp, ang = self._abr()
+        self._check_memory(16 * nsub + 92 + 4 * len(nsl), 'The multislice Ronchigram')
         imgs, ierr = routine(self._mic(), amp, ang, self.size, self.sampling, a['x'], a['y'],
                              a['z'], a['it'], a['w'], a['zt'], a['abx'], a['bt'], period, nsub,
                              nsl, 1 if bandlimit else 0)
@@ -867,9 +898,11 @@ class Probe:
             is ``1 / size`` 1/Å, or ``1000 * wavelength / size`` mrad.
         :rtype: numpy.ndarray
         :raise ValueError: if a setting is invalid or *potential* has the wrong shape.
+        :raise MemoryError: if it needs more memory than is free.
         '''
         v = self._potential(potential)
         amp, ang = self._abr()
+        self._check_memory(_MAP_BYTES + 4, 'The Ronchigram')
         img, ierr = _backend().ronchigram(self._mic(), amp, ang, self.size, self.sampling,
                                           v.ravel())
         return self._image(img, ierr)
@@ -891,8 +924,10 @@ class Probe:
             pixel is ``size / sampling`` Å.
         :rtype: numpy.ndarray
         :raise ValueError: if a setting is invalid.
+        :raise MemoryError: if it needs more memory than is free.
         '''
         amp, ang = self._abr()
+        self._check_memory(_MAP_BYTES + 4, 'The probe')
         img, ierr = _backend().probeimage(self._mic(), amp, ang, self.size, self.sampling)
         return self._image(img, ierr)
 
@@ -981,8 +1016,10 @@ class Probe:
             pixel is ``1 / size`` 1/Å.
         :rtype: numpy.ndarray
         :raise ValueError: if a setting is invalid.
+        :raise MemoryError: if it needs more memory than is free.
         '''
         amp, ang = self._abr()
+        self._check_memory(_MAP_BYTES + 4, 'The CTF')
         img, ierr = _backend().ctfimage(self._mic(), amp, ang, self.size, self.sampling)
         return self._image(img, ierr)
 
@@ -997,9 +1034,11 @@ class Probe:
         :return: the exit wave, complex, ``(sampling, sampling)``.
         :rtype: numpy.ndarray
         :raise ValueError: if a setting is invalid or *potential* has the wrong shape.
+        :raise MemoryError: if it needs more memory than is free.
         '''
         v = self._potential(potential)
         self._check_map()
+        self._check_memory(_MAP_BYTES + 8, 'The exit wave')
         wave, ierr = _backend().exitwave(self.kv, self.size, self.sampling, v.ravel())
         return self._image(wave, ierr)
 
@@ -1022,6 +1061,7 @@ class Probe:
             ``size / sampling`` Å. A plane wave's image is 1 everywhere.
         :rtype: numpy.ndarray
         :raise ValueError: if a setting is invalid or *wave* has the wrong shape.
+        :raise MemoryError: if it needs more memory than is free.
         '''
         if wave is None:
             wave = self.exit_wave()
@@ -1030,6 +1070,7 @@ class Probe:
             raise ValueError(f'wave must be {self.sampling} x {self.sampling}, the sampling, '
                              f'not {" x ".join(str(s) for s in w.shape)}')
         amp, ang = self._abr()
+        self._check_memory(_MAP_BYTES + 4, 'The HREM image')
         img, ierr = _backend().hremimage(self._mic(), amp, ang, self.size, self.sampling,
                                          w.ravel(), 1 if integrate else 0)
         if ierr == 2 and integrate and self.energy_spread <= 0:
@@ -1047,11 +1088,13 @@ class Probe:
             ``1 / size`` 1/Å.
         :rtype: numpy.ndarray
         :raise ValueError: if a setting is invalid.
+        :raise MemoryError: if it needs more memory than is free.
 
         Where χ is nearly flat, within about π/4 of its value at the center, the lens is free of
         aberrations: that region sets how large an aperture can be used.
         '''
         amp, ang = self._abr()
+        self._check_memory(_MAP_BYTES + 4, 'The phase map')
         img, ierr = _backend().phasemap(self._mic(), amp, ang, self.size, self.sampling)
         return self._image(img, ierr)
 
@@ -1066,9 +1109,11 @@ class Probe:
         :return: the image, ``(sampling, sampling)``, with pixels of ``size / sampling`` Å.
         :rtype: numpy.ndarray
         :raise ValueError: if a setting is invalid or *potential* has the wrong shape.
+        :raise MemoryError: if it needs more memory than is free.
         '''
         v = self._potential(potential)
         amp, ang = self._abr()
+        self._check_memory(_MAP_BYTES + 4, 'The STEM image')
         img, ierr = _backend().stemimage(self._mic(), amp, ang, self.size, self.sampling,
                                          v.ravel())
         return self._image(img, ierr)
@@ -1083,8 +1128,10 @@ class Probe:
             pixel is ``1 / size`` 1/Å.
         :rtype: numpy.ndarray
         :raise ValueError: if a setting is invalid.
+        :raise MemoryError: if it needs more memory than is free.
         '''
         amp, ang = self._abr()
+        self._check_memory(_MAP_BYTES + 4, 'The MTF')
         img, ierr = _backend().probemtf(self._mic(), amp, ang, self.size, self.sampling)
         return self._image(img, ierr)
 
@@ -1106,6 +1153,7 @@ class Probe:
         :rtype: numpy.ndarray
         :raise ValueError: if *image* isn't square with an even size of at least 8 pixels, or
             *b* is negative.
+        :raise MemoryError: if it needs more memory than is free.
         '''
         img = np.asarray(image, dtype=np.float32)
         n = img.shape[0] if img.ndim == 2 else 0
@@ -1114,6 +1162,7 @@ class Probe:
                              f'{MAX_SAMPLING} along each side')
         if b < 0:
             raise ValueError('b must not be negative')
+        self._check_memory(_MAP_BYTES + 4, 'The blurred image', n=n, hint='Use a smaller image, and retry')
         out, ierr = _backend().applypsf(n, a, b, img.ravel())
         if ierr != 0:
             raise ValueError(f'Probe simulation failed: {_ERRORS.get(ierr, f"error {ierr}")}')
