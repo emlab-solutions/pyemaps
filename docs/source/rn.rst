@@ -1,6 +1,38 @@
 Release Notes
 =============
 
+Version 2.10.0 Stable
+---------------------
+
+11-30-2026
+~~~~~~~~~~
+
+New
+~~~
+
+- Organic crystals in the Crystals guide, which now has two pages, :doc:`user_guide/crystals/inorganic` and :doc:`user_guide/crystals/organic`. The organic page loads glycine from its CIF file, builds its structure and simulates Bloch images down [001], with figures for glycine and paracetamol.
+- Dynamic diffraction checks the memory before a run. :py:meth:`~pyemaps.crystals.Crystal.beginBloch` checks the beam matrix, 8 bytes for each pair of beams, and :py:meth:`~pyemaps.crystals.Crystal.getBlochImages` the eigenproblems and the images, against the free memory, before they're allocated. If they don't fit, a :py:class:`~pyemaps.errors.BlochError` says how much memory is needed and what to lower; above half of the free memory, a warning. See "Large crystals: memory and time" in :doc:`user_guide/dynamic`.
+- A warning before long Bloch runs: when 400 or more beams are diagonalized, :py:meth:`~pyemaps.crystals.Crystal.getBlochImages` times one sampling point on your computer, and warns if the images will take more than a minute, with what shortens them.
+- Probe simulations check the memory before allocating. Every :py:class:`~pyemaps.probe.Probe` method that computes a map raises ``MemoryError`` at once, with the memory needed, if its maps can't fit in the free memory, instead of failing partway through. See :doc:`user_guide/probe/lens`.
+- With emaps 2.7.0, up to 2,500 beams can be diagonalized at a sampling point, up from 1,500, for crystals with large unit cells. The free version keeps 1,500.
+
+Changes
+~~~~~~~
+
+- CIF files that write their symmetry operators in upper case (``+X,1/2-Y,1/2+Z``), with another lattice translation (``x-1/2`` for ``x+1/2``), or combined with a centering translation now load. Before, they failed with "symmetry data provided does match any in pyemaps database"; glycine and paracetamol form II from the Crystallography Open Database are two. CIF files of space group Fd-3c (228) that list their operators load too.
+- The "too many beams to diagonalize" error of a Bloch simulation gives the number of beams and how to lower it.
+
+Improvements
+~~~~~~~~~~~~
+
+- From emaps 2.7.0:
+
+  - Bloch simulations with more than 32,767 beams no longer crash Python or fail with a false "too many beams" error.
+  - :py:meth:`~pyemaps.crystals.Crystal.getCalculatedBeams` returns the right beams for large unit cells. Before, it could return wrong beams and corrupt memory.
+  - The licensed features (the multislice, 4D-STEM and diffraction database generation) work when Python runs with ``C:\`` as its current directory. Before, they reported that no license was active.
+
+- Requires ``emaps >= 2.7.0``.
+
 Version 2.9.0 Stable
 --------------------
 
