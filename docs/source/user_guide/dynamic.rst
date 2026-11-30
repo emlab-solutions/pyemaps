@@ -47,6 +47,28 @@ shows the images.
 
 See :doc:`crystals` for the built-in crystals you can simulate.
 
+Large crystals: memory and time
+-------------------------------
+
+Crystals with large unit cells, such as :doc:`organic crystals <crystals/organic>`, have many
+beams, and their Bloch simulations can need a lot of memory and time. pyEMAPS checks the memory
+before it allocates it, and stops with a :py:class:`~pyemaps.errors.BlochError` that says how
+much is needed if it isn't free. Before making the images of a run that diagonalizes 400 beams
+or more, it also times one sampling point on your computer, and warns if the images will take
+more than a minute:
+
+::
+
+   UserWarning: These Bloch images will take about 3 minutes on this computer: 747 beams are
+   diagonalized at each of 197 sampling points. To shorten it, lower sampling (the time grows
+   with its square), omega, or gmax in em_controls.
+
+The memory is mostly:
+
+* the beam matrix: 8 bytes for each pair of beams, 4.3 GB for 23,000 beams;
+* the eigenproblems solved side by side: about 48 × N\ :sup:`2` bytes on each thread, at N
+  beams diagonalized at each sampling point. N is at most 2,500, or 1,500 in the free version.
+
 Simulating a series of CBED patterns
 ------------------------------------
 
