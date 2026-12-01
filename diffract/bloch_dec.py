@@ -246,20 +246,42 @@ def add_bloch(target):
         self.session_controls=em_controls
         return nsampling, sp
 
-    def _checkBlochImages(self, det_size, nslices):
+    def _timeBlochPoint(thicknesses):
+        '''
+        Solve the centre sampling point on its own, as the images will solve it: (method,
+        seconds), or (None, None) if that failed. With emaps before 2.8.0, which has no such
+        timing point, the eigenproblem's scattering matrix stands in.
+        '''
+        start = time.perf_counter()
+        if hasattr(bloch, 'image_pilot'):
+            method, ret = bloch.image_pilot(farray(np.array(thicknesses), dtype=np.int32))
+        else:
+            _, ret = bloch.compute_scm([0, 0])
+            method = _res.SCATTERING_MATRIX
+        seconds = time.perf_counter() - start
+        return (int(method), seconds) if ret == 0 else (None, None)
+
+    def _checkBlochImages(self, det_size, nslices, thicknesses):
        """
        Before the session's images are made: raise BlochError if they need more memory than is
        free, and warn if they will take long. The time is measured on this computer, by solving
-       one sampling point on its own (about 1% of the work) and scaling to all of them; only
-       when at least PILOT_MIN_NDIAG (400) beams are diagonalized, since smaller runs are short.
+       one sampling point on its own, as the images will solve it (about 1% of the work), and
+       scaling to all of them; only when at least PILOT_MIN_NDIAG (400) beams are strong, since
+       smaller runs are short. That point also says how the images are solved: by propagating
+       the beams through the thicknesses, or as an eigenproblem, which needs more memory.
        """
        ndiag, ntilt = int(bloch.ndiag_max), int(bloch.ntilt)
        threads = min(_res.openmp_threads(), max(ntilt, 1))
-       need, free = _res.images_bytes(ndiag, threads, det_size, nslices), _res.available_memory()
+       method, seconds = None, None
+       if ndiag >= _res.PILOT_MIN_NDIAG:
+            method, seconds = _timeBlochPoint(thicknesses)
+       propagated = method == _res.PROPAGATED
+       need = _res.images_bytes(ndiag, threads, det_size, nslices, propagated)
+       free = _res.available_memory()
        if free is not None and need > free:
             images = f'{nslices:,} image' + ('' if nslices == 1 else 's')
-            raise BlochError(f'The images need {_res.gb(need)} of memory ({ndiag:,} beams '
-                             f'diagonalized on {threads} threads, and {images} of '
+            raise BlochError(f'The images need {_res.gb(need)} of memory ({ndiag:,} strong beams '
+                             f'on {threads} threads, and {images} of '
                              f'{det_size} x {det_size}), and this computer has {_res.gb(free)} '
                              f'free. Lower omega, gmax or the excitation error limits, or make '
                              f'fewer or smaller images, and retry')
@@ -267,14 +289,12 @@ def add_bloch(target):
             warnings.warn(f'The images need {_res.gb(need)} of memory, more than half of the '
                           f'{_res.gb(free)} free; the computer may slow down.', stacklevel=3)
 
-       if ndiag < _res.PILOT_MIN_NDIAG:
-            return          # a short run: not worth timing
-       start = time.perf_counter()
-       _, ret = bloch.compute_scm([0, 0])
-       seconds = _res.PILOT_FACTOR * ntilt * (time.perf_counter() - start)
-       if ret == 0 and seconds > _res.LONG_RUN_SECONDS:
+       if seconds is None:
+            return          # a short run, not timed
+       seconds *= _res.pilot_factor(method) * ntilt
+       if seconds > _res.LONG_RUN_SECONDS:
             warnings.warn(f'These Bloch images will take {_res.duration(seconds)} on this '
-                          f'computer: {ndiag:,} beams are diagonalized at each of {ntilt} '
+                          f'computer: {ndiag:,} strong beams at each of {ntilt} '
                           f'sampling points. To shorten it, lower sampling (the time grows with '
                           f'its square), omega, or gmax in em_controls.', stacklevel=3)
 
@@ -355,7 +375,8 @@ def add_bloch(target):
        if ndep > MAX_DEPTH:
             raise BlochListError(f'Number of sample thickness cannot exceed {MAX_DEPTH}')
 
-       self._checkBlochImages(det_size, ndep * (bloch.getncalcbeams() if nType == TY_LACBED else 1))
+       self._checkBlochImages(det_size, ndep * (bloch.getncalcbeams() if nType == TY_LACBED else 1),
+                              thlist)
 
        # save the input as optional control attributes
        imgfn =''
