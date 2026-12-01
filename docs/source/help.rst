@@ -22,6 +22,12 @@ Help
 
       What changed in each version.
 
+   .. grid-item-card:: :fas:`key` Free and licensed features
+      :link: free_and_licensed
+      :link-type: doc
+
+      What's free, and how to try the advanced features for 7 days.
+
    .. grid-item-card:: :fas:`scale-balanced` License
       :link: license
       :link-type: doc

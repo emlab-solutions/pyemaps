@@ -104,7 +104,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Guide: :doc:`user_guide/probe/hrem`
 
-      .. grid-item-card:: crystal_thickness.py :bdg-info:`Licensed`
+      .. grid-item-card:: crystal_thickness.py :bdg-info:`Free 7-day trial`
          :img-top: _static/images/cards/multislice.png
          :img-alt: CBED pattern of silicon [110], 300 Å thick, by multislice
 
@@ -114,7 +114,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
          Guide: :doc:`user_guide/probe/multislice`.
          Notebook: :doc:`si_multislice.ipynb <notebooks/si_multislice>`
 
-      .. grid-item-card:: al_ediom.py :bdg-info:`Licensed`
+      .. grid-item-card:: al_ediom.py :bdg-info:`Free 7-day trial`
          :img-top: _static/images/cards/al_ediom.png
          :img-alt: Experimental diffraction pattern of aluminium, the sample image al.img
 
@@ -123,7 +123,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
          Guide: :doc:`user_guide/stem4d/indexing`.
          Notebook: :doc:`al_ediom.ipynb <notebooks/al_ediom>`
 
-      .. grid-item-card:: al_orientmap.py :bdg-info:`Licensed`
+      .. grid-item-card:: al_orientmap.py :bdg-info:`Free 7-day trial`
          :img-top: _static/images/cards/orientmap.png
          :img-alt: Orientation map of a synthetic aluminium scan, in inverse pole figure colours
 
@@ -133,7 +133,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
          Guide: :doc:`user_guide/stem4d/orientation`.
          Notebook: :doc:`al_orientmap.ipynb <notebooks/al_orientmap>`
 
-      .. grid-item-card:: al_cu_phasemap.py :bdg-info:`Licensed`
+      .. grid-item-card:: al_cu_phasemap.py :bdg-info:`Free 7-day trial`
          :img-top: _static/images/cards/phasemap.png
          :img-alt: Phase map of a synthetic scan of aluminium and copper grains
 
@@ -150,12 +150,12 @@ More samples
 * *si_csf.py*: crystal structure factors.
 * *si_scm.py*: the scattering matrix, eigenvalues and diffracted beams of a Bloch session.
 * *al_dpgen.py*: generates a diffraction pattern database for Aluminium, used by 4D-STEM
-  indexing. :bdg-info:`Licensed`
+  indexing. :bdg-info:`Free 7-day trial`
 * *convert_image.py*: converts a raw image into pyEMAPS' small-header image format.
-  :bdg-info:`Licensed`
+  :bdg-info:`Free 7-day trial`
 * *adf.py*: annular bright and dark field images and a masked image from an experimental
   image. It needs *adftest900.im3*, available from
   `Zenodo <https://zenodo.org/records/14028793/files/adftest900.im3?download=1>`_; save it
-  in the *pyemaps_samples* folder. See :doc:`user_guide/stem4d/imaging`. :bdg-info:`Licensed`
+  in the *pyemaps_samples* folder. See :doc:`user_guide/stem4d/imaging`. :bdg-info:`Free 7-day trial`
 * *dm_diff.py*: draws kinematic diffraction patterns in DigitalMicrograph; run it inside DM.
   See :doc:`user_guide/third_party`.

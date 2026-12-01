@@ -4,9 +4,9 @@ Thick crystals: the multislice method
 As a crystal gets thicker, the electron wave is scattered again and again on its way through
 it, and the projected potential no longer tells the whole story. The multislice method follows
 the wave through the crystal slice by slice (J. M. Cowley and A. F. Moodie; E. J. Kirkland,
-*Advanced Computing in Electron Microscopy*). It's a licensed feature: it needs an active
-pyEMAPS license, and raises :py:class:`~pyemaps.errors.LicenseError` without one. Run
-``pyemaps -l trial`` for a 7-day trial license.
+*Advanced Computing in Electron Microscopy*). It's an advanced feature: try it free for 7 days
+with ``pyemaps -l trial`` (see :doc:`../../free_and_licensed`). Without a license it raises
+:py:class:`~pyemaps.errors.LicenseError`.
 
 .. seealso::
 

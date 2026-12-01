@@ -41,13 +41,15 @@ subfolder when it's first needed:
 License Activation
 ------------------
 
-**pyEMAPS**' base features need no license. Its extended features, such as 4D-STEM, need an
-activated license. Activation also works offline, and once a license is activated, all license
-checks are offline. ``-l`` is the short form of ``--license`` in the commands below.
+**pyEMAPS**' core features need no license. Its advanced features (4D-STEM analysis,
+diffraction pattern databases and multislice) need an activated license, and you can try them
+free for 7 days: :doc:`../free_and_licensed` lists which features are which. Activation also
+works offline, and once a license is activated, all license checks are offline. ``-l`` is the
+short form of ``--license`` in the commands below.
 
-* **Trial license**: a 7-day trial license lets you try the extended features before you buy.
-  It can be converted or upgraded to a production license later. Activating it needs an
-  internet connection:
+* **Trial license**: a 7-day trial license lets you try the advanced features before you buy.
+  When it ends, the advanced features stop and the core features carry on. It can be converted
+  or upgraded to a production license later. Activating it needs an internet connection:
 
   .. code-block:: console
 

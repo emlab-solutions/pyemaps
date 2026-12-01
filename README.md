@@ -22,7 +22,8 @@ kinematical and dynamical electron diffraction described by J. C. H. Spence and 
 
 ## Features
 
-The base features are free, under the GNU General Public License v3.0:
+**The core features are free, with no license, no sign-up and no time limit**, under the GNU
+General Public License v3.0:
 
 - **Crystallography**
   - Crystal construction, from your own data or the built-in crystal library
@@ -46,12 +47,17 @@ The base features are free, under the GNU General Public License v3.0:
   - Contrast transfer functions, with their coherence envelopes
   - HREM images of thin samples
 
-The extended 4D-STEM features need a license:
+**The advanced features need a license, and you can try them all free for 7 days** with
+`pyemaps -l trial`:
 
-- Building and searching diffraction pattern databases
-- Indexing experimental diffraction patterns
-- Annular bright and dark field images
-- Masked images
+- **4D-STEM analysis**: indexing experimental diffraction patterns, orientation and phase maps,
+  annular bright and dark field and masked images, and averaging, comparing, grouping and
+  transforming patterns
+- **Diffraction pattern databases**: building and searching them
+- **Multislice** simulations of thick crystals: exit waves and Ronchigrams
+
+[Free and licensed features](https://emlab-solutions.github.io/pyemaps/free_and_licensed.html)
+has the details.
 
 Reading experimental patterns is free: TIFF, Gatan DigitalMicrograph (`.dm3`, `.dm4`), MRC,
 Quantum Detectors Merlin (`.mib`), PNG, BMP, JPEG and NumPy files, single images, stacks and
@@ -122,8 +128,9 @@ pyEMAPS is free software under the
 [GNU General Public License v3.0 or later](https://emlab-solutions.github.io/pyemaps/license.html),
 for personal and commercial use, with a linking exception
 ([license-exception.txt](https://github.com/emlab-solutions/pyemaps/blob/main/license-exception.txt))
-that allows its use with emaps, the proprietary simulation engine it runs on. emaps' 4D-STEM
-features need a license:
+that allows its use with emaps, the proprietary simulation engine it runs on. The core features
+need no license. The advanced features (4D-STEM analysis, diffraction pattern databases and
+multislice) need one, and you can try them free for 7 days:
 
 - `pyemaps --license trial` activates a 7-day trial license. It needs an internet connection.
 - `pyemaps --license <token>` activates a trial or production license with a license activation

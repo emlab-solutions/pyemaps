@@ -6,7 +6,8 @@ frequency k: from the defocus, the spherical aberration Cs (C3) and C5, and in a
 residual aberrations a corrector measures. :py:class:`~pyemaps.probe.Probe` holds such a lens
 and computes what it does: the Ronchigram that correctors are aligned on, the STEM probe and its
 images, the contrast transfer function of an objective lens, and HREM images, of amorphous
-samples and of crystals. These need no license, except thick crystals by the multislice method.
+samples and of crystals. These need no license, except thick crystals by the multislice method,
+an advanced feature you can try free for 7 days (see :doc:`../../free_and_licensed`).
 
 .. grid:: 1 2 3 3
    :gutter: 2
@@ -47,7 +48,7 @@ samples and of crystals. These need no license, except thick crystals by the mul
 
       Crystals in place of amorphous films, and maps that hold whole repeats of the crystal.
 
-   .. grid-item-card:: Thick crystals: the multislice method :bdg-info:`Licensed`
+   .. grid-item-card:: Thick crystals: the multislice method :bdg-info:`Free 7-day trial`
       :link: multislice
       :link-type: doc
 

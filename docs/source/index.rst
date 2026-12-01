@@ -22,7 +22,8 @@
 
    .. rst-class:: pe-meta
 
-   Version |release| · Python 3.12–3.15 · Windows 64-bit · Free base features, licensed 4D-STEM
+   Version |release| · Python 3.12–3.15 · Windows 64-bit · Core features free, no license ·
+   :doc:`Advanced features: free 7-day trial <free_and_licensed>`
 
    .. container:: pe-buttons
 
@@ -105,7 +106,7 @@ What you can simulate
          Simulation of electron lens optical properties and impact of aberration correction
          on electron probes, Ronchigrams, CTF and HREM images.
 
-      .. grid-item-card:: 4D-STEM :bdg-info:`Licensed`
+      .. grid-item-card:: 4D-STEM :bdg-info:`Free 7-day trial`
          :img-top: _static/images/cards/orientmap.png
          :img-alt: Orientation map of a synthetic aluminium scan, in inverse pole figure colours
          :link: user_guide/stem4d/index
@@ -183,6 +184,7 @@ follow the kinematic and dynamical theory in Spence and Zuo, *Electron Microdiff
    :hidden:
 
    Get Started <getting_started>
+   Free & Licensed <free_and_licensed>
    User Guide <user_guide/index>
    Examples <examples>
    API Reference <api/index>
