@@ -1,6 +1,36 @@
 Release Notes
 =============
 
+Version 2.11.0 Stable
+---------------------
+
+12-01-2026
+~~~~~~~~~~
+
+New
+~~~
+
+- Bloch simulations of crystals with large unit cells are several times faster with emaps 2.8.0. Paracetamol form II at [001], 747 strong beams at each of 197 sampling points, takes under a minute instead of about 5 with emaps 2.7.0. Sampling points with many strong beams are propagated through the sample thicknesses with a Chebyshev expansion instead of being diagonalized; their images change by less than 0.03% of the peak intensity. Small crystals give the same images as before. See "Large crystals: memory and time" in :doc:`user_guide/dynamic`.
+- The documentation says clearly what's free and what's licensed: a new :doc:`free_and_licensed` page, in the top navigation, lists the core features, which need no license, and the advanced features (4D-STEM analysis, diffraction pattern databases and multislice), which you can try free for 7 days with ``pyemaps -l trial``. The landing page, Getting Started, the examples and every advanced feature's page link to it.
+
+Changes
+~~~~~~~
+
+- :py:meth:`~pyemaps.crystals.Crystal.getBlochImages` estimates follow how emaps 2.8.0 solves the images. Its timing point is solved the way the images will be. Its memory estimate is measured: about 24 × N\ :sup:`2` bytes per thread for a propagated sampling point and 32 × N\ :sup:`2` for one solved as an eigenproblem, plus 16 KB per strong beam and 64 to 80 MB for the math library. The old estimate, 48 × N\ :sup:`2`, was 3 to 6 times too low. The warnings now count "strong beams".
+- :py:meth:`~pyemaps.crystals.Crystal.generateMxtal` keeps a structure's shape when its x and z directions aren't perpendicular, as with the default axes (a and c) of monoclinic and triclinic cells. Before emaps 2.8.0 it sheared such structures, which distorted bond lengths: glycine's C–O bonds came out at 1.18 and 1.55 Å instead of 1.26 Å.
+- Clearer messages when an advanced feature can't run for want of a license, the same for multislice, :py:meth:`~pyemaps.crystals.Crystal.generateDPDB` and the 4D-STEM features. Without a license, they say how to start the free 7-day trial. With emaps 2.8.0, when a trial has ended, they say so in every session, and how to get a license, instead of suggesting another trial. ``pyemaps -l trial``, ``pyemaps -l <token>`` and ``pyemaps -l info`` explain in plain words a trial already used on the computer, a missing internet connection, a token that isn't found and a trial that has ended. The core features keep working without a license.
+
+Improvements
+~~~~~~~~~~~~
+
+- From emaps 2.8.0:
+
+  - The strong beams of each Bloch sampling point are selected in one pass. For paracetamol form II, a session now starts in under a second instead of about a minute, with the same beams.
+  - A Bloch session prepares its sampling points in parallel.
+  - Bloch simulations use less memory: each sampling point's eigenproblem arrays fit its own number of strong beams. The arrays :py:meth:`~pyemaps.crystals.Crystal.getSCMatrix` reads are created only when it is called, and :py:meth:`~pyemaps.crystals.Crystal.endBloch` frees them.
+
+- Requires ``emaps >= 2.8.0``.
+
 Version 2.10.0 Stable
 ---------------------
 
