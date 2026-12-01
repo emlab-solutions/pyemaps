@@ -15,25 +15,47 @@ says how long it will take before it starts.
 The memory figures follow the backend's allocations:
 
 * the beam matrix, one complex value (8 bytes) for each pair of beams: 8 x nbeams**2 bytes;
-* at each sampling point, the strong-beam eigenproblem of N beams (the beams diagonalized):
-  about 48 x N**2 bytes for each thread working on one;
+* at each sampling point, for each thread working on one, with N strong beams: the strong-beam
+  matrix and the weak beams' correction, 24 x N**2 bytes, plus 16 KB per strong beam for the
+  correction's working blocks; another 8 x N**2 for the eigenvectors and their inverse when the
+  point is solved as an eigenproblem; and the math library's working memory, about 64 MB
+  (80 MB for an eigenproblem), measured at 565 to 1,038 strong beams and taken to shrink in
+  proportion below 500;
 * the images, 4 bytes per pixel.
+
+emaps from 2.8.0 solves each sampling point of the images whichever way is cheaper: by
+propagating the beams through the thicknesses (Chebyshev expansion), or as an eigenproblem.
 '''
 
 import os
 import sys
 
 BEAM_MATRIX_BYTES = 8           # bytes per beam pair (COMPLEX)
-EIGEN_BYTES = 48                # bytes per N**2, for each thread solving a sampling point
 PIXEL_BYTES = 4                 # float32 images
+
+# How the timing point was solved: emaps' image_pilot returns EIGENPROBLEM or PROPAGATED;
+# SCATTERING_MATRIX is the stand-in timing point for emaps before 2.8.0
+SCATTERING_MATRIX, EIGENPROBLEM, PROPAGATED = 0, 1, 2
+
+# For each thread working on a sampling point of N strong beams (measured with emaps 2.8.0 on
+# paracetamol forms I and II and BiMnO3, 565 to 1,038 strong beams, 3 to 12 threads)
+PROPAGATION_BYTES = 24          # bytes per N**2: the strong-beam matrix, the weak beams' correction
+EIGEN_BYTES = 32                # bytes per N**2: those, the eigenvectors and their inverse
+CORRECTION_BYTES = 16 * 1024    # bytes per strong beam: the correction's working blocks
+LIBRARY_BYTES = {PROPAGATED: 64 * 1024**2, EIGENPROBLEM: 80 * 1024**2}
+LIBRARY_NDIAG = 500             # below this many strong beams, LIBRARY_BYTES shrinks in proportion
 
 # Memory use above this fraction of the free memory gets a warning
 MEMORY_WARN_FRACTION = 0.5
 
 # The images' run time is estimated from one sampling point solved on its own, which the
-# backend does with all threads: on a 6-core PC the sampling points then took 0.35 to 0.5
-# times as long each, run side by side, for 500 to 1300 beams diagonalized.
-PILOT_FACTOR = 0.5
+# backend does with all threads. Run side by side, on a 6-core PC, the sampling points then
+# took 0.35 to 0.7 times as long each when solved as eigenproblems (565 to 1,038 strong beams),
+# and 0.75 to 0.97 times as long when propagated, since they then share the memory bandwidth.
+# With the factors below, and the timing point's own time, the estimates for paracetamol forms
+# I and II and BiMnO3 came within 15% of the run. Before emaps 2.8.0 the timing point solved
+# the eigenproblem's scattering matrix: 0.35 to 0.5.
+PILOT_FACTORS = {SCATTERING_MATRIX: 0.5, EIGENPROBLEM: 0.75, PROPAGATED: 1.0}
 
 # Runs estimated to take longer than this get a warning
 LONG_RUN_SECONDS = 60
@@ -86,9 +108,21 @@ def beam_matrix_bytes(nbeams):
     return BEAM_MATRIX_BYTES * nbeams * nbeams
 
 
-def images_bytes(ndiag, threads, det_size, nslices):
-    '''Memory the images need: the eigenproblems solved at once, and the images themselves.'''
-    return EIGEN_BYTES * ndiag * ndiag * threads + PIXEL_BYTES * det_size * det_size * nslices
+def images_bytes(ndiag, threads, det_size, nslices, propagated=False):
+    '''
+    Memory the images need: the sampling points solved at once, propagated or as eigenproblems,
+    and the images themselves.
+    '''
+    method = PROPAGATED if propagated else EIGENPROBLEM
+    per_n2 = PROPAGATION_BYTES if propagated else EIGEN_BYTES
+    library = LIBRARY_BYTES[method] * min(1.0, ndiag / LIBRARY_NDIAG)
+    point = per_n2 * ndiag * ndiag + CORRECTION_BYTES * ndiag + library
+    return int(point * threads) + PIXEL_BYTES * det_size * det_size * nslices
+
+
+def pilot_factor(method):
+    '''How much shorter, each, the sampling points take side by side than the timing point.'''
+    return PILOT_FACTORS.get(method, PILOT_FACTORS[EIGENPROBLEM])
 
 
 def gb(nbytes):

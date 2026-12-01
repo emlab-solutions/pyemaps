@@ -53,21 +53,29 @@ Large crystals: memory and time
 Crystals with large unit cells, such as :doc:`organic crystals <crystals/organic>`, have many
 beams, and their Bloch simulations can need a lot of memory and time. pyEMAPS checks the memory
 before it allocates it, and stops with a :py:class:`~pyemaps.errors.BlochError` that says how
-much is needed if it isn't free. Before making the images of a run that diagonalizes 400 beams
-or more, it also times one sampling point on your computer, and warns if the images will take
-more than a minute:
+much is needed if it isn't free. Before making the images of a run with 400 strong beams or
+more, it also solves one sampling point on your computer, as the images will, and warns if the
+images will take more than a minute:
 
 ::
 
-   UserWarning: These Bloch images will take about 3 minutes on this computer: 747 beams are
-   diagonalized at each of 197 sampling points. To shorten it, lower sampling (the time grows
-   with its square), omega, or gmax in em_controls.
+   UserWarning: These Bloch images will take about 4 minutes on this computer: 1,038 strong
+   beams at each of 197 sampling points. To shorten it, lower sampling (the time grows with
+   its square), omega, or gmax in em_controls.
+
+With emaps 2.8.0 and later, each sampling point of the images is solved whichever way is
+cheaper: as an eigenproblem of its N strong beams, or by propagating the beams through the
+sample thicknesses with a Chebyshev expansion, which needs no eigenvectors. Propagation gives
+the same images to within 0.03% of their peak intensity, and is the faster way for crystals with
+many strong beams and little absorption, such as organic crystals. Small crystals are solved as
+eigenproblems, as before.
 
 The memory is mostly:
 
 * the beam matrix: 8 bytes for each pair of beams, 4.3 GB for 23,000 beams;
-* the eigenproblems solved side by side: about 48 × N\ :sup:`2` bytes on each thread, at N
-  beams diagonalized at each sampling point. N is at most 2,500, or 1,500 in the free version.
+* the sampling points solved side by side, on each thread: about 24 × N\ :sup:`2` bytes for a
+  propagated point and 32 × N\ :sup:`2` for an eigenproblem, plus 16 KB per strong beam and
+  about 64 to 80 MB for the math library. N is at most 2,500, or 1,500 in the free version.
 
 Simulating a series of CBED patterns
 ------------------------------------
