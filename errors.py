@@ -222,14 +222,41 @@ class XDPImageError(Exception):
         super().__init__(self.message)
 
 
+# Why an advanced feature can't run: no license, an expired one (a trial that has ended), or one
+# that couldn't be read
+LICENSE_NONE, LICENSE_EXPIRED, LICENSE_UNREADABLE = 'none', 'expired', 'unreadable'
+
+
+def license_message(feature, state):
+    '''
+    The message for an advanced feature that can't run for want of a license. *feature* names
+    it as a sentence starts ("Multislice simulation"); *state* is ``LICENSE_NONE``,
+    ``LICENSE_EXPIRED`` or ``LICENSE_UNREADABLE``. Every advanced feature says the same thing,
+    and says that the core features need no license.
+    '''
+    if state == LICENSE_EXPIRED:
+        return (f'Your free 7-day pyEMAPS trial has ended, and {feature[:1].lower()}{feature[1:]} is '
+                'an advanced feature. To keep using it, get a license from '
+                'support@emlabsoftware.com, then run "pyemaps -l <license token>". The core '
+                'features keep working without a license.')
+    if state == LICENSE_UNREADABLE:
+        return (f'{feature} is an advanced feature, and pyEMAPS could not read its license. Run '
+                '"pyemaps -l info" to see it, and contact support@emlabsoftware.com if this '
+                'persists.')
+    return (f'{feature} is an advanced feature, and no pyEMAPS license is active. Try it free '
+            'for 7 days: run "pyemaps -l trial" (it needs an internet connection once). The core '
+            'features need no license.')
+
+
 class LicenseError(Exception):
     """
-    Raised when a licensed feature is used without an active pyEMAPS license, or isn't in this
-    emaps package: the multislice simulations of :py:class:`~pyemaps.probe.Probe`
-    (:py:meth:`~pyemaps.probe.Probe.crystal_exit_wave` and
+    Raised when an advanced feature is used without an active pyEMAPS license, after a trial
+    has ended, or when the feature isn't in this emaps package: the multislice simulations of
+    :py:class:`~pyemaps.probe.Probe` (:py:meth:`~pyemaps.probe.Probe.crystal_exit_wave` and
     :py:meth:`~pyemaps.probe.Probe.crystal_ronchigram`) and diffraction pattern database
-    generation (:py:meth:`~pyemaps.crystals.Crystal.generateDPDB`). Run ``pyemaps -l trial``
-    for a 7-day trial license, or contact support@emlabsoftware.com for one.
+    generation (:py:meth:`~pyemaps.crystals.Crystal.generateDPDB`). The message says what to do:
+    ``pyemaps -l trial`` starts a free 7-day trial, and support@emlabsoftware.com has licenses.
+    The 4D-STEM features raise :py:class:`XDPImageError` with the same message.
     """
     def __init__(self, message=''):
         self.message = str(f'{message}')
