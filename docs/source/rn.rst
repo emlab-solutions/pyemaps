@@ -10,7 +10,7 @@ Version 2.11.0 Stable
 New
 ~~~
 
-- Bloch simulations of crystals with large unit cells are several times faster with emaps 2.8.0. Paracetamol form II at [001], 747 strong beams at each of 197 sampling points, takes under a minute instead of about 5 with emaps 2.7.0. Sampling points with many strong beams are propagated through the sample thicknesses with a Chebyshev expansion instead of being diagonalized; their images change by less than 0.03% of the peak intensity. Small crystals give the same images as before. See "Large crystals: memory and time" in :doc:`user_guide/dynamic`.
+- Bloch simulations of crystals with large unit cells are several times faster with emaps 2.8.0. Paracetamol form II at [001], 747 strong beams at each of 197 sampling points, takes under a minute instead of about 5 with emaps 2.7.0. Sampling points with many strong beams are propagated through the sample thicknesses with a Chebyshev expansion instead of being diagonalized; their images change by less than 0.03% of the peak intensity. Small crystals give the same images as before, or, when a thin sample makes propagation the cheaper choice, images within a few thousandths of a percent of them. See "Large crystals: memory and time" in :doc:`user_guide/dynamic`.
 - The documentation says clearly what's free and what's licensed: a new :doc:`free_and_licensed` page, in the top navigation, lists the core features, which need no license, and the advanced features (4D-STEM analysis, diffraction pattern databases and multislice), which you can try free for 7 days with ``pyemaps -l trial``. The landing page, Getting Started, the examples and every advanced feature's page link to it.
 
 Changes
