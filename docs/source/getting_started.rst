@@ -10,6 +10,13 @@ pyEMAPS runs on 64-bit Windows with Python 3.12, 3.13, 3.14 or 3.15. 8 GB of RAM
 recommended. Install it in its own environment, so its dependencies don't clash with your
 other packages:
 
+.. tip::
+
+   **The core features are free, with no license and no sign-up**: crystals, kinematic and
+   dynamical diffraction, structures, probes and lens simulations. The advanced features
+   (4D-STEM analysis, diffraction pattern databases, multislice) can be tried free for 7 days
+   with ``pyemaps -l trial``. See :doc:`free_and_licensed`.
+
 .. tab-set::
 
    .. tab-item:: pip
@@ -109,8 +116,9 @@ Next steps
 
       Where pyEMAPS reads crystals and saves results.
 
-   .. grid-item-card:: Activate a license
-      :link: user_guide/configuration
+   .. grid-item-card:: Try the advanced features
+      :link: free_and_licensed
       :link-type: doc
 
-      For 4D-STEM indexing, database generation and other extended features.
+      4D-STEM analysis, diffraction pattern databases and multislice, free for 7 days with
+      ``pyemaps -l trial``.

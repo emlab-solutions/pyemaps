@@ -8,12 +8,14 @@ kinematical and dynamical electron diffraction described by J. C. H. Spence and 
 
 pyEMAPS is free software under the GNU General Public License v3.0 or later, for personal and
 commercial use, with a linking exception that permits its use with emaps, its separately licensed
-simulation engine. The 4D-STEM features of emaps need a license. See :doc:`license`.
+simulation engine. The core features need no license; the advanced features (4D-STEM
+analysis, diffraction pattern databases and multislice) need one, and you can try them free for
+7 days. See :doc:`free_and_licensed` and :doc:`license`.
 
 Features
 --------
 
-The free base features:
+The core features, free with no license, no sign-up and no time limit:
 
 * **Crystallography**
 
@@ -44,15 +46,17 @@ The free base features:
   * Contrast transfer functions, with their coherence envelopes
   * HREM images of thin samples
 
-The extended 4D-STEM features, which need :ref:`License Activation`:
+The advanced features, which need a license; try them all free for 7 days with
+``pyemaps -l trial`` (see :doc:`free_and_licensed`):
 
 * Building and searching diffraction pattern databases
 * Indexing experimental diffraction patterns
 * Orientation and phase maps of 4D-STEM scans (experimental)
 * Bright field, dark field and annular dark field images with virtual detectors, and masked images
 * Grain maps from similar patterns, average patterns and polar transforms
+* Multislice simulations of thick crystals: exit waves and Ronchigrams
 
-See :doc:`user_guide/stem4d/index`.
+See :doc:`user_guide/stem4d/index` and :doc:`user_guide/probe/multislice`.
 
 Reading experimental patterns is free: TIFF, Gatan DigitalMicrograph (``.dm3``, ``.dm4``),
 MRC, Quantum Detectors Merlin (``.mib``), PNG, BMP, JPEG and NumPy files, single images, stacks

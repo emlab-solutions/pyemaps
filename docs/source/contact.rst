@@ -44,8 +44,9 @@ Feedback, ideas and your work
 Licenses
 --------
 
-The base features are free. The 4D-STEM features, the diffraction pattern databases and the
-multislice method need a license:
+The core features are free, with no license. The advanced features (4D-STEM analysis,
+diffraction pattern databases and the multislice method) need a license
+(see :doc:`free_and_licensed`):
 
 1. Try them first: ``pyemaps --license trial`` activates a 7-day trial license.
 2. `Request a license <mailto:support@emlabsoftware.com?subject=pyEMAPS%20license%20request&body=Hello%20EMLab%20Solutions%2C%0A%0AI%27d%20like%20a%20pyEMAPS%20license.%0A%0AName%3A%0AOrganization%3A%0ACountry%3A%0AAcademic%20or%20commercial%20use%3A%0AFeatures%20I%20need%20%284D-STEM%20indexing%20and%20maps%2C%20diffraction%20pattern%20databases%2C%20multislice%29%3A%0ANumber%20of%20users%20or%20computers%3A%0AHave%20I%20used%20the%207-day%20trial%20%28yes/no%29%3A%0A%0AThank%20you%2C%0A>`_: the email opens with the details we need already listed: your

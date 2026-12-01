@@ -116,7 +116,7 @@ html_theme_options = {
     'logo': {'text': 'pyEMAPS', 'image_light': '_static/pyemaps-logo.svg',
              'image_dark': '_static/pyemaps-logo.svg', 'alt_text': 'pyEMAPS - Home'},
     'navbar_align': 'left',
-    'header_links_before_dropdown': 6,
+    'header_links_before_dropdown': 7,
     'show_toc_level': 2,
     'show_prev_next': True,
     'secondary_sidebar_items': ['page-toc'],
@@ -134,6 +134,7 @@ html_sidebars = {
     'getting_started': [],
     'examples': [],
     'help': [],
+    'free_and_licensed': [],
 }
 # Copy buttons skip prompts and comments
 copybutton_prompt_text = r'\(\.venv\) \$ |\$ '

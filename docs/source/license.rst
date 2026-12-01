@@ -50,17 +50,18 @@ PURPOSE. See the GNU General Public License for more details.
 You should have received a copy of the GNU General Public License along with **pyEMAPS**, in
 its COPYING file. If not, see `<https://www.gnu.org/licenses/>`_.
 
-The emaps Engine and Its Licensed 4D-STEM Features
---------------------------------------------------
+The emaps Engine and Its Advanced Features
+------------------------------------------
 
 *emaps*, the compiled simulation engine that pip installs with pyEMAPS, is not covered by the GNU
 General Public License: it's proprietary software of EMLab Solutions, Inc., free only when it's
 used with pyEMAPS. Its *license.txt* and *COPYING* files are installed with it.
 
-**NOTE:** The 4D-STEM features of emaps require a separate license for use in commercial or
-production environments.
+The core features need no license. The advanced features (4D-STEM analysis, diffraction pattern
+databases and multislice simulations) need a license, for any use; you can try them free for
+7 days with ``pyemaps -l trial``. :doc:`free_and_licensed` lists which features are which.
 
-To buy a license for the 4D-STEM features:
+To buy a license for the advanced features:
 
 1. Write to support@emlabsoftware.com with the license you need: :ref:`contact:Licenses` has an
    email ready with the details we need.
@@ -80,9 +81,9 @@ To buy a license for the 4D-STEM features:
 
 See :ref:`License Activation` for the details, including the 7-day trial license.
 
-Usage of the 4D-STEM features without a valid license may be subject to legal action.
-
 Additional copyright notices and license terms applicable to portions of pyEMAPS are set forth
 in the `COPYING <https://github.com/emlab-solutions/pyemaps/blob/main/COPYING>`_ file.
+
+Using the advanced features without a valid license, or a trial license, isn't permitted.
 
 Contact support@emlabsoftware.com for any questions about the license terms.
