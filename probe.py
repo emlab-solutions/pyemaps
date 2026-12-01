@@ -452,12 +452,12 @@ def _routine(name):
 
 
 def _check_license(ierr):
-    # the licensed routines' errors 5 and 6
-    if ierr == 5:
-        from .errors import LicenseError
-        raise LicenseError('Multislice simulations are a licensed feature, and no active '
-                           'pyEMAPS license was found. Run "pyemaps -l trial" for a 7-day trial '
-                           'license, or contact support@emlabsoftware.com for one.')
+    # the licensed routines' errors 5 (no license), 8 (expired: a trial that has ended, from
+    # emaps 2.8.0) and 6 (not in this package)
+    if ierr in (5, 8):
+        from .errors import LicenseError, license_message, LICENSE_NONE, LICENSE_EXPIRED
+        raise LicenseError(license_message('Multislice simulation',
+                                           LICENSE_EXPIRED if ierr == 8 else LICENSE_NONE))
     if ierr == 6:
         from .errors import LicenseError
         raise LicenseError('Multislice simulations are a licensed feature, not in this emaps '

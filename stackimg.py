@@ -108,20 +108,26 @@ def _search_peaks(search_box, peak_threshold, min_snr):
         raise XDPImageError('min_snr needs a newer emaps: pip install --upgrade emaps') from e
 
 
+def _license_state(ret):
+    '''The license state a stem4d routine's return code means, or None if it isn't one.'''
+    from .errors import LICENSE_NONE, LICENSE_EXPIRED, LICENSE_UNREADABLE
+    return {stem4d.LICENSE_NONEXISTENT: LICENSE_NONE, stem4d.LICENSE_EXPIRED: LICENSE_EXPIRED,
+            stem4d.LICENSE_OTHERS: LICENSE_UNREADABLE}.get(ret)
+
+
+def _check_license_code(ret, feature):
+    '''Raise XDPImageError with the license message if *ret* is a license code.'''
+    state = _license_state(ret)
+    if state is not None:
+        from .errors import license_message
+        raise XDPImageError(license_message(feature, state))
+
+
 def _check_phase_map(ret, what):
     # a phase-map routine's return: 0, a license code, or -1
     if ret == 0:
         return
-    if ret == stem4d.LICENSE_EXPIRED:
-        raise XDPImageError('Phase mapping needs a valid license, and yours has expired. '
-                            'Contact support@emlabsoftware.com to renew it.')
-    if ret == stem4d.LICENSE_NONEXISTENT:
-        raise XDPImageError('Phase mapping needs a pyEMAPS license, and none was found. Run '
-                            '"pyemaps -l trial" for a 7-day trial license, or contact '
-                            'support@emlabsoftware.com.')
-    if ret == stem4d.LICENSE_OTHERS:
-        raise XDPImageError('Phase mapping could not read the license. Contact '
-                            'support@emlabsoftware.com if the problem persists.')
+    _check_license_code(ret, 'Phase mapping')
     raise XDPImageError(f'Phase map: could not {what}')
 
 
@@ -248,16 +254,7 @@ def _check_scan_call(ret, what):
     """A scan-analysis routine's return: 0, a license code, or -1 (with its reason printed)."""
     if ret == 0:
         return
-    if ret == stem4d.LICENSE_EXPIRED:
-        raise XDPImageError(f'{what} needs a valid license, and yours has expired. Contact '
-                            'support@emlabsoftware.com to renew it.')
-    if ret == stem4d.LICENSE_NONEXISTENT:
-        raise XDPImageError(f'{what} needs a pyEMAPS license, and none was found. Run '
-                            '"pyemaps -l trial" for a 7-day trial license, or contact '
-                            'support@emlabsoftware.com.')
-    if ret == stem4d.LICENSE_OTHERS:
-        raise XDPImageError(f'{what} could not read the license. Contact '
-                            'support@emlabsoftware.com if the problem persists.')
+    _check_license_code(ret, what)
     raise XDPImageError(f'{what} failed; the reason is printed above')
 
 
@@ -674,19 +671,8 @@ class StackImage():
                           self.dim[0], self.dim[1], self.dim[2], 
                           rmode = rmode, stack=stack)
             
-        # spell out license issues here before bailing out
-        if ret == stem4d.LICENSE_EXPIRED:
-            print(f"Your {product_name} license has expired. ")
-            print("Upgrade your license by purchasing a full license token by contacting support@emlabsoftware.com.")
-            print("Contact support@emlabsoftware.com if you think you have a valid license and the problem persists.")
-        elif ret == stem4d.LICENSE_NONEXISTENT:
-            print(f"Fail to find {product_name} license.")
-            print("Contact support@emlabsoftware.com if you think you have a valid license and the problem persists.")
-            print(f"Run \"pyemaps -l trial\" to obtain a free 7-day trial {product_name} license.")
-            print(f"Or, contact support@emlabsoftware.com to purchase a {product_name} license activation token.")
-        elif ret == stem4d.LICENSE_OTHERS:
-            print(f'Unknown error retrieving {product_name} license info!')
-            print(f'If persists, contact support@emlabsoftware.com')
+        # a license code: the same message as every advanced feature
+        _check_license_code(ret, 'Loading patterns for 4D-STEM analysis')
 
         if ret != 0:
             raise XDPImageError("Failed to import the image into pyEMAPS")

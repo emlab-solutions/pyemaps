@@ -138,12 +138,11 @@ def add_dpgen(target):
         #release the memory
         dpgen.cleanup()
 
-        if ret == -5:
-            from ..errors import LicenseError
-            raise LicenseError('Diffraction pattern database generation is a licensed feature, '
-                               'and no active pyEMAPS license was found. Run "pyemaps -l trial" '
-                               'for a 7-day trial license, or contact '
-                               'support@emlabsoftware.com for one.')
+        if ret in (-5, -7):
+            # -5 no license, -7 expired (a trial that has ended, from emaps 2.8.0)
+            from ..errors import LicenseError, license_message, LICENSE_NONE, LICENSE_EXPIRED
+            raise LicenseError(license_message('Diffraction pattern database generation',
+                                               LICENSE_EXPIRED if ret == -7 else LICENSE_NONE))
         if ret != 0:
             print(f'Error generating diffraction patterns for {self.name}')
             return -1, final_fp
