@@ -48,7 +48,7 @@ an advanced feature you can try free for 7 days (see :doc:`../../free_and_licens
 
       Crystals in place of amorphous films, and maps that hold whole repeats of the crystal.
 
-   .. grid-item-card:: Thick crystals: the multislice method :bdg-info:`7-day free trial`
+   .. grid-item-card:: Thick crystals: the multislice method :bdg-info:`Free 7-day trial`
       :link: multislice
       :link-type: doc
 

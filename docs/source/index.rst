@@ -106,7 +106,7 @@ What you can simulate
          Simulation of electron lens optical properties and impact of aberration correction
          on electron probes, Ronchigrams, CTF and HREM images.
 
-      .. grid-item-card:: 4D-STEM :bdg-info:`7-day free trial`
+      .. grid-item-card:: 4D-STEM :bdg-info:`Free 7-day trial`
          :img-top: _static/images/cards/orientmap.png
          :img-alt: Orientation map of a synthetic aluminium scan, in inverse pole figure colours
          :link: user_guide/stem4d/index
