@@ -84,7 +84,7 @@ Bloch images on the GPU
 
 With an NVIDIA GPU and the ``gpu`` extra installed (see :ref:`install_gpu`), pyEMAPS makes the
 images of large runs on the GPU. On an RTX 5070 Ti, paracetamol form II (about 1,300 strong
-beams at each of 289 sampling points) took 1.7 seconds instead of 13 on a 24-thread CPU. The
+beams at each of 197 sampling points) took 1.7 seconds instead of 13 on a 24-thread CPU. The
 *device* argument of :py:meth:`~pyemaps.crystals.Crystal.generateBloch` and
 :py:meth:`~pyemaps.crystals.Crystal.getBlochImages` says where:
 
