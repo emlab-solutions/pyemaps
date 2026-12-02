@@ -1,6 +1,23 @@
 Release Notes
 =============
 
+Unreleased
+----------
+
+New
+~~~
+
+- Bloch images on NVIDIA GPUs, with emaps 2.9.0. :py:meth:`~pyemaps.crystals.Crystal.generateBloch` and :py:meth:`~pyemaps.crystals.Crystal.getBlochImages` have a new *device* argument. With ``'auto'``, the default, a run with 400 or more strong beams that would take 2 seconds or more on the CPU is made on the GPU, and the rest on the CPU; ``'gpu'`` and ``'cpu'`` choose the device. On an RTX 5070 Ti, paracetamol form II (about 1,300 strong beams at each of 197 sampling points) took 1.7 seconds instead of 13 on a 24-thread CPU. The GPU's images agree with the CPU's to within 1e-5 of the brightest pixel, and a repeat run gives the same images. See :ref:`bloch_gpu`.
+- The GPU needs the new ``gpu`` extra, NVIDIA's libraries (about 650 MB): ``pip install "pyemaps[gpu]"``. It works with NVIDIA GPUs from 2018 on (GTX 16 or RTX 20 series and newer) and NVIDIA driver 580 or newer. See :ref:`install_gpu`.
+- ``pyemaps --device`` (``-d``) and :py:func:`~pyemaps.gpu.gpu_info` say whether Bloch images can use the computer's GPU, and if not, why. They work before the extra is installed, so you can check first.
+- The images record where they were made: :py:attr:`~pyemaps.ddiffs.BlochImgs.device`, :py:attr:`~pyemaps.ddiffs.BlochImgs.gpu_name` and :py:attr:`~pyemaps.ddiffs.BlochImgs.device_note`. If the GPU stops partway, the CPU makes the rest and a warning says so.
+
+Changes
+~~~~~~~
+
+- Bloch runs with fewer than 400 strong beams, or that the CPU makes in under 2 seconds, stay on the CPU and give the same images as before. That includes every run at the default settings. ``device='cpu'`` keeps every run on the CPU.
+- The warning before long Bloch runs gives the GPU's time when the GPU makes the images. On the CPU, it says what would let the GPU make them, such as a newer driver or the ``gpu`` extra.
+
 Version 2.11.0 Stable
 ---------------------
 

@@ -2,9 +2,15 @@
 Bloch images on an NVIDIA GPU, against the CPU, and how pyEMAPS chooses the device.
 
     python run_gpu.py -bc     # run every check (other arguments are ignored)
+    python run_gpu.py -t      # time three runs on the CPU, on the GPU and as device='auto' picks
 
 Exits 1 if any check fails, 0 if all pass. Without a usable NVIDIA GPU, or with an emaps that
 can't make Bloch images on one, it says why and exits 0.
+
+-t times paracetamol form I (about 550 strong beams), SiAlONa (about 700) and paracetamol
+form II (about 1,300) end to end, each in a new process: the timing point, the GPU's start and
+the images. device='auto' sends a run to the GPU from 400 strong beams and 2 s estimated on the
+CPU, which assumes the GPU is faster there; -t says where it isn't. It checks nothing and exits 0.
 
 Each run is a child process, so a crash in the native code fails that check instead of the
 whole run. Most runs choose the device with emaps' testing variable EMAPS_BLOCH_DEVICE (cpu or
@@ -45,6 +51,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import numpy as np
@@ -65,7 +72,11 @@ CASES = {
     # paracetamol form II: about 1,300 strong beams, 13 s on a 24-thread CPU
     'para II': dict(cif=str(HERE / 'cifdata' / 'organic' / '7105574.cif'), zone=(0, 0, 1),
                     cl=400, omega=20, sampling=8, dsize=0.05, sth=(200, 1000, 400)),
+    # paracetamol form I: about 550 strong beams, near where device='auto' starts using the GPU
+    'para I': dict(cif=str(HERE / 'cifdata' / 'organic' / '2104364.cif'), zone=(0, 1, 0),
+                   cl=400, omega=20, sampling=12, dsize=0.05, sth=(200, 1000, 400)),
 }
+TIMED = ('para I', 'SiAlONa', 'para II')
 TESTING = ('EMAPS_BLOCH_DEVICE', 'EMAPS_BLOCH_GPU_TIMING', 'EMAPS_BLOCH_GPU_MEM',
            'EMAPS_BLOCH_GPU_FAULT', 'EMAPS_BLOCH_PROPAGATION', 'CUDA_VISIBLE_DEVICES')
 CPU = {'EMAPS_BLOCH_DEVICE': 'cpu'}
@@ -120,12 +131,14 @@ def child(case, out, opts):
         return dict(dev=int(dev), ngpu=int(ngpu), ncpu=int(ncpu), msg=text(msg))
 
     def images(dev):
+        start = time.perf_counter()
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter('always')
             bl = cr.getBlochImages(sample_thickness=c['sth'], nType=nty,
                                    bSave=bool(opts.get('save')), device=dev)
+        seconds = time.perf_counter() - start
         return bl, dict(device(), used=bl.device, gpu=bl.gpu_name, note=bl.device_note,
-                        warnings=[str(w.message) for w in caught])
+                        warnings=[str(w.message) for w in caught], seconds=seconds)
 
     c = CASES[case]
     res = {}
@@ -143,7 +156,7 @@ def child(case, out, opts):
             emc = EMC(cl=c['cl'], zone=c['zone'], simc=simc)
         cr.beginBloch(omega=c['omega'], sampling=c['sampling'], dbsize=c['dsize'],
                       em_controls=emc)
-        res['ntilt'] = int(bloch.ntilt)
+        res['ntilt'], res['ndiag'] = int(bloch.ntilt), int(bloch.ndiag_max)
         bl = None
         try:
             bl, res['run'] = images(opts.get('device', 'auto'))
@@ -403,6 +416,40 @@ def c_device_lines(hidden):
     return fn
 
 
+def timing():
+    '''-t: each TIMED case end to end, on the CPU, on the GPU and as device='auto' picks'''
+    def secs(res):
+        s = res.get('run', {}).get('seconds')
+        return f'{s:.2f}' if s is not None else '-'
+
+    print('End to end, each in a new process: the timing point, the GPU\'s start, the images.')
+    print(f'{"":<10}{"strong":>8}{"":>8}{"CPU":>8}{"GPU":>8}{"GPU":>8}')
+    print(f'{"case":<10}{"beams":>8}{"points":>8}{"s":>8}{"s":>8}{"faster":>8}  device=\'auto\'')
+    slower = []
+    for case in TIMED:
+        try:
+            res = {d: run(case, {}, device=d)[1] for d in ('cpu', 'gpu', 'auto')}
+        except AssertionError as e:
+            print(f'{case:<10}the run failed: {e}')
+            continue
+        cs, gs = (res[d].get('run', {}).get('seconds') for d in ('cpu', 'gpu'))
+        auto = res['auto'].get('run', {})
+        chose = auto.get('used', '?')
+        if chose == 'cpu' and auto.get('note'):
+            chose += f' ({auto["note"]})'
+        x = f'{cs / gs:.1f}x' if cs and gs else '-'
+        print(f'{case:<10}{res["cpu"]["ndiag"]:>8,}{res["cpu"]["ntilt"]:>8}{secs(res["cpu"]):>8}'
+              f'{secs(res["gpu"]):>8}{x:>8}  {chose}')
+        for d in ('cpu', 'gpu', 'auto'):
+            if 'error' in res[d]:
+                print(f'{"":<10}{d}: {res[d]["error"]}')
+        if auto.get('used') == 'gpu' and cs and gs and gs >= cs:
+            slower.append(f'{case} ({gs:.2f} s on the GPU, {cs:.2f} s on the CPU)')
+    if slower:
+        print("device='auto' chose the GPU where it was slower here: " + '; '.join(slower))
+    return 0
+
+
 def main():
     global TMP
     from pyemaps.diffract import bloch
@@ -416,6 +463,11 @@ def main():
     print(f'GPU: {text(name)}, compute capability {ccmaj}.{ccmin}, {tot / 2**30:.1f} GB, '
           f'driver {text(drv)}')
     TMP = tempfile.mkdtemp(prefix='run_gpu_')
+    if '-t' in sys.argv[1:]:
+        try:
+            return timing()
+        finally:
+            shutil.rmtree(TMP, ignore_errors=True)
     try:
         for case in ('Silicon', 'Silicon LACBED', 'SiAlONa'):
             check(f'{case}: accuracy', c_accuracy(case))
