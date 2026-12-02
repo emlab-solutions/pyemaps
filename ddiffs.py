@@ -30,9 +30,10 @@ class BlochImgs:
 
         for emc, img in bloch_imgs:
             print(emc.simc.sth, img.shape)     # thickness (Å) and image size
+        print(bloch_imgs.device)               # 'cpu' or 'gpu': where they were made
     """
     def __init__(self, name):
-        
+
         """
         :param name: the crystal's name.
         :type name: str, required
@@ -40,6 +41,7 @@ class BlochImgs:
         """
         setattr(self, 'name', name)
         setattr(self, 'blochList', [])
+        self._set_device(None)
 
     @property
     def name(self):
@@ -47,6 +49,34 @@ class BlochImgs:
         The crystal's name.
         """
         return self._name
+
+    @property
+    def device(self):
+        """
+        Where the images were made: ``'cpu'`` or ``'gpu'``. ``None`` for a list that
+        :py:meth:`~pyemaps.crystals.Crystal.getBlochImages` or
+        :py:meth:`~pyemaps.crystals.Crystal.generateBloch` didn't make.
+        """
+        return self._device
+
+    @property
+    def gpu_name(self):
+        """
+        The name of the GPU that made the images, such as ``'NVIDIA GeForce RTX 5070 Ti'``;
+        ``None`` if the CPU made them.
+        """
+        return self._gpu_name
+
+    @property
+    def device_note(self):
+        """
+        Why ``device='auto'`` chose the CPU, such as a short run or the GPU's reason, or how the
+        GPU shared the work with the CPU; empty if there's nothing to say.
+        """
+        return self._device_note
+
+    def _set_device(self, device, gpu_name=None, note=''):
+        self._device, self._gpu_name, self._device_note = device, gpu_name, note
 
     @property
     def blochList(self):

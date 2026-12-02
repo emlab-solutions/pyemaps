@@ -48,6 +48,30 @@ To read EMD files (``.emd``) from Thermo Fisher Velox or in the Berkeley EMD for
 
 See :doc:`user_guide/stem4d/data`.
 
+.. _install_gpu:
+
+Dynamic diffraction on an NVIDIA GPU
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Large dynamic diffraction (Bloch) runs are several times faster on an NVIDIA GPU from 2018 or
+newer (Turing: GeForce GTX 16 and RTX 20 series, or later), with NVIDIA driver 580 or newer.
+First check that yours qualifies:
+
+.. code-block:: console
+
+   pyemaps --device
+
+It prints the CPU, and on a computer with an NVIDIA GPU, whether Bloch images can use it. If they
+can, or the only reason given is NVIDIA's missing libraries, install the ``gpu`` extra, which
+adds them (about 650 MB):
+
+.. code-block:: console
+
+   pip install "pyemaps[gpu]"
+
+pyEMAPS then makes large runs on the GPU and the rest on the CPU; see :ref:`bloch_gpu`. Intel and
+AMD GPUs aren't used.
+
 Check the installation
 ----------------------
 

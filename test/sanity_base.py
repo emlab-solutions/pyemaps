@@ -15,6 +15,9 @@ import os
 from pathlib import Path
 import pickle
 
+# The baselines are the CPU's, byte for byte: Bloch images stay on the CPU whatever
+# device='auto' would choose (run_gpu.py checks the GPU)
+os.environ.setdefault('EMAPS_BLOCH_DEVICE', 'cpu')
 
 feat_list=[
             'diff', 

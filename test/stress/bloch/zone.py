@@ -6,6 +6,9 @@ MAX_PROCWORKERS = 2
 import os
 import time
 import sys
+# The baseline is the CPU's, byte for byte: the images stay on the CPU whatever device='auto'
+# would choose (run_gpu.py checks the GPU)
+os.environ.setdefault('EMAPS_BLOCH_DEVICE', 'cpu')
 from pyemaps import fileutils as ef
 
 from contextlib import contextmanager
