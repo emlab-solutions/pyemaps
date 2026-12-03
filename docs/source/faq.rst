@@ -65,7 +65,8 @@ What Can I Do to Speed Up Dynamic Diffraction Simulations?
 
 A Bloch (dynamic diffraction) simulation takes much more computation than a kinematic one, so
 it's much slower. Large simulations, with more than 512 beams, already run parts of the
-calculation in parallel threads.
+calculation in parallel threads, and with an NVIDIA GPU, large runs are made on the GPU, several
+times faster; see :ref:`bloch_gpu`.
 
 When you run several simulations, for example with different microscope controls, run them in
 parallel processes with Python's ``concurrent.futures``:
@@ -81,6 +82,28 @@ parallel processes with Python's ``concurrent.futures``:
                    for emc in make_controls(control, random_sim)]
 
 This is an excerpt from the *si_bloch.py* sample, which has the complete script. ``pyemaps -cp
-samples`` copies the samples into a *pyemaps_samples* folder; see :doc:`examples`.
+samples`` copies the samples into a *pyemaps_samples* folder; see :doc:`examples`. Processes
+that make large runs at the same time share the GPU and its memory; a run that finds too little
+free GPU memory is made on the CPU.
 
 We keep working on pyEMAPS' performance, and welcome suggestions at support@emlabsoftware.com.
+
+Why Don't Bloch Simulations Use My GPU?
+---------------------------------------
+
+``pyemaps --device`` on the command line, or :py:func:`~pyemaps.gpu.gpu_info` in Python, says
+why. The usual reasons:
+
+* It isn't an NVIDIA GPU. pyEMAPS uses NVIDIA GPUs only; Intel and AMD GPUs aren't used.
+* NVIDIA's libraries aren't installed: ``pip install "pyemaps[gpu]"`` adds them.
+* The NVIDIA driver is older than version 580. The GPU can still be used once the driver is
+  updated, from the NVIDIA App or https://www.nvidia.com/drivers; on a laptop, choose the GPU
+  series marked "(Notebooks)". See :ref:`install_gpu` for the steps.
+* The GPU is from before 2018 (compute capability below 7.5, older than Turing), which NVIDIA's
+  current libraries no longer support.
+* The run is short. With ``device='auto'``, the default, runs with fewer than 400 strong beams,
+  or that the CPU makes in under 2 seconds, stay on the CPU, and the images'
+  :py:attr:`~pyemaps.ddiffs.BlochImgs.device_note` says so. ``device='gpu'`` puts any run on
+  the GPU.
+
+See :ref:`bloch_gpu`.

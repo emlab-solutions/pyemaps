@@ -54,6 +54,10 @@ jobs:
           python -m pip list
           python -c "import emaps, pyemaps, importlib.metadata as m; print('emaps', m.version('emaps'), 'PKG_TYPE', emaps.PKG_TYPE, '| pyemaps', m.version('pyemaps'))"
           pyemaps -v
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # the CPU, and the GPU if the runner has one: exits 0 either way
+          pyemaps -d
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Sanity tests
         run: python test\ci_sanity.py

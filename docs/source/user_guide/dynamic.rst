@@ -77,6 +77,42 @@ The memory is mostly:
   propagated point and 32 × N\ :sup:`2` for an eigenproblem, plus 16 KB per strong beam and
   about 64 to 80 MB for the math library. N is at most 2,500, or 1,500 in the free version.
 
+.. _bloch_gpu:
+
+Bloch images on the GPU
+-----------------------
+
+With an NVIDIA GPU and the ``gpu`` extra installed (see :ref:`install_gpu`), pyEMAPS makes the
+images of large runs on the GPU. On an RTX 5070 Ti, paracetamol form II (about 1,300 strong
+beams at each of 197 sampling points) took 1.7 seconds instead of 13 on a 24-thread CPU. The
+*device* argument of :py:meth:`~pyemaps.crystals.Crystal.generateBloch` and
+:py:meth:`~pyemaps.crystals.Crystal.getBlochImages` says where:
+
+* ``'auto'``, the default: the GPU, if it can make the images and the timing point above
+  estimates 2 seconds or more on the CPU; the CPU otherwise. Runs with fewer than 400 strong
+  beams stay on the CPU without starting the GPU. If the GPU lacks the memory for the run, the
+  CPU makes the images.
+* ``'gpu'``: the GPU, or a :py:class:`~pyemaps.errors.BlochError` that says why it can't.
+* ``'cpu'``: the CPU, as before.
+
+.. code-block:: python
+
+    images = crystal.generateBloch(em_controls=emc, device='gpu')
+    print(images.device, images.gpu_name)    # gpu NVIDIA GeForce RTX 5070 Ti
+
+The images record where they were made: :py:attr:`~pyemaps.ddiffs.BlochImgs.device` is
+``'cpu'`` or ``'gpu'``, and :py:attr:`~pyemaps.ddiffs.BlochImgs.device_note` says why
+``'auto'`` chose the CPU. If the GPU stops partway, the CPU makes the rest and a warning says
+so. The long-run warning gives the time on the GPU when the GPU makes the images.
+
+The GPU always propagates the beams through the thicknesses. Its images agree with the CPU's
+propagation to within 1e-5 of each image's brightest pixel, and a repeat run gives the same
+images, bit for bit. Small crystals and thick samples, which the CPU solves as eigenproblems,
+can differ by up to about 2e-4 of the brightest pixel, as the CPU's own two methods do.
+
+:py:func:`~pyemaps.gpu.gpu_info`, or ``pyemaps --device`` on the command line, says whether the
+GPU can make Bloch images, and if not, why. Intel and AMD GPUs aren't used.
+
 Simulating a series of CBED patterns
 ------------------------------------
 

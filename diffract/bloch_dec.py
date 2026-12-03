@@ -66,13 +66,16 @@ def add_bloch(target):
     import numpy as np
     from numpy import asfortranarray as farray
     from .. import TY_NORMAL, TY_LACBED
+    import os
     import time
     import warnings
     from . import _resources as _res
+    from .. import gpu as _gpu
 
     BIMG_EXT = '.im3'
     MAX_BIMGFN = 256
     CBED_MODE = DEF_MODE + 1
+    GPU_UNAVAILABLE = -4    # getimage: the GPU can't make the images, and nothing was done
 
     def _getBlochFN(self):
         '''
@@ -261,16 +264,85 @@ def add_bloch(target):
         seconds = time.perf_counter() - start
         return (int(method), seconds) if ret == 0 else (None, None)
 
-    def _checkBlochImages(self, det_size, nslices, thicknesses):
+    def _setDevice(dev):
+        '''The images' device in emaps: 0 the CPU, 1 the GPU. An emaps without GPU support
+        has only the CPU.'''
+        if hasattr(bloch, 'set_device'):
+            bloch.set_device(dev)
+
+    def _imageDevice():
+        '''How emaps made the last images: (sampling points on the GPU, on the CPU, why the GPU
+        couldn't make them or stopped, empty if it didn't).'''
+        _, ngpu, ncpu, msg = bloch.get_image_device()
+        return int(ngpu), int(ncpu), _gpu._text(msg)
+
+    def _gpuError(info, reason):
+        '''The BlochError for device='gpu' when the GPU can't make the images.'''
+        where = f'the GPU ({info.name})' if info is not None and info.name else 'the GPU'
+        return BlochError(f"Bloch images can't run on {where}: {reason}. With device='cpu' "
+                          f"or 'auto', the CPU makes them.")
+
+    def _autoDevice(ndiag, seconds):
+        '''
+        device='auto': ('gpu' or 'cpu', the GPUInfo if the GPU was checked, emaps' answer for it,
+        why the CPU makes the images). Checking the GPU starts it, so that happens only for
+        images estimated at GPU_MIN_SECONDS or more on the CPU.
+        '''
+        if not hasattr(bloch, 'set_device'):
+            return 'cpu', None, None, 'this emaps has no GPU support'
+        if ndiag < _res.PILOT_MIN_NDIAG:
+            return 'cpu', None, None, (f'{ndiag:,} strong beams, fewer than '
+                                       f'{_res.PILOT_MIN_NDIAG}: a short run')
+        if seconds is None:
+            return 'cpu', None, None, "the images couldn't be timed"
+        if seconds < _res.GPU_MIN_SECONDS:
+            return 'cpu', None, None, (f'about {seconds:.1f} s on the CPU, under the '
+                                       f'{_res.GPU_MIN_SECONDS:g} s that makes the GPU worth '
+                                       f'starting')
+        stat, info = _gpu._gpu_status()
+        if not info.usable:
+            return 'cpu', info, stat, info.reason
+        return 'gpu', info, stat, ''
+
+    def _warnLongRun(device, info, ndiag, ntilt, seconds, why, stacklevel):
+        '''
+        Warn if the images will take longer than LONG_RUN_SECONDS: *seconds* on the CPU, less
+        on the GPU. *why*, for the CPU, says why the GPU isn't making them, if that helps.
+        '''
+        where = 'on this computer'
+        if device == 'gpu':
+            seconds /= _res.gpu_speedup(ndiag)
+            where = f'on the GPU ({info.name})' if info is not None and info.name else 'on the GPU'
+        if seconds <= _res.LONG_RUN_SECONDS:
+            return
+        msg = (f'These Bloch images will take {_res.duration(seconds)} {where}: {ndiag:,} strong '
+               f'beams at each of {ntilt} sampling points. To shorten it, lower sampling (the time '
+               f'grows with its square), omega, or gmax in em_controls.')
+        if device == 'cpu' and why:
+            msg += f' {why}'
+        warnings.warn(msg, stacklevel=stacklevel + 1)
+
+    def _checkBlochImages(self, det_size, nslices, thicknesses, device='cpu'):
        """
-       Before the session's images are made: raise BlochError if they need more memory than is
-       free, and warn if they will take long. The time is measured on this computer, by solving
-       one sampling point on its own, as the images will solve it (about 1% of the work), and
+       Before the session's images are made: choose the device, raise BlochError if they need
+       more memory than is free or *device* is 'gpu' and the GPU can't make them, and warn if
+       they will take long. The time is measured on this computer, by solving one sampling
+       point on its own on the CPU, as the images will solve it (about 1% of the work), and
        scaling to all of them; only when at least PILOT_MIN_NDIAG (400) beams are strong, since
        smaller runs are short. That point also says how the images are solved: by propagating
        the beams through the thicknesses, or as an eigenproblem, which needs more memory.
+
+       *device* is 'cpu', 'gpu', or 'auto' to choose: the GPU when it can make the images and
+       the CPU would take at least GPU_MIN_SECONDS (2), else the CPU. Returns (the device,
+       'cpu' or 'gpu'; the GPUInfo if the GPU was checked, else None; why 'auto' chose the CPU,
+       empty otherwise; the images' estimated seconds on the CPU, None if not timed).
        """
        ndiag, ntilt = int(bloch.ndiag_max), int(bloch.ntilt)
+       info = None
+       if device == 'gpu':
+            info = _gpu.gpu_info()
+            if not info.usable:
+                raise _gpuError(info, info.reason)
        threads = min(_res.openmp_threads(), max(ntilt, 1))
        method, seconds = None, None
        if ndiag >= _res.PILOT_MIN_NDIAG:
@@ -289,21 +361,25 @@ def add_bloch(target):
             warnings.warn(f'The images need {_res.gb(need)} of memory, more than half of the '
                           f'{_res.gb(free)} free; the computer may slow down.', stacklevel=3)
 
-       if seconds is None:
-            return          # a short run, not timed
-       seconds *= _res.pilot_factor(method) * ntilt
-       if seconds > _res.LONG_RUN_SECONDS:
-            warnings.warn(f'These Bloch images will take {_res.duration(seconds)} on this '
-                          f'computer: {ndiag:,} strong beams at each of {ntilt} '
-                          f'sampling points. To shorten it, lower sampling (the time grows with '
-                          f'its square), omega, or gmax in em_controls.', stacklevel=3)
+       if seconds is not None:
+            seconds *= _res.pilot_factor(method) * ntilt
+       note, stat = '', None
+       if device == 'auto':
+            device, info, stat, note = _autoDevice(ndiag, seconds)
+       if seconds is not None:
+            # an NVIDIA GPU that a new driver or the gpu extra would put to work
+            why = (f'An NVIDIA GPU would be faster, but {info.reason}.'
+                   if stat in _gpu._FIXABLE else '')
+            _warnLongRun(device, info, ndiag, ntilt, seconds, why, stacklevel=3)
+       return device, info, note, seconds
 
     def getBlochImages(self,
                   sample_thickness = DEF_THICKNESS,
                   pix_size = DEF_PIXSIZE,
                   det_size = DEF_DETSIZE,
                   nType = TY_NORMAL,
-                  bSave = False):
+                  bSave = False,
+                  device = 'auto'):
        """
        Get the dynamic diffraction images from the session started by :py:meth:`~pyemaps.crystals.Crystal.beginBloch`:
        one image per sample thickness, or, for large-angle CBED, one per thickness and calculated
@@ -324,12 +400,21 @@ def add_bloch(target):
        :param bSave: if ``True``, also save the images to a raw ``.im3`` file in the ``bloch``
            folder of the pyEMAPS data folder; see :ref:`Environment Variables <Environment Variables>`.
        :type bSave: bool, optional
+       :param device: ``'auto'`` (the default), ``'cpu'`` or ``'gpu'``: where to make the
+           images. ``'auto'`` uses an NVIDIA GPU that can make them (see
+           :py:func:`~pyemaps.gpu.gpu_info`) when they would take 2 seconds or more on the CPU,
+           and the CPU otherwise. ``'gpu'`` raises ``BlochError``, saying why, if the GPU can't
+           make them. ``'cpu'`` never starts the GPU. The images record where they were made
+           (:py:attr:`~pyemaps.ddiffs.BlochImgs.device`); see
+           :ref:`Bloch images on the GPU <bloch_gpu>`.
+       :type device: str, optional
        :return: the images, each with the controls and thickness it was made with.
        :rtype: :py:class:`~pyemaps.ddiffs.BlochImgs`
        :raise ~pyemaps.errors.BlochListError: if *sample_thickness*, *pix_size* or *det_size* is invalid, or there
            are too many thicknesses.
-       :raise ~pyemaps.errors.BlochError: if the images need more memory than is free, they can't be made, or
-           the file can't be written.
+       :raise ~pyemaps.errors.BlochError: if the images need more memory than is free, they can't be made, the
+           file can't be written, *device* isn't one of the three, or it's ``'gpu'`` and the GPU
+           can't make them.
 
        .. warning::
 
@@ -342,7 +427,8 @@ def add_bloch(target):
 
            Before making the images, pyEMAPS checks that they fit in the free memory. When 400
            or more beams are diagonalized, it also times one sampling point on this computer, and
-           if the images will take more than a minute, a Python warning says roughly how long. The time grows with the square of *sampling*
+           if the images will take more than a minute, a Python warning says roughly how long,
+           on the GPU if it makes them. The time grows with the square of *sampling*
            and steeply with the number of beams diagonalized, which *omega* and *gmax* set.
        """
        from copy import deepcopy
@@ -375,16 +461,21 @@ def add_bloch(target):
        if ndep > MAX_DEPTH:
             raise BlochListError(f'Number of sample thickness cannot exceed {MAX_DEPTH}')
 
-       self._checkBlochImages(det_size, ndep * (bloch.getncalcbeams() if nType == TY_LACBED else 1),
-                              thlist)
+       if not isinstance(device, str) or device.lower() not in _gpu._DEVICES:
+            raise BlochError(f"device must be 'auto', 'cpu' or 'gpu', not {device!r}")
+       requested = _gpu._requested_device(device.lower())
+
+       use, info, note, cpu_seconds = self._checkBlochImages(
+            det_size, ndep * (bloch.getncalcbeams() if nType == TY_LACBED else 1), thlist,
+            requested)
 
        # save the input as optional control attributes
        imgfn =''
-       if bSave: 
+       if bSave:
             imgfn, bfn, l = self._getBlochFN()
             if l > MAX_BIMGFN-1:
                 raise BlochError(f'File name must not exceed {MAX_BIMGFN-1}')
-            
+
             if bloch.openimgfile(det_size, ndep, bfn, l) != 0:
                 raise BlochError('Error opening file for write, check if you have write permission')
 
@@ -395,23 +486,64 @@ def add_bloch(target):
        if isLACBED:
            nout = bloch.getncalcbeams()
            nslices = ndep*nout
-           
+
        bimg = farray(np.zeros((det_size, det_size, nslices), dtype=np.float32))
        thl = farray(np.array(thlist), dtype=int)
 
-       bimg, ret = bloch.getimage(thl,
+       def images(bimg):
+            return bloch.getimage(thl,
                                   bimg,
                                   teta = 0,
                                   pix = pix_size,
                                   det = det_size,
                                   blacbed = isLACBED,
                                   bsave = bSave)
-       
+
+       _setDevice(1 if use == 'gpu' else 0)
+       try:
+            bimg, ret = images(bimg)
+            if ret == GPU_UNAVAILABLE and use == 'gpu':
+                # the GPU can't make them, and nothing was done: no image, nothing in the file
+                reason = _imageDevice()[2] or 'no reason given'
+                if requested == 'gpu':
+                    if bSave:
+                        bloch.closeimgfile()
+                        try:
+                            os.remove(imgfn)
+                        except OSError:
+                            pass
+                    raise _gpuError(info, reason)
+                use, note = 'cpu', f"the GPU couldn't make them: {reason}"
+                if cpu_seconds is not None:
+                    _warnLongRun('cpu', info, int(bloch.ndiag_max), int(bloch.ntilt),
+                                 cpu_seconds, f'The GPU couldn\'t make them: {reason}.',
+                                 stacklevel=2)
+                _setDevice(0)
+                bimg.fill(0)
+                bimg, ret = images(bimg)
+       finally:
+            _setDevice(0)       # the default, for the session's next images
+
        if(ret != 0):
             raise BlochError("bloch image generation failed!")
-       
+
+       gpu_name = None
+       if use == 'gpu':
+            ngpu, ncpu, msg = _imageDevice()
+            if msg:             # the GPU stopped partway, and the CPU made the rest
+                note = (f'the GPU stopped partway ({msg}): it made {ngpu:,} of the '
+                        f'{ngpu + ncpu:,} sampling points, and the CPU the rest')
+                warnings.warn(f'Bloch images: {note}. The images are complete.', stacklevel=2)
+            elif ncpu:
+                note = f'the CPU solved {ncpu:,} of the {ngpu + ncpu:,} sampling points'
+            if ngpu:
+                gpu_name = info.name if info is not None and info.name else None
+            else:
+                use = 'cpu'
+
 # build a image list
        bimgs = BImgList(self.name)
+       bimgs._set_device(use, gpu_name, note)
 
        self.session_controls(pix_size=pix_size, det_size=det_size)
        
@@ -643,7 +775,8 @@ def add_bloch(target):
                             sample_thickness = DEF_THICKNESS,           
                             em_controls = None,
                             nType = TY_NORMAL,
-                            bSave = False):
+                            bSave = False,
+                            device = 'auto'):
         """
         Simulate dynamic diffraction (Bloch wave) images in one call. It's the same as calling
         :py:meth:`~pyemaps.crystals.Crystal.beginBloch`, :py:meth:`~pyemaps.crystals.Crystal.getBlochImages` and :py:meth:`~pyemaps.crystals.Crystal.endBloch`.
@@ -676,10 +809,13 @@ def add_bloch(target):
         :param bSave: if ``True``, also save the images to a raw ``.im3`` file in the ``bloch``
             folder of the pyEMAPS data folder.
         :type bSave: bool, optional
+        :param device: ``'auto'`` (the default), ``'cpu'`` or ``'gpu'``: where to make the
+            images; see :py:meth:`~pyemaps.crystals.Crystal.getBlochImages`.
+        :type device: str, optional
         :return: the images, each with the controls and thickness it was made with.
         :rtype: :py:class:`~pyemaps.ddiffs.BlochImgs`
-        :raise ~pyemaps.errors.BlochError: if an input is invalid, the run needs more memory than is free, or
-            the simulation fails.
+        :raise ~pyemaps.errors.BlochError: if an input is invalid, the run needs more memory than is free,
+            *device* is ``'gpu'`` and the GPU can't make the images, or the simulation fails.
         :raise ~pyemaps.errors.BlochListError: if *sample_thickness*, *pix_size* or *det_size* is invalid.
 
         .. warning::
@@ -718,7 +854,8 @@ def add_bloch(target):
                     pix_size = pix_size,
                     det_size = det_size,
                     nType = nType,
-                    bSave = bSave)
+                    bSave = bSave,
+                    device = device)
 
             except (BlochError, BlochListError) as e:
                 raise

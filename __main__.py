@@ -103,6 +103,7 @@ def main():
         pyemaps -c (--copyright)
         pyemaps -cp (--copy) [samples|notebooks]
         pyemaps -v (--version)
+        pyemaps -d (--device)
         pyemaps -l (--license) <trial|info|license token>
 
         To get help on all options, use:
@@ -163,13 +164,20 @@ The token is obtained from EMLab Solutions, Inc. by writing to support@emlabsoft
                         action='store_true',
                         help="run basic pyEMAPS sample code, serving as pyEMAPS liveness test.", 
                         required=False)
-    parser.add_argument("-v", 
-                        "--version", 
-                        default=False, 
-                        help="display pyEMAPS version.", 
+    parser.add_argument("-v",
+                        "--version",
+                        default=False,
+                        help="display pyEMAPS version.",
                         action='store_true',
                         required=False)
-   
+    parser.add_argument("-d",
+                        "--device",
+                        default=False,
+                        action='store_true',
+                        help="show the CPU that dynamic diffraction (Bloch) images run on, and\n"
+                             "the NVIDIA GPU, if there is one, and whether it can make them.",
+                        required=False)
+
     try:
         args = parser.parse_args()
     except argparse.ArgumentTypeError as e:
@@ -197,7 +205,11 @@ The token is obtained from EMLab Solutions, Inc. by writing to support@emlabsoft
     if args.version:
         print(f'pyEMAPS {vers.lower()}')
         exit(0)
-    elif args.copyright: 
+    elif args.device:
+        from .gpu import _device_lines
+        print('\n'.join(_device_lines()))
+        exit(0)
+    elif args.copyright:
         print(scopyrit)
         exit(0)  
     else:

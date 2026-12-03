@@ -5,15 +5,20 @@ memory than is free stops with BlochError before allocating it, a long run gets 
 the session is freed either way. The free memory and the time limit are faked, so the checks
 run on Silicon in seconds.
 
+It also checks the images' device argument (device='auto', 'cpu' or 'gpu'), gpu_info() and
+pyemaps --device, which pass with or without a GPU that can make the images: on one, the GPU
+makes them; without, device='gpu' stops with the reason. run_gpu.py checks the GPU's images.
+
     python run_bloch_resources.py      # any arguments (such as ci_sanity's "-bc all") are ignored
 
 Needs no license; runs in CI. Exits 1 if any check fails.
 '''
 import io
 import os
+import subprocess
 import sys
 import warnings
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 
 RESULTS = []
 
@@ -28,32 +33,49 @@ def check(name, fn):
         RESULTS.append((name, False, f'{type(e).__name__}: {e}'))
 
 
-def bloch(free=None, long_run=None, pilot_min=None):
+@contextmanager
+def device_env(value=None):
+    '''EMAPS_BLOCH_DEVICE set to *value*, or unset, inside: a test suite may have set it.'''
+    saved = os.environ.pop('EMAPS_BLOCH_DEVICE', None)
+    if value is not None:
+        os.environ['EMAPS_BLOCH_DEVICE'] = value
+    try:
+        yield
+    finally:
+        os.environ.pop('EMAPS_BLOCH_DEVICE', None)
+        if saved is not None:
+            os.environ['EMAPS_BLOCH_DEVICE'] = saved
+
+
+def bloch(free=None, long_run=None, pilot_min=None, gpu_min=None, **kw):
     '''
     Silicon's default Bloch run, with the free memory faked as *free* (a function returning
-    bytes, or None), the long-run limit set to *long_run* seconds, and the fewest beams
-    diagonalized for the timing point set to *pilot_min*. Returns (result or BlochError, warning
-    messages).
+    bytes, or None), the long-run limit set to *long_run* seconds, the fewest beams
+    diagonalized for the timing point set to *pilot_min*, the shortest run device='auto' puts
+    on the GPU set to *gpu_min* seconds, and *kw* passed to generateBloch (device). Returns
+    (result or BlochError, warning messages).
     '''
     from pyemaps import Crystal, BlochError
     from pyemaps.diffract import _resources as R
-    saved = R.available_memory, R.LONG_RUN_SECONDS, R.PILOT_MIN_NDIAG
+    saved = R.available_memory, R.LONG_RUN_SECONDS, R.PILOT_MIN_NDIAG, R.GPU_MIN_SECONDS
     if free is not None:
         R.available_memory = free
     if long_run is not None:
         R.LONG_RUN_SECONDS = long_run
     if pilot_min is not None:
         R.PILOT_MIN_NDIAG = pilot_min
+    if gpu_min is not None:
+        R.GPU_MIN_SECONDS = gpu_min
     try:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter('always')
             try:
                 with redirect_stdout(io.StringIO()):
-                    result = Crystal.from_builtin('Silicon').generateBloch(sampling=4)
+                    result = Crystal.from_builtin('Silicon').generateBloch(sampling=4, **kw)
             except BlochError as e:
                 result = e
     finally:
-        R.available_memory, R.LONG_RUN_SECONDS, R.PILOT_MIN_NDIAG = saved
+        R.available_memory, R.LONG_RUN_SECONDS, R.PILOT_MIN_NDIAG, R.GPU_MIN_SECONDS = saved
     return result, [str(w.message) for w in caught]
 
 
@@ -167,6 +189,98 @@ def c_unknown_memory():
     return 'free memory unknown: no memory checks, the run goes ahead'
 
 
+def c_gpu_info():
+    from pyemaps import gpu_info, GPUInfo
+    info = gpu_info()
+    assert isinstance(info, GPUInfo), type(info)
+    assert info.usable == (info.reason == ''), info
+    if info.usable:
+        assert info.name and info.memory > 0 and info.compute_capability >= (7, 5), info
+    assert str(info)
+    return str(info)
+
+
+def c_device_lines():
+    res = subprocess.run([sys.executable, '-m', 'pyemaps', '--device'], capture_output=True,
+                         text=True)
+    lines = res.stdout.splitlines()
+    assert res.returncode == 0, f'exit {res.returncode}: {(res.stdout + res.stderr)[-500:]}'
+    assert lines and lines[0].startswith('CPU: ') and 'threads' in lines[0], lines
+    assert all(l.startswith('GPU: ') for l in lines[1:]) and len(lines) <= 2, lines
+    return ' | '.join(lines)
+
+
+def c_device_cpu():
+    with device_env():
+        result, _ = bloch(device='cpu')
+    assert not isinstance(result, Exception), result
+    assert (result.device, result.gpu_name, result.device_note) == ('cpu', None, ''), \
+        (result.device, result.gpu_name, result.device_note)
+    return "device='cpu': the CPU"
+
+
+def c_device_auto():
+    # Silicon diagonalizes 21 beams: a short run, which never starts the GPU
+    with device_env():
+        result, _ = bloch()
+    assert not isinstance(result, Exception), result
+    assert result.device == 'cpu' and result.gpu_name is None, result.device
+    assert result.device_note, 'no note on why the CPU made them'
+    return f"device='auto', a short run: the CPU ({result.device_note})"
+
+
+def c_device_auto_long():
+    # with the timing point solved and any run long enough for the GPU, 'auto' takes the GPU
+    # if it can make the images, and says why not otherwise
+    from pyemaps import gpu_info
+    info = gpu_info()
+    with device_env():
+        result, _ = bloch(pilot_min=0, gpu_min=0)
+    assert not isinstance(result, Exception), result
+    if info.usable:
+        assert result.device == 'gpu' and result.gpu_name == info.name, \
+            (result.device, result.gpu_name, result.device_note)
+        return f"device='auto' on a long run: the GPU ({info.name})"
+    assert result.device == 'cpu' and result.device_note, (result.device, result.device_note)
+    return f"device='auto' on a long run, no usable GPU: the CPU ({result.device_note})"
+
+
+def c_device_gpu():
+    from pyemaps import gpu_info
+    info = gpu_info()
+    with device_env():
+        result, _ = bloch(device='gpu')
+    if info.usable:
+        assert not isinstance(result, Exception), result
+        assert result.device == 'gpu' and result.gpu_name == info.name, \
+            (result.device, result.gpu_name)
+        return f"device='gpu': the GPU ({info.name})"
+    msg = str(result)
+    assert isinstance(result, Exception), f'no BlochError: made on the {result.device}'
+    assert info.reason in msg and "device='cpu'" in msg, msg
+    with device_env():
+        after, _ = bloch()      # the stopped run left nothing behind
+    assert not isinstance(after, Exception), after
+    return f"device='gpu' without a usable GPU: BlochError ({info.reason})"
+
+
+def c_device_invalid():
+    with device_env():
+        result, _ = bloch(device='tpu')
+    msg = str(result)
+    assert isinstance(result, Exception) and "'auto', 'cpu' or 'gpu'" in msg, result
+    return "device='tpu': BlochError"
+
+
+def c_device_forced():
+    # emaps' testing variable overrides the argument, in pyEMAPS as in emaps
+    with device_env('cpu'):
+        result, _ = bloch(device='gpu')
+    assert not isinstance(result, Exception), result
+    assert result.device == 'cpu', result.device
+    return "EMAPS_BLOCH_DEVICE=cpu with device='gpu': the CPU"
+
+
 def main():
     for name, fn in (('sizes and durations', c_formats),
                      ('free memory and threads', c_system),
@@ -176,7 +290,15 @@ def main():
                      ('more than half the free memory', c_half),
                      ('the long-run warning', c_long_run),
                      ('short runs skip the timing point', c_short_run),
-                     ('free memory unknown', c_unknown_memory)):
+                     ('free memory unknown', c_unknown_memory),
+                     ('gpu_info', c_gpu_info),
+                     ('pyemaps --device', c_device_lines),
+                     ("device='cpu'", c_device_cpu),
+                     ("device='auto', short run", c_device_auto),
+                     ("device='auto', long run", c_device_auto_long),
+                     ("device='gpu'", c_device_gpu),
+                     ('an unknown device', c_device_invalid),
+                     ('EMAPS_BLOCH_DEVICE', c_device_forced)):
         check(name, fn)
     for name, ok, msg in RESULTS:
         print(f'{"PASS" if ok else "FAIL"}  {name}: {msg}')

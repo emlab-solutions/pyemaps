@@ -1,5 +1,10 @@
 
+import os
 import time
+
+# The baselines are the CPU's times: Bloch images stay on the CPU whatever device='auto' would
+# choose
+os.environ.setdefault('EMAPS_BLOCH_DEVICE', 'cpu')
 
 perf_fname_dict = {
     'dif': 'perf_baseline_dif.json',

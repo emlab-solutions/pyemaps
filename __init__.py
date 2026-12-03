@@ -177,6 +177,9 @@ from .phasemap import PhaseMap, PM_NONE
 #--------------Electron probes, Ronchigrams and CTF (emaps' probe module; free)----------------
 from .probe import Probe
 
+#--------------Whether an NVIDIA GPU can make Bloch images (emaps checks; no extra needed)-------
+from .gpu import gpu_info, GPUInfo
+
 if PKG_TYPE != TYPE_FREE:
     #------------------Diffraction Database Generator - paid package only---------------------------
     try:

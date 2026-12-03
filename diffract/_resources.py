@@ -62,7 +62,12 @@ LONG_RUN_SECONDS = 60
 
 # The timing point is solved only when this many beams or more are diagonalized: below it, runs on
 # a 6-core PC took under 10 seconds at the default sampling, and the point would cost up to 3%.
+# device='auto' never starts the GPU below it either.
 PILOT_MIN_NDIAG = 400
+
+# device='auto' makes the images on the GPU, when it can, if the timing point estimates at least
+# this long on the CPU: below it, starting the GPU costs about as much as it saves.
+GPU_MIN_SECONDS = 2.0
 
 
 def available_memory():
@@ -123,6 +128,16 @@ def images_bytes(ndiag, threads, det_size, nslices, propagated=False):
 def pilot_factor(method):
     '''How much shorter, each, the sampling points take side by side than the timing point.'''
     return PILOT_FACTORS.get(method, PILOT_FACTORS[EIGENPROBLEM])
+
+
+def gpu_speedup(ndiag):
+    '''
+    Roughly how many times faster the GPU makes the images than the CPU, for the long-run
+    warning. An RTX 5070 Ti against a 24-thread Core Ultra 9 285 was 4.8 times faster at about
+    700 strong beams and 7.9 times at 1,300; taken lower, ndiag / 250 from 2 to 8, since smaller
+    GPUs gain less.
+    '''
+    return min(max(ndiag / 250, 2.0), 8.0)
 
 
 def gb(nbytes):
