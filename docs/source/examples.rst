@@ -38,7 +38,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Guide: :doc:`user_guide/kinematic`
 
-      .. grid-item-card:: si_bloch.py
+      .. grid-item-card:: si_bloch.py :bdg-success:`NVIDIA GPU`
          :img-top: _static/images/cards/bloch.png
          :img-alt: Bloch-wave CBED pattern of silicon at [001]
 
