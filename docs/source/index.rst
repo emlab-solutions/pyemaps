@@ -23,6 +23,7 @@
    .. rst-class:: pe-meta
 
    Version |release| · Python 3.12–3.15 · Windows 64-bit · Core features free, no license ·
+   :ref:`NVIDIA GPU acceleration <install_gpu>` ·
    :doc:`Advanced features: free 7-day trial <free_and_licensed>`
 
    .. container:: pe-buttons
@@ -48,6 +49,60 @@
 
          API reference
 
+.. container:: pe-gpu
+
+   .. rubric:: Large Bloch runs 5 to 11 times faster on an NVIDIA GPU
+      :heading-level: 2
+
+   .. grid:: 1 1 2 2
+      :gutter: 3
+
+      .. grid-item::
+
+         Dynamical (Bloch wave) simulations with hundreds to thousands of strong beams run on
+         an NVIDIA GPU, free in every tier, with no change to your scripts:
+
+         #. Check that pyEMAPS can use your GPU:
+
+            .. code-block:: console
+
+               pyemaps --device
+
+         #. Install NVIDIA's libraries, about 650 MB:
+
+            .. code-block:: console
+
+               pip install "pyemaps[gpu]"
+
+         #. Run your scripts as before. With ``device='auto'``, the default, large runs go to
+            the GPU and the rest stay on the CPU.
+
+         .. rst-class:: pe-gpu-note
+
+         NVIDIA GeForce GTX 16 or RTX 20 series or newer, with driver 580 or newer. The GPU's
+         images match the CPU's to within 1e-5 of the brightest pixel.
+
+         .. container:: pe-buttons
+
+            .. button-ref:: install_gpu
+               :ref-type: ref
+               :color: primary
+               :shadow:
+
+               Set up the GPU
+
+            .. button-ref:: bloch_gpu
+               :ref-type: ref
+               :color: primary
+               :outline:
+
+               How it works
+
+      .. grid-item::
+
+         .. raw:: html
+            :file: _static/gpu_speedup.html
+
 What you can simulate
 ---------------------
 
@@ -64,14 +119,15 @@ What you can simulate
 
          Selected area electron diffraction, CBED, Kikuchi and HOLZ lines for any crystal orientation; simulated crystal tilt.
 
-      .. grid-item-card:: Dynamic diffraction
+      .. grid-item-card:: Dynamic diffraction :bdg-success:`NVIDIA GPU`
          :img-top: _static/images/cards/bloch.png
          :img-alt: Bloch-wave CBED pattern of silicon at [001]
          :link: user_guide/dynamic
          :link-type: doc
 
          Bloch wave calculation, CBED simulation, large-angle CBED, and the scattering matrix for
-         large-angle rocking-beam electron diffraction (LARBED).
+         large-angle rocking-beam electron diffraction (LARBED). Large runs are 5 to 11 times
+         faster on an NVIDIA GPU.
 
       .. grid-item-card:: Stereodiagrams
          :img-top: _static/images/cards/stereo.png
