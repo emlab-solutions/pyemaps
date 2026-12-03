@@ -39,6 +39,12 @@ pip also installs NumPy (2.0 or later), matplotlib (3.8.4 or later) and *emaps*,
 simulation backend built for your Python version. On Python 3.7, pip installs pyEMAPS 1.1.x.
 If the installation fails, see :doc:`faq`.
 
+.. tip::
+
+   **Have an NVIDIA GPU?** Large dynamical diffraction (Bloch) runs are 5 to 11 times faster on
+   it, free in every tier. Run ``pyemaps --device`` to see whether pyEMAPS can use it, then see
+   :ref:`install_gpu`.
+
 To read EMD files (``.emd``) from Thermo Fisher Velox or in the Berkeley EMD format, install the
 ``emd`` extra too, which adds the h5py package (Python 3.12 to 3.14 for now):
 

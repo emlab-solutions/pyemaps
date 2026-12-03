@@ -41,6 +41,8 @@ General Public License v3.0:
   - Convergent beam electron diffraction, including large-angle CBED
   - The electron scattering matrix
   - Electron dispersion (the eigenvalues of the Bloch wave solution)
+  - **Large runs 5 to 11 times faster on an NVIDIA GPU**, free in every tier:
+    `pip install "pyemaps[gpu]"`, see Installation below
 - **Electron lenses with aberrations**, corrected or not
   - Ronchigrams
   - STEM probes and their size
@@ -69,6 +71,8 @@ including py4DSTEM's 4D-STEM datacubes, with `pip install "pyemaps[emd]"`.
 - 64-bit Windows
 - Python 3.12, 3.13, 3.14 or 3.15
 - 8 GB of RAM or more is recommended
+- Optional, for faster Bloch runs: an NVIDIA GPU, GeForce GTX 16 or RTX 20 series or newer,
+  with driver 580 or newer
 
 pip also installs NumPy (2.0 or later), matplotlib (3.8.4 or later) and **emaps**, the compiled
 simulation backend for your Python version. On Python 3.7, pip installs pyEMAPS 1.1.x.
@@ -94,6 +98,18 @@ pyemaps --sample
 `--version` prints the pyEMAPS version, and `--sample` runs a short kinematical simulation and
 shows the pattern. If the installation fails, see the
 [FAQ](https://emlab-solutions.github.io/pyemaps/faq.html).
+
+**Have an NVIDIA GPU?** Large dynamical diffraction (Bloch) runs are 5 to 11 times faster on it.
+Check that pyEMAPS can use it, then install NVIDIA's libraries (about 650 MB):
+
+```
+pyemaps --device
+pip install "pyemaps[gpu]"
+```
+
+Your scripts stay the same: with `device='auto'`, the default, large runs go to the GPU and the
+rest stay on the CPU. See
+[Dynamic diffraction on an NVIDIA GPU](https://emlab-solutions.github.io/pyemaps/getting_started.html#install-gpu).
 
 ## Quick start
 

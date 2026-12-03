@@ -1,0 +1,26 @@
+<figure class="pe-gpu-chart"><svg viewBox="0 0 440 230" role="img" aria-labelledby="pe-gpu-t pe-gpu-d" font-size="14">
+<title id="pe-gpu-t">Large Bloch runs are 5 to 11 times faster on an NVIDIA GPU</title>
+<desc id="pe-gpu-d">Speed-up of three Bloch runs on the GPU over the same computer's CPU, end to end: on a laptop with a GeForce GTX 1650, 9.2, 10.8 and 10.6 times; on a desktop with a GeForce RTX 5070 Ti, 4.6, 5.8 and 8.7 times.</desc>
+<rect class="pe-s1" x="142" y="4" width="12" height="12" rx="3"/><text class="pe-t" x="160" y="14">Laptop: GTX 1650 vs 12 CPU threads</text>
+<rect class="pe-s2" x="142" y="22" width="12" height="12" rx="3"/><text class="pe-t" x="160" y="32">Desktop: RTX 5070 Ti vs 24 CPU threads</text>
+<line class="pe-g" x1="185.0" x2="185.0" y1="56" y2="198"/><text class="pe-m" x="185.0" y="214" text-anchor="middle">2&#215;</text>
+<line class="pe-g" x1="228.0" x2="228.0" y1="56" y2="198"/><text class="pe-m" x="228.0" y="214" text-anchor="middle">4&#215;</text>
+<line class="pe-g" x1="271.0" x2="271.0" y1="56" y2="198"/><text class="pe-m" x="271.0" y="214" text-anchor="middle">6&#215;</text>
+<line class="pe-g" x1="314.0" x2="314.0" y1="56" y2="198"/><text class="pe-m" x="314.0" y="214" text-anchor="middle">8&#215;</text>
+<line class="pe-g" x1="357.0" x2="357.0" y1="56" y2="198"/><text class="pe-m" x="357.0" y="214" text-anchor="middle">10&#215;</text>
+<line class="pe-g" x1="400.0" x2="400.0" y1="56" y2="198"/><text class="pe-m" x="400.0" y="214" text-anchor="middle">12&#215;</text>
+<line class="pe-g" x1="142" x2="142" y1="56" y2="198"/>
+<line class="pe-cpu" x1="163.5" x2="163.5" y1="56" y2="198"/>
+<text class="pe-m" x="163.5" y="52" text-anchor="middle">CPU</text>
+<text class="pe-t" x="132" y="74" text-anchor="end" font-weight="600">Paracetamol I</text><text class="pe-m" x="132" y="90" text-anchor="end">545 strong beams</text>
+<path class="pe-s1" d="M142 62H335.8Q339.8 62 339.8 66V72Q339.8 76 335.8 76H142Z"><title>Paracetamol I on the laptop: 22.1 s on 12 CPU threads, 2.4 s on the GTX 1650 (9.2x faster)</title></path><text class="pe-v" x="345.8" y="73">9.2&#215;</text>
+<path class="pe-s2" d="M142 78H236.9Q240.9 78 240.9 82V88Q240.9 92 236.9 92H142Z"><title>Paracetamol I on the desktop: 4.6x faster on the RTX 5070 Ti than on 24 CPU threads</title></path><text class="pe-v" x="246.9" y="89">4.6&#215;</text>
+<text class="pe-t" x="132" y="124" text-anchor="end" font-weight="600">SiAlONa</text><text class="pe-m" x="132" y="140" text-anchor="end">687 strong beams</text>
+<path class="pe-s1" d="M142 112H370.2Q374.2 112 374.2 116V122Q374.2 126 370.2 126H142Z"><title>SiAlONa on the laptop: 24.1 s on 12 CPU threads, 2.2 s on the GTX 1650 (10.8x faster)</title></path><text class="pe-v" x="380.2" y="123">10.8&#215;</text>
+<path class="pe-s2" d="M142 128H262.7Q266.7 128 266.7 132V138Q266.7 142 262.7 142H142Z"><title>SiAlONa on the desktop: 5.8x faster on the RTX 5070 Ti than on 24 CPU threads</title></path><text class="pe-v" x="272.7" y="139">5.8&#215;</text>
+<text class="pe-t" x="132" y="174" text-anchor="end" font-weight="600">Paracetamol II</text><text class="pe-m" x="132" y="190" text-anchor="end">1,306 strong beams</text>
+<path class="pe-s1" d="M142 162H365.9Q369.9 162 369.9 166V172Q369.9 176 365.9 176H142Z"><title>Paracetamol II on the laptop: 93.1 s on 12 CPU threads, 8.8 s on the GTX 1650 (10.6x faster)</title></path><text class="pe-v" x="375.9" y="173">10.6&#215;</text>
+<path class="pe-s2" d="M142 178H325.0Q329.0 178 329.0 182V188Q329.0 192 325.0 192H142Z"><title>Paracetamol II on the desktop: 8.7x faster on the RTX 5070 Ti than on 24 CPU threads</title></path><text class="pe-v" x="335.0" y="189">8.7&#215;</text>
+</svg>
+<figcaption>Each run end to end, in a new process, against the same computer's CPU (December 2026). Runs with fewer than 400 strong beams stay on the CPU.</figcaption>
+<details><summary>Show the numbers</summary><table class="table"><thead><tr><th>Run</th><th>Strong beams</th><th>Laptop CPU</th><th>Laptop GPU</th><th>Laptop speed-up</th><th>Desktop speed-up</th></tr></thead><tbody><tr><td>Paracetamol I</td><td>545</td><td>22.1 s</td><td>2.4 s</td><td>9.2&#215;</td><td>4.6&#215;</td></tr><tr><td>SiAlONa</td><td>687</td><td>24.1 s</td><td>2.2 s</td><td>10.8&#215;</td><td>5.8&#215;</td></tr><tr><td>Paracetamol II</td><td>1,306</td><td>93.1 s</td><td>8.8 s</td><td>10.6&#215;</td><td>8.7&#215;</td></tr></tbody></table></details></figure>
