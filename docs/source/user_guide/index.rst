@@ -19,7 +19,7 @@ follow the links into the :doc:`../api/index`.
 
       Spot patterns, Kikuchi and HOLZ lines.
 
-   .. grid-item-card:: Dynamic diffraction
+   .. grid-item-card:: Dynamic diffraction :bdg-success:`NVIDIA GPU`
       :link: dynamic
       :link-type: doc
 
