@@ -377,9 +377,13 @@ def c_auto_fallback(why):
         dev = res['run']
         assert 'error' not in res, res['error']
         assert dev['used'] == 'cpu' and expect in dev['note'], dev
-        assert not dev['warnings'], dev['warnings']
+        # The long-run warning isn't about the fallback: on a slower CPU (a 12-thread laptop)
+        # SiAlONa's estimate is near LONG_RUN_SECONDS, so it comes and goes with the pilot's
+        # timing. Any other warning would mean the fallback wasn't quiet.
+        other = [w for w in dev['warnings'] if not w.startswith('These Bloch images will take')]
+        assert not other, other
         assert np.array_equal(img, refs('SiAlONa')[0]), 'the images differ from a CPU run'
-        return f'the CPU ({dev["note"]}), the same images as a CPU run, no warning'
+        return f'the CPU ({dev["note"]}), the same images as a CPU run, no fallback warning'
     return fn
 
 
