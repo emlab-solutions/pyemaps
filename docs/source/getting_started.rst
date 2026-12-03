@@ -72,6 +72,19 @@ adds them (about 650 MB):
 pyEMAPS then makes large runs on the GPU and the rest on the CPU; see :ref:`bloch_gpu`. Intel and
 AMD GPUs aren't used.
 
+If it says the NVIDIA driver is too old, update the driver; the GPU itself is fine:
+
+#. Get NVIDIA's current driver for your GPU, either from the NVIDIA App or from the driver search
+   at https://www.nvidia.com/drivers. In the search, pick your GPU's series and model, and on a
+   laptop the series marked "(Notebooks)", such as *GeForce GTX 16 Series (Notebooks)*.
+   ``pyemaps --device`` names the GPU.
+#. Run the installer with its default choices. It needs administrator rights; on a computer that
+   your IT department manages, ask them to update the driver.
+#. Restart the computer if the installer asks you to, then run ``pyemaps --device`` again. It
+   should name driver 580 or newer.
+
+The driver and the ``gpu`` extra are independent, so either can be installed first.
+
 Check the installation
 ----------------------
 

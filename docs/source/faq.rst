@@ -96,7 +96,9 @@ why. The usual reasons:
 
 * It isn't an NVIDIA GPU. pyEMAPS uses NVIDIA GPUs only; Intel and AMD GPUs aren't used.
 * NVIDIA's libraries aren't installed: ``pip install "pyemaps[gpu]"`` adds them.
-* The NVIDIA driver is older than version 580: update it from nvidia.com.
+* The NVIDIA driver is older than version 580. The GPU can still be used once the driver is
+  updated, from the NVIDIA App or https://www.nvidia.com/drivers; on a laptop, choose the GPU
+  series marked "(Notebooks)". See :ref:`install_gpu` for the steps.
 * The GPU is from before 2018 (compute capability below 7.5, older than Turing), which NVIDIA's
   current libraries no longer support.
 * The run is short. With ``device='auto'``, the default, runs with fewer than 400 strong beams,
