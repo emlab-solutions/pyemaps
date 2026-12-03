@@ -21,6 +21,8 @@ Changes
 - Bloch runs with fewer than 400 strong beams, or that the CPU makes in under 2 seconds, stay on the CPU and give the same images as before. That includes every run at the default settings. ``device='cpu'`` keeps every run on the CPU.
 - The warning before long Bloch runs gives the GPU's time when the GPU makes the images. On the CPU, it says what would let the GPU make them, such as a newer driver or the ``gpu`` extra.
 
+- Requires ``emaps >= 2.9.0``.
+
 Version 2.11.0 Stable
 ---------------------
 
