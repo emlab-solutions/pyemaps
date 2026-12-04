@@ -26,7 +26,8 @@ notebooks. Its simulation backend, emaps, is installed from PyPI and isn't open 
    header the other files have, and add only GPL-compatible code and dependencies. The License
    check workflow checks both on every pull request.
 6. Open a pull request that explains what you changed and why, and where any code from outside
-   EMLab came from.
+   EMLab came from. It needs an approving review to merge, and a change to the license files or
+   the license check needs the maintainer's.
 
 By contributing, you agree to our [Contributor License Agreement](CLA.md). We follow the
 [Contributor Covenant](https://www.contributor-covenant.org/version/2/0/code_of_conduct/) as our
