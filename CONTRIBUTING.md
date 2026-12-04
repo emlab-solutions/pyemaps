@@ -21,7 +21,12 @@ notebooks. Its simulation backend, emaps, is installed from PyPI and isn't open 
 3. Build, install and test it as [DEVELOPMENT.md](DEVELOPMENT.md) explains: the sanity tests
    run on every pull request, on Python 3.12 to 3.15, and must pass.
 4. If you change the documentation, build it and check that it has no warnings.
-5. Open a pull request that explains what you changed and why.
+5. pyEMAPS is licensed under the GPL v3 or later, with an exception for emaps
+   ([license-exception.txt](license-exception.txt)). Start each new `.py` file with the license
+   header the other files have, and add only GPL-compatible code and dependencies. The License
+   check workflow checks both on every pull request.
+6. Open a pull request that explains what you changed and why, and where any code from outside
+   EMLab came from.
 
 By contributing, you agree to our [Contributor License Agreement](CLA.md). We follow the
 [Contributor Covenant](https://www.contributor-covenant.org/version/2/0/code_of_conduct/) as our

@@ -1,0 +1,75 @@
+# What the license check (check.py here) accepts. Only the owner can change this file, the
+# check or its workflow (CODEOWNERS and a push ruleset on the repository).
+
+# ---------------------------------------------------------------- license headers
+
+# Python scripts without the .py extension, which need the header too.
+scripts = ["build_pyemaps", "sanity_build"]
+
+# Files exempt from the header, each with its reason. None today: every file has it.
+skip = []
+
+# ---------------------------------------------------------------- dependencies
+
+# pip resolves pyEMAPS with these extras, so their packages are checked too.
+extras = ["emd", "gpu"]
+
+# Licenses that the GPL v3 can be combined with (the FSF's list of GPL-compatible licenses).
+# A dependency must be under one of these (for "A OR B", one of them; for "A AND B", both),
+# or be accepted as a [[package]] below.
+compatible = [
+    "GPL-3.0-only", "GPL-3.0-or-later", "GPL-2.0-or-later",
+    "LGPL-3.0-only", "LGPL-3.0-or-later", "LGPL-2.1-or-later",
+    "Apache-2.0", "MPL-2.0",
+    "MIT", "MIT-CMU", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "ISC", "Zlib", "HPND",
+    "PSF-2.0", "Python-2.0", "BSL-1.0", "Unlicense", "CC0-1.0",
+]
+
+# Packages accepted by name: proprietary ones the exception or the design allows, and ones
+# whose metadata doesn't give an SPDX license. "metadata" is what the package declared when
+# it was accepted; if that changes, the check fails until someone looks again.
+
+[[package]]
+name = "emaps"
+license = "LicenseRef-EMLab-Proprietary"
+metadata = "License-Expression: LicenseRef-EMLab-Proprietary"
+reason = "pyEMAPS' simulation engine, combined with it under the exception in license-exception.txt"
+
+[[package]]
+name = "nvidia-cublas"
+license = "LicenseRef-NVIDIA-Proprietary"
+metadata = "License-Expression: LicenseRef-NVIDIA-Proprietary"
+reason = "from the gpu extra (emaps[gpu]); only emaps loads it, never pyEMAPS, as NVIDIA's EULA requires"
+
+[[package]]
+name = "nvidia-cuda-nvrtc"
+license = "LicenseRef-NVIDIA-Proprietary"
+metadata = "License-Expression: LicenseRef-NVIDIA-Proprietary"
+reason = "needed by cuBLAS, from the gpu extra; only emaps loads it, never pyEMAPS"
+
+[[package]]
+name = "cuda-toolkit"
+license = "LicenseRef-NVIDIA-Proprietary"
+metadata = "no license metadata"
+reason = "NVIDIA's meta-package of the gpu extra: no files of its own, it only pulls in NVIDIA's packages above"
+
+[[package]]
+name = "cycler"
+license = "BSD-3-Clause"
+metadata = "License classifiers: BSD License"
+reason = "its LICENSE file is the 3-clause BSD license (checked 2026-12-04)"
+
+[[package]]
+name = "kiwisolver"
+license = "BSD-3-Clause"
+metadata = "License classifiers: BSD License"
+reason = "its LICENSE file is the Modified (3-clause) BSD license (checked 2026-12-04)"
+
+# ---------------------------------------------------------------- accepted text
+
+# Another license or copyright that may stay in a file: path (fnmatch), text (in the line),
+# reason.
+[[accepted_text]]
+path = ".github/license-check/check.py"
+text = "SPDX-License-Identifier"
+reason = "the check's own patterns"
