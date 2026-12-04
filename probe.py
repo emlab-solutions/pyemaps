@@ -89,6 +89,34 @@ MAX_ATOMS = 10**8
 # its output and any maps of its own. It is checked against the free memory before a call.
 _MAP_BYTES = 32
 
+# The probe program's FFT (FFTPACK) transforms the factors 2, 3, 4 and 5 of the map's size
+# directly, and any other prime factor p in time proportional to p. Up to 67, a factor costs at
+# most about 1.3 times as much per pixel as a power of two; from 79 up, 2.5 to 25 times as much,
+# more as the factor grows (1018 = 2 x 509 is 18 times slower than 1024). Samplings with a
+# prime factor above _SLOW_FACTOR get a warning that suggests nearby fast ones.
+_SLOW_FACTOR = 70
+
+
+def _largest_prime_factor(n):
+    largest, p = 1, 2
+    while p * p <= n:
+        while n % p == 0:
+            largest, n = p, n // p
+        p += 1
+    return max(largest, n)
+
+
+def _fast_samplings(n):
+    # the nearest even samplings below and above n whose only prime factors are 2, 3 and 5
+    def smooth(m):
+        for p in (2, 3, 5):
+            while m % p == 0:
+                m //= p
+        return m == 1
+    below = next((m for m in range(n - 2, 7, -2) if smooth(m)), None)
+    above = next((m for m in range(n + 2, MAX_SAMPLING + 1, 2) if smooth(m)), None)
+    return [m for m in (below, above) if m is not None]
+
 def _lattice(cell):
     # the direct lattice vectors as rows, in A: a along x, b in the xy plane
     a, b, c = float(cell.a), float(cell.b), float(cell.c)
@@ -502,7 +530,10 @@ class Probe:
         this size; the Ronchigram and the CTF extend to ``sampling / (2 * size)`` 1/Å from their
         center.
     :type size: float, optional
-    :param sampling: pixels along each side of the map, an even number.
+    :param sampling: pixels along each side of the map, an even number. Numbers whose only prime
+        factors are 2, 3 and 5, such as 256, 500 or 1000, are fastest. A prime factor above 70,
+        as in 1018 = 2 x 509, makes the probe, the Ronchigram, the CTF and the images several
+        times slower, and a warning suggests nearby numbers.
     :type sampling: int, optional
 
     The defaults are those of the probe program: 200 kV, Cs 1 mm, a 20 Å map of 256 x 256
@@ -524,6 +555,7 @@ class Probe:
         self.rotation = float(rotation)
         self.size = float(size)
         self.sampling = int(sampling)
+        self._slow_warned = set()      # the sizes _check_fft has warned about
         self._aberrations = {name: (0.0, 0.0) for name in ABERRATIONS}
         for name, value in (aberrations or {}).items():
             self.set_aberration(name, *value)
@@ -599,6 +631,22 @@ class Probe:
             warnings.warn(f'{what} at {n} x {n} pixels needs about {res.gb(need)} of memory, '
                           f'more than half of the {res.gb(free)} free; the computer may slow '
                           f'down.', stacklevel=3)
+
+    def _check_fft(self, n=None, what=None):
+        # Before a backend call that runs the probe program's FFTs on an n x n map: warn, once
+        # per size and probe, if n has a large prime factor, which makes them several times
+        # slower. The crystal potential and the multislice use MKL's FFTs, which don't slow down.
+        if n is None:
+            self._check_map()
+            n = self.sampling
+        p = _largest_prime_factor(n)
+        if p <= _SLOW_FACTOR or n in self._slow_warned:
+            return
+        self._slow_warned.add(n)
+        fast = ' or '.join(str(m) for m in _fast_samplings(n))
+        warnings.warn(f'{what or f"sampling {n}"} has the prime factor {p}, which makes its FFTs '
+                      f'several times slower than at {fast}, whose only prime factors are 2, 3 '
+                      f'and 5.', stacklevel=3)
 
     def _mic(self):
         self._check_map()
@@ -903,6 +951,7 @@ class Probe:
         v = self._potential(potential)
         amp, ang = self._abr()
         self._check_memory(_MAP_BYTES + 4, 'The Ronchigram')
+        self._check_fft()
         img, ierr = _backend().ronchigram(self._mic(), amp, ang, self.size, self.sampling,
                                           v.ravel())
         return self._image(img, ierr)
@@ -928,6 +977,7 @@ class Probe:
         '''
         amp, ang = self._abr()
         self._check_memory(_MAP_BYTES + 4, 'The probe')
+        self._check_fft()
         img, ierr = _backend().probeimage(self._mic(), amp, ang, self.size, self.sampling)
         return self._image(img, ierr)
 
@@ -1020,6 +1070,7 @@ class Probe:
         '''
         amp, ang = self._abr()
         self._check_memory(_MAP_BYTES + 4, 'The CTF')
+        self._check_fft()
         img, ierr = _backend().ctfimage(self._mic(), amp, ang, self.size, self.sampling)
         return self._image(img, ierr)
 
@@ -1071,6 +1122,7 @@ class Probe:
                              f'not {" x ".join(str(s) for s in w.shape)}')
         amp, ang = self._abr()
         self._check_memory(_MAP_BYTES + 4, 'The HREM image')
+        self._check_fft()
         img, ierr = _backend().hremimage(self._mic(), amp, ang, self.size, self.sampling,
                                          w.ravel(), 1 if integrate else 0)
         if ierr == 2 and integrate and self.energy_spread <= 0:
@@ -1114,6 +1166,7 @@ class Probe:
         v = self._potential(potential)
         amp, ang = self._abr()
         self._check_memory(_MAP_BYTES + 4, 'The STEM image')
+        self._check_fft()
         img, ierr = _backend().stemimage(self._mic(), amp, ang, self.size, self.sampling,
                                          v.ravel())
         return self._image(img, ierr)
@@ -1132,6 +1185,7 @@ class Probe:
         '''
         amp, ang = self._abr()
         self._check_memory(_MAP_BYTES + 4, 'The MTF')
+        self._check_fft()
         img, ierr = _backend().probemtf(self._mic(), amp, ang, self.size, self.sampling)
         return self._image(img, ierr)
 
@@ -1163,6 +1217,7 @@ class Probe:
         if b < 0:
             raise ValueError('b must not be negative')
         self._check_memory(_MAP_BYTES + 4, 'The blurred image', n=n, hint='Use a smaller image, and retry')
+        self._check_fft(n, f'an image of {n} x {n} pixels')
         out, ierr = _backend().applypsf(n, a, b, img.ravel())
         if ierr != 0:
             raise ValueError(f'Probe simulation failed: {_ERRORS.get(ierr, f"error {ierr}")}')
