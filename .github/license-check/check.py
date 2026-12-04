@@ -197,7 +197,17 @@ def resolve(extras, report):
     '''Have pip resolve pyEMAPS with its extras, installing nothing; return its report.'''
     cmd = [sys.executable, '-m', 'pip', 'install', '--dry-run', '--ignore-installed', '--quiet',
            '--report', str(report), f'.[{",".join(extras)}]']
-    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    # setup.py reads __version__.py, which build_pyemaps writes and a fresh checkout lacks. The
+    # version doesn't matter here, so a placeholder stands in for it while pip runs.
+    version_file = ROOT / '__version__.py'
+    placeholder = not version_file.exists()
+    if placeholder:
+        version_file.write_text('__version__ = "0.0.0.dev0"\n', encoding='utf-8')
+    try:
+        r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    finally:
+        if placeholder:
+            version_file.unlink()
     if r.returncode != 0:
         print(r.stdout + r.stderr, file=sys.stderr)
         print('license check: pip could not resolve the dependencies', file=sys.stderr)
