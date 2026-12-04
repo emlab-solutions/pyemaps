@@ -730,6 +730,58 @@ def c_show():
     return 'Ronchigram, probe, CTF and HREM image displayed with their axes'
 
 
+def c_slow_sampling():
+    # A sampling with a prime factor above 70 makes the probe program's FFTs several times
+    # slower: the methods that run them warn once per size and probe, with nearby samplings
+    # whose only prime factors are 2, 3 and 5. MKL's FFTs (the crystal potential, the
+    # multislice) and the routines without FFTs don't warn.
+    import warnings
+    from pyemaps import Probe
+    from pyemaps.probe import _fast_samplings, _largest_prime_factor
+    assert [_largest_prime_factor(n) for n in (8, 10, 158, 1018, 2046, 4096)] == \
+        [2, 5, 79, 509, 31, 2]
+    assert _fast_samplings(1018) == [1000, 1024] and _fast_samplings(158) == [150, 160]
+    assert _fast_samplings(8) == [10], _fast_samplings(8)
+
+    def warned(call):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            call()
+        return [str(w.message) for w in caught if 'prime factor' in str(w.message)]
+
+    for name in ('probe', 'ronchigram', 'ctf', 'mtf', 'stem_image', 'hrem'):
+        fresh = Probe(size=20, sampling=158)                      # a probe that hasn't warned
+        if name == 'hrem':
+            wave = fresh.exit_wave()
+            msgs = warned(lambda: fresh.hrem(wave))
+        else:
+            msgs = warned(getattr(fresh, name))
+        assert len(msgs) == 1 and 'sampling 158 has the prime factor 79' in msgs[0] \
+            and 'at 150 or 160' in msgs[0], (name, msgs)
+    slow = Probe(size=20, sampling=158)
+    first, again = warned(slow.probe), warned(slow.ctf)
+    assert len(first) == 1 and not again, (first, again)          # once per size and probe
+    slow.sampling = 1018
+    msgs = warned(slow.ctf)
+    assert len(msgs) == 1 and 'factor 509' in msgs[0] and '1000 or 1024' in msgs[0], msgs
+    quiet = Probe(size=20, sampling=134)                          # 2 x 67: fast enough
+    assert not warned(quiet.probe) and not warned(quiet.ctf)
+    fresh = Probe(size=20, sampling=158)                          # no FFTs, or MKL's
+    assert not warned(fresh.random_potential) and not warned(fresh.exit_wave) \
+        and not warned(fresh.phase_map)
+    msgs = warned(lambda: Probe().apply_psf(np.zeros((158, 158))))
+    assert len(msgs) == 1 and 'an image of 158 x 158 pixels' in msgs[0], msgs
+    bad = Probe(sampling=157)                                     # still the map error
+    try:
+        bad.probe()
+    except ValueError as e:
+        assert 'sampling must be an even number' in str(e), e
+    else:
+        raise AssertionError('odd sampling accepted')
+    return ('2 x 79 warns once per size in the 7 FFTPACK routines, with 150 or 160; 1018 '
+            'suggests 1000 or 1024; 2 x 67, potentials, exit wave and phase map stay quiet')
+
+
 def main():
     from pyemaps import probe as probe_module
     if probe_module.probesim is None:
@@ -754,6 +806,7 @@ def main():
                      ('parameter files', c_from_file),
                      ('errors, not crashes or wrong answers', c_errors_not_crashes),
                      ('memory checked before allocating', c_memory),
+                     ('slow samplings warn', c_slow_sampling),
                      ('phase map', c_phase_map),
                      ('STEM image, MTF and PSF', c_stem_mtf_psf),
                      ('focal series and optimizer', c_focal_series_optimize),
