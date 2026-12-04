@@ -1,3 +1,12 @@
+# This file is part of pyEMAPS.
+# Copyright (C) 2021-2026 EMLab Solutions, Inc.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Additional permission under GPLv3 Section 7:
+# See license-exception.txt for the exception permitting
+# combination with the separately licensed backend, emaps.
+
 """
 Ball-and-stick drawings of crystal structures from pyEMAPS's generateMxtal output, for the docs:
 atoms in Jmol's colours, bonds between atoms closer than their covalent radii allow, drawn back to

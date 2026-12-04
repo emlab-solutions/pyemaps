@@ -1,0 +1,9 @@
+# The license check and its policy change only with the owner's approval. A push ruleset on
+# the repository also rejects changes to these files from anyone but its admins.
+/.github/CODEOWNERS                   @sharonz2006
+/.github/license-check/               @sharonz2006
+/.github/workflows/license-check.yml  @sharonz2006
+/.github/pull_request_template.md     @sharonz2006
+/license.txt                          @sharonz2006
+/license-exception.txt                @sharonz2006
+/COPYING                              @sharonz2006

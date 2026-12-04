@@ -205,3 +205,6 @@ dif/
 
 # ignore generated icon file
 *docs/_static/pyemaps.ico
+
+# The license check's report (.github/license-check/check.py)
+license-check-report.txt

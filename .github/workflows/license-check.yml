@@ -1,0 +1,55 @@
+# License check: pyEMAPS is GPL-3.0-or-later with an exception for emaps, so every file
+# carries that license header and every dependency must be GPL-compatible, or accepted in
+# .github/license-check/policy.toml with a reason (see check.py there).
+name: License check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 6 * * 1'           # weekly: a dependency's new release may change its license
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  headers:
+    name: License headers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python .github/license-check/check.py headers
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: license-check-headers
+          path: license-check-report.txt
+
+  deps:
+    name: Dependencies, Python ${{ matrix.python }}
+    # pip resolves emaps, which has Windows wheels only, so this runs on Windows. It installs
+    # nothing: pip install --dry-run reads each package's metadata from PyPI.
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.13', '3.14', '3.15']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install --upgrade pip
+      - run: python .github/license-check/check.py deps
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: license-check-deps-${{ matrix.python }}
+          path: license-check-report.txt
