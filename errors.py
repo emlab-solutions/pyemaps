@@ -235,7 +235,7 @@ def license_message(feature, state):
     and says that the core features need no license.
     '''
     if state == LICENSE_EXPIRED:
-        return (f'Your free 7-day pyEMAPS trial has ended, and {feature[:1].lower()}{feature[1:]} is '
+        return (f'Your free pyEMAPS trial has ended, and {feature[:1].lower()}{feature[1:]} is '
                 'an advanced feature. To keep using it, get a license from '
                 'support@emlabsoftware.com, then run "pyemaps -l <license token>". The core '
                 'features keep working without a license.')
@@ -243,8 +243,8 @@ def license_message(feature, state):
         return (f'{feature} is an advanced feature, and pyEMAPS could not read its license. Run '
                 '"pyemaps -l info" to see it, and contact support@emlabsoftware.com if this '
                 'persists.')
-    return (f'{feature} is an advanced feature, and no pyEMAPS license is active. Try it free '
-            'for 7 days: run "pyemaps -l trial" (it needs an internet connection once). The core '
+    return (f'{feature} is an advanced feature, and no pyEMAPS license is active. Try it free: '
+            'run "pyemaps -l trial" (it needs an internet connection once). The core '
             'features need no license.')
 
 
@@ -255,7 +255,7 @@ class LicenseError(Exception):
     :py:class:`~pyemaps.probe.Probe` (:py:meth:`~pyemaps.probe.Probe.crystal_exit_wave` and
     :py:meth:`~pyemaps.probe.Probe.crystal_ronchigram`) and diffraction pattern database
     generation (:py:meth:`~pyemaps.crystals.Crystal.generateDPDB`). The message says what to do:
-    ``pyemaps -l trial`` starts a free 7-day trial, and support@emlabsoftware.com has licenses.
+    ``pyemaps -l trial`` starts a free trial, and support@emlabsoftware.com has licenses.
     The 4D-STEM features raise :py:class:`XDPImageError` with the same message.
     """
     def __init__(self, message=''):

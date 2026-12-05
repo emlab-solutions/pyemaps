@@ -46,7 +46,7 @@ To buy a license for the 4D-STEM features:
 
        pyemaps --license info
 
-For the details, including the 7-day trial license, see License Activation in
+For the details, including the trial license, see License Activation in
 the documentation:
 <https://emlab-solutions.github.io/pyemaps/user_guide/configuration.html#license-activation>
 

@@ -7,7 +7,7 @@ residual aberrations a corrector measures. :py:class:`~pyemaps.probe.Probe` hold
 and computes what it does: the Ronchigram that correctors are aligned on, the STEM probe and its
 images, the contrast transfer function of an objective lens, and HREM images, of amorphous
 samples and of crystals. These need no license, except thick crystals by the multislice method,
-an advanced feature you can try free for 7 days (see :doc:`../../free_and_licensed`).
+an advanced feature you can try free (see :doc:`../../free_and_licensed`).
 
 .. grid:: 1 2 3 3
    :gutter: 2
@@ -48,7 +48,7 @@ an advanced feature you can try free for 7 days (see :doc:`../../free_and_licens
 
       Crystals in place of amorphous films, and maps that hold whole repeats of the crystal.
 
-   .. grid-item-card:: Thick crystals: the multislice method :bdg-info:`Free 7-day trial`
+   .. grid-item-card:: Thick crystals: the multislice method :bdg-info:`Free trial`
       :link: multislice
       :link-type: doc
 
