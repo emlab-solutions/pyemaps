@@ -78,6 +78,8 @@ def get_samples(sdn = 'samples'):
     sfile_list.append('raw.img')
     # crystal structures from the Crystallography Open Database, for the samples
     sfile_list += glob.glob(os.path.join(samples_base_dir, '*.cif'))
+    # and crystal structures in pyEMAPS' own format (SiAlONa, for the GPU sample)
+    sfile_list += glob.glob(os.path.join(samples_base_dir, '*.xtl'))
 
 
     return [os.path.join(sdn, os.path.basename(name)) for name in sfile_list]
