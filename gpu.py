@@ -35,8 +35,8 @@ _FIXABLE = (_OLD_DRIVER, _NO_CUDA_LIBS)
 # The one reason the gpu extra fixes. GPUInfo's text then says what to run rather than that the
 # GPU can't be used, since nothing is wrong with the GPU or its driver.
 _EXTRA_REASON = 'NVIDIA\'s CUDA libraries aren\'t installed; pip install "pyemaps[gpu]" adds them'
-_EXTRA_STEP = ('To use it for Bloch images, add NVIDIA\'s CUDA libraries to your installed '
-               'pyEMAPS: pip install "pyemaps[gpu]"')
+_EXTRA_STEP = ('To use it for Bloch images, update pyEMAPS with NVIDIA\'s CUDA libraries: '
+               'pip install --upgrade "pyemaps[gpu]"')
 
 
 @dataclass(frozen=True)
