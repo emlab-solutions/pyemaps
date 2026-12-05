@@ -122,6 +122,32 @@ def bloch(sizes):
         show_image(image, size, name, cmap='gray', zoom=1.0, background='black')
 
 
+def _gpu_sample(module, index=0):
+    """The *index*-th image of a GPU sample's Bloch run (sialona_gpu.py, paracetamol_gpu.py), made
+    as the sample makes it: on the GPU if it can be used."""
+    import importlib
+    sys.path.insert(0, SAMPLES)
+    images, _ = importlib.import_module(module).generate_bloch_images()
+    return np.asarray(images.blochList[index][1])
+
+
+def sialona_gpu(sizes):
+    """SiAlONa's Bloch-wave CBED pattern at [110], 200 Å thick: the sialona_gpu.py sample's."""
+    image = _gpu_sample('sialona_gpu')
+    for size, name in sizes:
+        show_image(image, size, name, cmap='gray', zoom=1.2, background='black',
+                   vmax=np.percentile(image, 99.7))
+
+
+def paracetamol_gpu(sizes):
+    """Paracetamol form II's Bloch-wave CBED pattern at [001], 1000 Å thick: from the
+    paracetamol_gpu.py sample."""
+    image = _gpu_sample('paracetamol_gpu', 2)
+    for size, name in sizes:
+        show_image(image, size, name, cmap='gray', zoom=1.6, background='black',
+                   vmax=np.percentile(image, 99.5))
+
+
 def stereo(sizes):
     """Silicon's stereodiagram at [001], the poles only."""
     from pyemaps import Crystal
@@ -293,6 +319,8 @@ def phasemap(sizes):
 SUBJECTS = {
     'kinematic': kinematic,
     'bloch': bloch,
+    'sialona_gpu': sialona_gpu,
+    'paracetamol_gpu': paracetamol_gpu,
     'stereo': stereo,
     'powder': powder,
     'crystal': crystal,
