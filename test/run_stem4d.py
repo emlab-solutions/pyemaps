@@ -41,7 +41,8 @@ What it checks:
   patterns (both FCC, 4.05 and 3.61 A) and a blank one, against both phases' databases: at
   least 3 in 4 of the Al and Cu patterns decided, every decided one right, the blank one without
   a phase, nothing printed for each pattern, and PhaseMap save and load agreeing. Without a
-  license (LOCALAPPDATA at an empty folder), phaseMapBegin returns the no-license code.
+  license (LOCALAPPDATA and PROGRAMDATA at an empty folder), phaseMapBegin returns the
+  no-license code.
 - rmax and database reach: al.img indexes the same with rmax=None and with the automatic
   radius given explicitly (on an emaps without rmax, setting it says a newer emaps is needed);
   rmax must exceed rmin; no reach warning for al.img with its database, a warning when the
@@ -1273,7 +1274,7 @@ def case_phasemap(dbfn, tmp):
 
 
 def case_phaselicense():
-    '''Without a license (LOCALAPPDATA at an empty folder), phase mapping refuses.'''
+    '''Without a license (LOCALAPPDATA and PROGRAMDATA empty), phase mapping refuses.'''
     from pyemaps.stackimg import stem4d
     if not hasattr(stem4d, 'phaseMapBegin'):
         print('RESULT SKIP this emaps has no phase mapping')
@@ -1299,7 +1300,7 @@ def check_phasemap(dbfn):
     results.append(('phase map: quiet', not noisy,
                     'no per-pattern output' if not noisy else f'{len(noisy)} lines printed: {noisy[0]}'))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
-        env = dict(os.environ, LOCALAPPDATA=empty)
+        env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
         p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
                             'phaselicense'], capture_output=True, text=True, cwd=HERE, env=env)
     line = next((l for l in p.stdout.splitlines() if l.startswith('RESULT')), None)
@@ -1336,7 +1337,7 @@ def check_scananalysis():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         empty = os.path.join(tmp, 'nolicense')
         os.makedirs(empty)
-        env = dict(os.environ, LOCALAPPDATA=empty)
+        env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
         p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
                             'scanlicense', tmp], capture_output=True, text=True, cwd=HERE,
                            env=env)

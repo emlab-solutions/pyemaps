@@ -605,8 +605,9 @@ def c_multislice():
 
 def c_license():
     # without a license: the multislice and the database generator refuse, with LicenseError,
-    # and the free crystal potential still works. LOCALAPPDATA points the license check at an
-    # empty folder, in a subprocess, so the real license isn't touched
+    # and the free crystal potential still works. LOCALAPPDATA and PROGRAMDATA (where newer emaps
+    # keep the license, for all users) point the license check at an empty folder, in a
+    # subprocess, so the real license isn't touched
     require('msexitwave')
     import subprocess
     code = ('from pyemaps import Crystal, LicenseError, Probe\n'
@@ -622,7 +623,7 @@ def c_license():
             '        print("refused:", name)\n'
             'print("free potential:", float(p.crystal_potential(si).max()) > 0)\n')
     with tempfile.TemporaryDirectory() as empty:
-        env = dict(os.environ, LOCALAPPDATA=empty)
+        env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
         res = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
                              env=env, cwd=empty)
     out = res.stdout
