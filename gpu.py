@@ -32,6 +32,11 @@ _OK, _NO_DRIVER, _NO_DEVICE, _OLD_DRIVER, _OLD_GPU, _NOT_BUILT, _NO_CUDA_LIBS, \
 # Reasons the person can fix, which the long-run warning passes on
 _FIXABLE = (_OLD_DRIVER, _NO_CUDA_LIBS)
 
+# The one reason the gpu extra fixes. GPUInfo's text then says what to run rather than that the
+# GPU can't be used, since nothing is wrong with the GPU or its driver.
+_EXTRA_REASON = 'NVIDIA\'s CUDA libraries aren\'t installed; pip install "pyemaps[gpu]" adds them'
+_EXTRA_STEP = 'To use it for Bloch images, install NVIDIA\'s CUDA libraries: pip install "pyemaps[gpu]"'
+
 
 @dataclass(frozen=True)
 class GPUInfo:
@@ -76,6 +81,8 @@ class GPUInfo:
             parts.append(f'driver {self.driver}')
         if self.usable:
             return ', '.join(parts) + '. Bloch images can use it.'
+        if self.reason == _EXTRA_REASON:
+            return ', '.join(parts) + f'. {_EXTRA_STEP}'
         return ', '.join(parts) + f". Bloch images can't use it: {self.reason}."
 
 
@@ -107,7 +114,7 @@ def _reason(stat, name, ccmaj, ccmin, driver, cuda, msg):
     if stat == _NOT_BUILT:
         return 'this emaps was built without GPU support'
     if stat == _NO_CUDA_LIBS:
-        return 'NVIDIA\'s CUDA libraries aren\'t installed; pip install "pyemaps[gpu]" adds them'
+        return _EXTRA_REASON
     if stat == _LIB_FAILED:
         return f"emaps' GPU library failed ({msg})"
     if stat == _DRIVER_ERROR:
