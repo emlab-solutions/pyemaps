@@ -15,7 +15,7 @@ Check what the advanced features say when they can't run for want of a license.
 Every advanced feature (multislice, diffraction pattern databases, 4D-STEM) gives the same
 message for the same license state, from pyemaps.errors.license_message:
 
-* no license: start the free 7-day trial with "pyemaps -l trial";
+* no license: start the free trial with "pyemaps -l trial";
 * expired (a trial that has ended): get a license, the core features keep working;
 * unreadable: "pyemaps -l info", then support.
 
@@ -23,6 +23,7 @@ The checks map each feature's backend code to its message without running anythi
 so they don't depend on this computer's license. Exits 1 if any check fails.
 '''
 import os
+import re
 import sys
 
 os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
@@ -54,14 +55,16 @@ def raised(fn, cls):
 def c_messages():
     none = license_message('Multislice simulation', LICENSE_NONE)
     assert none.startswith('Multislice simulation is an advanced feature'), none
-    assert '"pyemaps -l trial"' in none and '7 days' in none, none
+    assert '"pyemaps -l trial"' in none and 'Try it free' in none, none
     assert 'core features need no license' in none, none
 
     ended = license_message('Multislice simulation', LICENSE_EXPIRED)
-    assert ended.startswith('Your free 7-day pyEMAPS trial has ended, and multislice simulation'), ended
+    assert ended.startswith('Your free pyEMAPS trial has ended, and multislice simulation'), ended
     assert 'pyemaps -l <license token>' in ended and 'support@emlabsoftware.com' in ended, ended
     assert 'core features keep working' in ended, ended
     assert 'pyemaps -l trial' not in ended, 'an ended trial must not suggest another trial'
+    for m in (none, ended):         # LicenseSpring sets the trial's length; none is written here
+        assert not re.search(r'\d+[- ]day', m), m
 
     unreadable = license_message('Phase mapping', LICENSE_UNREADABLE)
     assert 'could not read its license' in unreadable and 'pyemaps -l info' in unreadable

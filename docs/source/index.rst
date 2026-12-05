@@ -24,7 +24,7 @@
 
    Version |release| · Python 3.12–3.15 · Windows 64-bit · Core features free, no license ·
    :ref:`NVIDIA GPU acceleration <install_gpu>` ·
-   :doc:`Advanced features: free 7-day trial <free_and_licensed>`
+   :doc:`Advanced features: free trial <free_and_licensed>`
 
    .. container:: pe-buttons
 
@@ -162,7 +162,7 @@ What you can simulate
          Simulation of electron lens optical properties and impact of aberration correction
          on electron probes, Ronchigrams, CTF and HREM images.
 
-      .. grid-item-card:: 4D-STEM :bdg-info:`Free 7-day trial`
+      .. grid-item-card:: 4D-STEM :bdg-info:`Free trial`
          :img-top: _static/images/cards/orientmap.png
          :img-alt: Orientation map of a synthetic aluminium scan, in inverse pole figure colours
          :link: user_guide/stem4d/index

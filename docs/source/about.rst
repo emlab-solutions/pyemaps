@@ -9,8 +9,8 @@ kinematical and dynamical electron diffraction described by J. C. H. Spence and 
 pyEMAPS is free software under the GNU General Public License v3.0 or later, for personal and
 commercial use, with a linking exception that permits its use with emaps, its separately licensed
 simulation engine. The core features need no license; the advanced features (4D-STEM
-analysis, diffraction pattern databases and multislice) need one, and you can try them free for
-7 days. See :doc:`free_and_licensed` and :doc:`license`.
+analysis, diffraction pattern databases and multislice) need one, and you can try them free.
+See :doc:`free_and_licensed` and :doc:`license`.
 
 Features
 --------
@@ -46,7 +46,7 @@ The core features, free with no license, no sign-up and no time limit:
   * Contrast transfer functions, with their coherence envelopes
   * HREM images of thin samples
 
-The advanced features, which need a license; try them all free for 7 days with
+The advanced features, which need a license; try them all free with
 ``pyemaps -l trial`` (see :doc:`free_and_licensed`):
 
 * Building and searching diffraction pattern databases

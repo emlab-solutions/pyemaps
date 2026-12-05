@@ -49,7 +49,7 @@ General Public License v3.0:
   - Contrast transfer functions, with their coherence envelopes
   - HREM images of thin samples
 
-**The advanced features need a license, and you can try them all free for 7 days** with
+**The advanced features need a license, and you can try them all free** with
 `pyemaps -l trial`:
 
 - **4D-STEM analysis**: indexing experimental diffraction patterns, orientation and phase maps,
@@ -146,9 +146,9 @@ for personal and commercial use, with a linking exception
 ([license-exception.txt](https://github.com/emlab-solutions/pyemaps/blob/main/license-exception.txt))
 that allows its use with emaps, the proprietary simulation engine it runs on. The core features
 need no license. The advanced features (4D-STEM analysis, diffraction pattern databases and
-multislice) need one, and you can try them free for 7 days:
+multislice) need one, and you can try them free:
 
-- `pyemaps --license trial` activates a 7-day trial license. It needs an internet connection.
+- `pyemaps --license trial` activates a free trial license. It needs an internet connection.
 - `pyemaps --license <token>` activates a trial or production license with a license activation
   token, online or offline. Write to support@emlabsoftware.com for a token.
 - `pyemaps --license info` shows the current license.

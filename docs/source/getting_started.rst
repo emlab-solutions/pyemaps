@@ -14,7 +14,7 @@ other packages:
 
    **The core features are free, with no license and no sign-up**: crystals, kinematic and
    dynamical diffraction, structures, probes and lens simulations. The advanced features
-   (4D-STEM analysis, diffraction pattern databases, multislice) can be tried free for 7 days
+   (4D-STEM analysis, diffraction pattern databases, multislice) can be tried free
    with ``pyemaps -l trial``. See :doc:`free_and_licensed`.
 
 .. tab-set::
@@ -163,5 +163,5 @@ Next steps
       :link: free_and_licensed
       :link-type: doc
 
-      4D-STEM analysis, diffraction pattern databases and multislice, free for 7 days with
+      4D-STEM analysis, diffraction pattern databases and multislice, free with
       ``pyemaps -l trial``.
