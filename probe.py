@@ -1462,7 +1462,9 @@ class Probe:
         name, unit = labels[kind]
         new = ax is None
         if new:
-            _, ax = plt.subplots(figsize=(6, 6))
+            fig, ax = plt.subplots(figsize=(6, 6))
+            from .display import _fit_window
+            _fit_window(fig)
         cmap = {'ctf': 'RdBu_r', 'phase': 'twilight_shifted'}.get(kind, 'gray')
         opts = {'vmin': -1, 'vmax': 1} if kind == 'ctf' else {}
         if kind == 'phase':
