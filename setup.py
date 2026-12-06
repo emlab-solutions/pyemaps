@@ -152,12 +152,14 @@ def get_version(f):
     return version[f]
 
 def get_long_description():
-    from codecs import open
     from os import path
-        
+
     here = path.abspath(path.dirname(__file__))
-        
-    # Get the long description from the README file
+
+    # Get the long description from the README file, with Python's own open(), which turns a
+    # Windows checkout's CRLF line ends into newlines. codecs.open kept the CRs, and writing the
+    # metadata on Windows then ended every line with CR CR LF, which PyPI reads as a blank line
+    # after each line: each line of the README became a paragraph of its own (#266).
     with open(path.join(here, 'README.md'), encoding='utf-8') as f:
         long_description = f.read()
     
