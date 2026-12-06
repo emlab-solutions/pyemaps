@@ -1,6 +1,24 @@
 Release Notes
 =============
 
+Version 2.13.1 Stable
+---------------------
+
+12-06-2026
+~~~~~~~~~~
+
+Fixes
+~~~~~
+
+- pyEMAPS' page on PyPI shows the description as it's written. Before, every line of it was a paragraph of its own, and the links and pictures were one per line.
+
+Changes
+~~~~~~~
+
+- PyPI lists EMLab Solutions, Inc. as pyEMAPS' maintainer, Education among its intended audiences and 4D-STEM among its keywords. The description has the pyEMAPS icon beside its title.
+
+- Requires ``emaps >= 2.10.0``, as 2.13.0 did.
+
 Version 2.13.0 Stable
 ---------------------
 
