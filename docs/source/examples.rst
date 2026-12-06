@@ -46,6 +46,26 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Guide: :doc:`user_guide/dynamic`
 
+      .. grid-item-card:: sialona_gpu.py :bdg-success:`NVIDIA GPU`
+         :img-top: _static/images/cards/sialona_gpu.png
+         :img-alt: Bloch-wave CBED pattern of SiAlONa at [110], 200 Å thick
+
+         Made to show the GPU speed-up: a large Bloch run of SiAlONa, an inorganic crystal,
+         with about 700 strong beams. On a laptop, 3.6 s on its GeForce GTX 1650 and 25 s on its
+         12 CPU threads.
+
+         Guide: :ref:`bloch_gpu`
+
+      .. grid-item-card:: paracetamol_gpu.py :bdg-success:`NVIDIA GPU`
+         :img-top: _static/images/cards/paracetamol_gpu.png
+         :img-alt: Bloch-wave CBED pattern of paracetamol form II at [001], 1000 Å thick
+
+         Made to show the GPU speed-up: a large Bloch run of paracetamol form II, a molecular
+         crystal, with about 1,300 strong beams. On a laptop, 11 s on its GeForce GTX 1650 and
+         1.6 minutes on its 12 CPU threads.
+
+         Guide: :ref:`bloch_gpu`
+
       .. grid-item-card:: si_stereo.py
          :img-top: _static/images/cards/stereo.png
          :img-alt: Stereodiagram of silicon at [001]

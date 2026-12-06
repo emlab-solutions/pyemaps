@@ -13,4 +13,5 @@ include license-exception.txt
 include cdata/*.xtl
 include samples/*.py
 include samples/*.cif
+include samples/*.xtl
 include notebooks/*.ipynb
