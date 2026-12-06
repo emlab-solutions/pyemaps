@@ -57,6 +57,14 @@ MEMORY_WARN_FRACTION = 0.5
 # the eigenproblem's scattering matrix: 0.35 to 0.5.
 PILOT_FACTORS = {SCATTERING_MATRIX: 0.5, EIGENPROBLEM: 0.75, PROPAGATED: 1.0}
 
+# The timing point is solved up to PILOT_TIMINGS times, while the timings together take less than
+# PILOT_BUDGET_SECONDS, and the fastest is kept. One timing right after other work can run up to
+# 1.8 times the settled time (SiAlONa on a 12-thread laptop, #254), and the estimate with it; the
+# fastest of three came within 1.35 times. A point slower than the budget is timed once: its
+# run is long, and the noise small beside it.
+PILOT_TIMINGS = 3
+PILOT_BUDGET_SECONDS = 1.0
+
 # Runs estimated to take longer than this get a warning
 LONG_RUN_SECONDS = 60
 

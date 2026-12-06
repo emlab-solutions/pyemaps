@@ -252,16 +252,30 @@ def add_bloch(target):
     def _timeBlochPoint(thicknesses):
         '''
         Solve the centre sampling point on its own, as the images will solve it: (method,
-        seconds), or (None, None) if that failed. With emaps before 2.8.0, which has no such
-        timing point, the eigenproblem's scattering matrix stands in.
+        seconds), or (None, None) if that failed. A fast point is solved up to PILOT_TIMINGS
+        times, within PILOT_BUDGET_SECONDS, and the fastest time kept: one timing can run long.
+        With emaps before 2.8.0, which has no such timing point, the eigenproblem's scattering
+        matrix stands in.
         '''
-        start = time.perf_counter()
-        if hasattr(bloch, 'image_pilot'):
-            method, ret = bloch.image_pilot(farray(np.array(thicknesses), dtype=np.int32))
-        else:
-            _, ret = bloch.compute_scm([0, 0])
-            method = _res.SCATTERING_MATRIX
-        seconds = time.perf_counter() - start
+        def once():
+            start = time.perf_counter()
+            if hasattr(bloch, 'image_pilot'):
+                method, ret = bloch.image_pilot(farray(np.array(thicknesses), dtype=np.int32))
+            else:
+                _, ret = bloch.compute_scm([0, 0])
+                method = _res.SCATTERING_MATRIX
+            return method, ret, time.perf_counter() - start
+
+        method, ret, seconds = once()
+        spent = seconds
+        for _ in range(_res.PILOT_TIMINGS - 1):
+            if ret != 0 or spent >= _res.PILOT_BUDGET_SECONDS:
+                break
+            method2, ret2, again = once()
+            if ret2 != 0:
+                break
+            spent += again
+            method, seconds = method2, min(seconds, again)
         return (int(method), seconds) if ret == 0 else (None, None)
 
     def _setDevice(dev):
