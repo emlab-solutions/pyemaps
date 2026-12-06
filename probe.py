@@ -50,6 +50,8 @@ import warnings
 
 import numpy as np
 
+from .errors import PyemapsWarning
+
 try:
     from emaps.probe import probesim
 except ImportError:  # an emaps without the probe module
@@ -390,7 +392,7 @@ def _slab_atoms(crystal, zone, x_axis, size, depth, fit=False):
         if strain > 0.01:
             import warnings
             warnings.warn(f'fitting the crystal to the map strains it by {100 * strain:.1f}%: '
-                          'choose a size from crystal_repeats()', stacklevel=3)
+                          'choose a size from crystal_repeats()', PyemapsWarning, stacklevel=3)
         cell = cell.copy()
         cell[:, :2] = cell[:, :2] @ f.T
 
@@ -630,7 +632,7 @@ class Probe:
         if need > res.MEMORY_WARN_FRACTION * free:
             warnings.warn(f'{what} at {n} x {n} pixels needs about {res.gb(need)} of memory, '
                           f'more than half of the {res.gb(free)} free; the computer may slow '
-                          f'down.', stacklevel=3)
+                          f'down.', PyemapsWarning, stacklevel=3)
 
     def _check_fft(self, n=None, what=None):
         # Before a backend call that runs the probe program's FFTs on an n x n map: warn, once
@@ -646,7 +648,7 @@ class Probe:
         fast = ' or '.join(str(m) for m in _fast_samplings(n))
         warnings.warn(f'{what or f"sampling {n}"} has the prime factor {p}, which makes its FFTs '
                       f'several times slower than at {fast}, whose only prime factors are 2, 3 '
-                      f'and 5.', stacklevel=3)
+                      f'and 5.', PyemapsWarning, stacklevel=3)
 
     def _mic(self):
         self._check_map()

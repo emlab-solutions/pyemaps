@@ -62,7 +62,7 @@ def add_bloch(target):
                    simc = SIMC(gmax=1.0, excitation=(0.3,1.0)))
 
     from ..fileutils import compose_ofn
-    from .. import BlochError,BlochListError
+    from .. import BlochError, BlochListError, PyemapsWarning
     import numpy as np
     from numpy import asfortranarray as farray
     from .. import TY_NORMAL, TY_LACBED
@@ -199,7 +199,8 @@ def add_bloch(target):
             warnings.warn(f'This crystal and zone have {nbeams:,} beams, which need '
                           f'{_res.gb(need)} of memory for the Bloch run, more than half of the '
                           f'{_res.gb(free)} free; the computer may slow down. Lowering gmax or '
-                          f'the excitation error limits in em_controls uses less.', stacklevel=2)
+                          f'the excitation error limits in em_controls uses less.',
+                          PyemapsWarning, stacklevel=2)
 
         dif.diff_internaldelete(1)
 
@@ -320,7 +321,7 @@ def add_bloch(target):
                f'grows with its square), omega, or gmax in em_controls.')
         if device == 'cpu' and why:
             msg += f' {why}'
-        warnings.warn(msg, stacklevel=stacklevel + 1)
+        warnings.warn(msg, PyemapsWarning, stacklevel=stacklevel + 1)
 
     def _checkBlochImages(self, det_size, nslices, thicknesses, device='cpu'):
        """
@@ -359,7 +360,8 @@ def add_bloch(target):
                              f'fewer or smaller images, and retry')
        if free is not None and need > _res.MEMORY_WARN_FRACTION * free:
             warnings.warn(f'The images need {_res.gb(need)} of memory, more than half of the '
-                          f'{_res.gb(free)} free; the computer may slow down.', stacklevel=3)
+                          f'{_res.gb(free)} free; the computer may slow down.',
+                          PyemapsWarning, stacklevel=3)
 
        if seconds is not None:
             seconds *= _res.pilot_factor(method) * ntilt
@@ -533,7 +535,8 @@ def add_bloch(target):
             if msg:             # the GPU stopped partway, and the CPU made the rest
                 note = (f'the GPU stopped partway ({msg}): it made {ngpu:,} of the '
                         f'{ngpu + ncpu:,} sampling points, and the CPU the rest')
-                warnings.warn(f'Bloch images: {note}. The images are complete.', stacklevel=2)
+                warnings.warn(f'Bloch images: {note}. The images are complete.',
+                              PyemapsWarning, stacklevel=2)
             elif ncpu:
                 note = f'the CPU solved {ncpu:,} of the {ngpu + ncpu:,} sampling points'
             if ngpu:
