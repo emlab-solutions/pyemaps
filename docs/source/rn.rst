@@ -1,6 +1,44 @@
 Release Notes
 =============
 
+Version 2.13.0 Stable
+---------------------
+
+12-06-2026
+~~~~~~~~~~
+
+New
+~~~
+
+- Two samples show what the GPU does for Bloch images: *sialona_gpu.py* (SiAlONa, an inorganic crystal, with its *SiAlONa.xtl* file) and *paracetamol_gpu.py* (paracetamol form II). Each runs on the GPU when it can, says where and how long, and shows the images; ``--device cpu`` runs it on the CPU for comparison. On a 2019 laptop with a GeForce GTX 1650, SiAlONa took 3.6 seconds instead of 25 on the CPU, and paracetamol 11 seconds instead of 96. See :doc:`examples`.
+- With emaps 2.10.0, a license is shared by every user account on the computer. It's kept in ``C:\ProgramData\EMLabSolutionsInc\pyEMAPS\license``, which every user can read and update: activate it once, from any account. A license activated with an earlier version is copied there the first time pyEMAPS runs, with nothing to do. ``pyemaps -l info`` names the license file. See :ref:`License Activation`.
+
+Changes
+~~~~~~~
+
+- ``pyemaps --device`` says what to do when only NVIDIA's libraries are missing: "To use it for Bloch images, update pyEMAPS with NVIDIA's CUDA libraries: pip install --upgrade "pyemaps[gpu]"".
+- :py:class:`~pyemaps.probe.Probe` warns when the sampling has a prime factor above 70, which makes the probe, the Ronchigram, the CTF and the images several times slower, and suggests nearby fast samplings, such as 1000 or 1024 for 1018.
+- The trial's length is set by the license server and may change, so the messages and the documentation say "free trial" without a length. With emaps 2.10.0, ``pyemaps -l trial`` says how many days the trial lasts when it starts, and ``pyemaps -l info`` how many are left.
+- License messages, with emaps 2.10.0:
+
+  - ``pyemaps -l trial`` no longer reports a trial that has started as failed.
+  - From a second user account, or after the license file was removed, ``pyemaps -l trial`` says the computer has already used its free trial, instead of failing with an error.
+  - ``pyemaps -l info`` says when a trial has ended and the computer can start a new one.
+  - After an offline activation, the success message says the license was activated offline, and the request and response files are deleted from the desktop.
+
+Fixes
+~~~~~
+
+- With emaps 2.10.0, ``pyemaps -l trial`` starts the trial the license server grants even when the computer's earlier trial was deleted on the server. Before, it failed with "License with the provided license_key not found".
+
+Improvements
+~~~~~~~~~~~~
+
+- From emaps 2.10.0: the probe module's Fourier transforms are about 3 times faster for samplings of 2048 and more, with the same results. A 2048 probe with Cc takes 1.6 seconds instead of 2.9, and the Ronchigram, HREM, STEM and MTF are 1.65 to 2.3 times faster at 2048 and 4096.
+- emaps 2.10.0 is published with PyPI's provenance attestations, as pyEMAPS is: each wheel's record on PyPI shows that it was built and uploaded by EMLab's release workflow.
+
+- Requires ``emaps >= 2.10.0``.
+
 Version 2.12.0 Stable
 ---------------------
 
