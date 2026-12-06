@@ -3,7 +3,7 @@ Free and Licensed Features
 
 **Most of pyEMAPS is free, with no license, no sign-up and no time limit.** Install it with
 ``pip install pyemaps`` and start simulating. A few advanced features need a license, and you
-can try all of them free for 7 days.
+can try all of them free.
 
 .. grid:: 1 1 2 2
    :gutter: 3
@@ -21,7 +21,7 @@ can try all of them free for 7 days.
         and crystal potentials;
       * reading experimental images and 4D-STEM data files.
 
-   .. grid-item-card:: :fas:`key` Advanced features: free 7-day trial
+   .. grid-item-card:: :fas:`key` Advanced features: free trial
 
       For experimental 4D-STEM data and thick crystals:
 
@@ -32,7 +32,7 @@ can try all of them free for 7 days.
         which the indexing searches;
       * **multislice** simulations of thick crystals: exit waves and Ronchigrams.
 
-      Try them free for 7 days:
+      Try them free:
 
       .. code-block:: console
 
@@ -42,7 +42,8 @@ Try the advanced features
 -------------------------
 
 1. **Start the free trial.** Run ``pyemaps -l trial`` once, on the computer you'll use. It needs
-   an internet connection for that one step. Every advanced feature then works for 7 days.
+   an internet connection for that one step. Every advanced feature then works until the trial ends;
+   ``pyemaps -l info`` shows the days left.
 2. **Keep using them with a license.** :ref:`Request a license <contact:Licenses>` by email;
    you receive a license activation token, and ``pyemaps -l <token>`` activates it. A license
    doesn't expire.
@@ -66,8 +67,9 @@ free trial. You don't lose any other work.
 **Do I need to stay online?** No. Only activation needs the internet: after that, every license
 check is offline.
 
-**Is the license tied to one computer?** Yes: a trial or a license is activated on one computer.
-:ref:`License Activation` has the details, including activating offline with a token.
+**Is the license tied to one computer?** Yes: a trial or a license is activated on one computer,
+and every user account on that computer shares it. :ref:`License Activation` has the details,
+including where the license is kept and activating offline with a token.
 
 **Is it free for academic use?** The core features are free for everyone. For the advanced
 features, :ref:`write to us <contact:Licenses>` about your use: academic or commercial, and

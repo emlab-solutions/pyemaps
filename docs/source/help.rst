@@ -26,7 +26,7 @@ Help
       :link: free_and_licensed
       :link-type: doc
 
-      What's free, and how to try the advanced features for 7 days.
+      What's free, and how to try the advanced features free.
 
    .. grid-item-card:: :fas:`scale-balanced` License
       :link: license

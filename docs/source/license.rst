@@ -58,8 +58,8 @@ General Public License: it's proprietary software of EMLab Solutions, Inc., free
 used with pyEMAPS. Its *license.txt* and *COPYING* files are installed with it.
 
 The core features need no license. The advanced features (4D-STEM analysis, diffraction pattern
-databases and multislice simulations) need a license, for any use; you can try them free for
-7 days with ``pyemaps -l trial``. :doc:`free_and_licensed` lists which features are which.
+databases and multislice simulations) need a license, for any use; you can try them free with
+``pyemaps -l trial``. :doc:`free_and_licensed` lists which features are which.
 
 To buy a license for the advanced features:
 
@@ -67,7 +67,8 @@ To buy a license for the advanced features:
    email ready with the details we need.
 2. We create your order, and you receive a 19-character license activation token, in the form
    ``XXXX-XXXX-XXXX-XXXX``, by email.
-3. Activate the license with the token. Activation works online or offline:
+3. Activate the license with the token, once on each computer: every user account on that
+   computer then shares it. Activation works online or offline:
 
    .. code-block:: console
 
@@ -79,7 +80,7 @@ To buy a license for the advanced features:
 
       pyemaps --license info
 
-See :ref:`License Activation` for the details, including the 7-day trial license.
+See :ref:`License Activation` for the details, including the trial license.
 
 Additional copyright notices and license terms applicable to portions of pyEMAPS are set forth
 in the `COPYING <https://github.com/emlab-solutions/pyemaps/blob/main/COPYING>`_ file.
