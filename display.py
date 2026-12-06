@@ -230,6 +230,27 @@ class DifPlotter:
         self.layout = 'individual'
     
     def savePlot(self, suffix=''):
+        '''
+        Save the plot: in the individual layout of several images, each image, numbered;
+        otherwise the figure as it is, with *suffix* after its name.
+        '''
+        if not self.save:
+            return
+        if self.layout == 'table' or len(self.items) < 2:
+            self.saveFigure(suffix)
+            return
+        shown = self.current
+        if self.slider is not None:
+            self.slider.ax.set_visible(False)
+        for k in range(len(self.items)):
+            self.showItem(k)
+            self.saveFigure(f'{suffix}-{k + 1}')
+        if self.slider is not None:
+            self.slider.ax.set_visible(True)
+        self.showItem(shown)
+
+    def saveFigure(self, suffix=''):
+        '''Save the figure as it is, with *suffix* after its name.'''
         if self.save:
             save_type = _get_feature(self.type)
             save_to = compose_ofn(None, self.name, ty=save_type) + suffix
@@ -251,6 +272,50 @@ class DifPlotter:
         '''Leave room between a table's rows for the captions, at the figure's size now.'''
         if self.layout == 'table' and self.cShow:
             self.fig.subplots_adjust(hspace=_caption_hspace(self.fig, self.n1))
+
+    def showItem(self, k):
+        '''
+        Draw image *k* (from 0) of those received, in the individual layout, with its number in
+        the title when there are several.
+        '''
+        import copy
+        self.current = k
+        # the drawing scales the data it's given, so it draws a copy (see _show_inline)
+        self.draw(copy.deepcopy(self.items[k]))
+        if self.count > 1:
+            self.fig.suptitle(f'{self.name}  ({k + 1} of {self.count})', va='top', fontsize=14)
+        if self.slider is not None and int(self.slider.val) != k + 1:
+            self.slider.eventson = False    # moved here, not by the person: no redraw
+            self.slider.set_val(k + 1)
+            self.slider.eventson = True
+        self.fig.canvas.draw_idle()
+
+    def addStepping(self):
+        '''
+        The individual layout of several images: a slider under the plot, and the left and
+        right arrow keys, to step through them.
+        '''
+        from matplotlib.widgets import Slider
+        # matplotlib's own use of the arrow keys: back and forward through zooms
+        for keymap, key in (('keymap.back', 'left'), ('keymap.forward', 'right')):
+            if key in matplotlib.rcParams[keymap]:
+                matplotlib.rcParams[keymap].remove(key)
+        self.fig.subplots_adjust(bottom=0.14)
+        self.slider = Slider(self.fig.add_axes([0.3, 0.025, 0.4, 0.025]), 'image', 1,
+                             self.count, valinit=1, valstep=1, valfmt='%d')
+        self.slider.on_changed(lambda v: self.step(int(v) - 1))
+        self.fig.canvas.mpl_connect('key_press_event', self.onKey)
+
+    def step(self, k):
+        '''Show image *k* (from 0), if it has been received.'''
+        if 0 <= k < len(self.items) and k != self.current:
+            self.showItem(k)
+
+    def onKey(self, event):
+        if event.key == 'right':
+            self.step(self.current + 1)
+        elif event.key == 'left':
+            self.step(self.current - 1)
 
     def terminate(self):
         if self.bClose:
@@ -466,9 +531,15 @@ class DifPlotter:
                 return False
             elif command == ():
                 self.savePlot()
-            else:
+            elif self.layout == 'table':
                 self.draw(command)
                 self.fig.canvas.draw_idle()
+            else:
+                # one at a time: each image is kept, to step back to
+                self.items.append(command)
+                if self.count > 1 and self.slider is None and hasDisplay:
+                    self.addStepping()
+                self.showItem(len(self.items) - 1)
 
                 plt.pause(1.0)
 
@@ -535,6 +606,9 @@ class DifPlotter:
             x.set_aspect('equal')
 
         self.n1 = n1
+        # the individual layout's images, as received, the one shown, how many will come, and
+        # the slider to step through them (addStepping)
+        self.items, self.current, self.count, self.slider = [], 0, 1, None
         # pixels: the size to save a plot window's figure at (savePlot); None saves the figure
         # as it is
         self.save_size = None
@@ -543,7 +617,7 @@ class DifPlotter:
         # the same size as the powder plot's title, in proportion to the labels (6 to 10)
         self.fig.suptitle(self.name, va='top', fontsize=14)
 
-    def __call__(self, pipe, type, name, bSave, n1, n2, cShow, bClose, layout, height):
+    def __call__(self, pipe, type, name, bSave, n1, n2, cShow, bClose, layout, height, count):
         self.pipe = pipe
 
         # The figure, as tall as a table's rows when that's wider than square, else square;
@@ -552,6 +626,7 @@ class DifPlotter:
         self.setup(type, name, bSave, n1, n2, cShow, bClose, layout, SAVE_DPI,
                    fit_rows=n1 < n2)
         self.save_size = tuple(self.fig.get_size_inches() * SAVE_DPI)
+        self.count = count
         if hasDisplay:
             _fit_window(self.fig, height=height)
             self.spaceRows()
@@ -601,7 +676,8 @@ class NBPlot:
                   cShow, 
                   bClose,
                   layout,
-                  _window_height),
+                  _window_height,
+                  n),
             daemon=False)
 
         self.plot_process.start()
@@ -655,11 +731,14 @@ def showDif(dpl=None,
     :type kShow: bool, optional
     :param iShow: label the diffracted beams with their Miller indices.
     :type iShow: bool, optional
-    :param layout: ``'individual'`` (the default) to show the patterns one at a time, or
-        ``'table'`` to show them in a table three columns wide.
+    :param layout: ``'individual'`` (the default) to show the patterns one at a time in one
+        window, stepping through them with the left and right arrow keys or the slider under
+        the plot, or ``'table'`` to show them in a table three columns wide.
     :type layout: str, optional
-    :param bSave: save each plot to a file: the file is saved as a PNG in the ``dif`` folder of the pyEMAPS data folder, named
-        after *dpl.name* and the time. On Linux without a display, the plots are always saved.
+    :param bSave: save the plots as PNG files in the ``dif`` folder of the pyEMAPS data
+        folder, named after *dpl.name* and the time: one file for the table, or one for each of
+        the patterns, numbered when there are several. On Linux without a display, the plots are
+        always saved.
     :type bSave: bool, optional
     :param bClose: close the plot window 3 seconds after the last plot. By default, you close it
         yourself.
@@ -718,11 +797,14 @@ def showBloch(bimgs,
     :type cShow: bool, optional
     :param bColor: use a color map instead of grayscale.
     :type bColor: bool, optional
-    :param layout: ``'individual'`` (the default) to show the images one at a time, or
-        ``'table'`` to show them in a table three columns wide.
+    :param layout: ``'individual'`` (the default) to show the images one at a time in one
+        window, stepping through them with the left and right arrow keys or the slider under
+        the plot, or ``'table'`` to show them in a table three columns wide.
     :type layout: str, optional
-    :param bSave: save each plot to a file: the file is saved as a PNG in the ``bloch`` folder of the pyEMAPS data folder, named
-        after *bimgs.name* and the time. On Linux without a display, the plots are always saved.
+    :param bSave: save the plots as PNG files in the ``bloch`` folder of the pyEMAPS data
+        folder, named after *bimgs.name* and the time: one file for the table, or one for each of
+        the images, numbered when there are several. On Linux without a display, the plots are
+        always saved.
     :type bSave: bool, optional
     :param bClose: close the plot window 3 seconds after the last plot. By default, you close it
         yourself.
@@ -788,11 +870,14 @@ def showStereo(slist, name,
     :param zLimit: label only the poles whose Miller indices are all within this value. With the
         default of 2, (3, 1, 0) isn't labeled. All poles are drawn either way.
     :type zLimit: int, optional
-    :param layout: ``'individual'`` (the default) to show the stereodiagrams one at a time, or
-        ``'table'`` to show them in a table three columns wide.
+    :param layout: ``'individual'`` (the default) to show the stereodiagrams one at a time in one
+        window, stepping through them with the left and right arrow keys or the slider under
+        the plot, or ``'table'`` to show them in a table three columns wide.
     :type layout: str, optional
-    :param bSave: save each plot to a file: the file is saved as a PNG in the ``stereo`` folder of the pyEMAPS data folder, named
-        after *name* and the time. On Linux without a display, the plots are always saved.
+    :param bSave: save the plots as PNG files in the ``stereo`` folder of the pyEMAPS data
+        folder, named after *name* and the time: one file for the table, or one for each of
+        the stereodiagrams, numbered when there are several. On Linux without a display, the plots are
+        always saved.
     :type bSave: bool, optional
     :param bClose: close the plot window 3 seconds after the last plot. By default, you close it
         yourself.
