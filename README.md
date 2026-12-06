@@ -1,6 +1,4 @@
-<p align="center"><img src="https://emlab-solutions.github.io/pyemaps/_static/pyemaps-logo.svg" alt="pyEMAPS icon: an electron diffraction pattern" width="96"></p>
-
-# pyEMAPS
+# pyEMAPS <img src="https://emlab-solutions.github.io/pyemaps/_static/pyemaps-logo.svg" alt="pyEMAPS icon: an electron diffraction pattern" width="48" align="middle">
 
 **pyEMAPS** is a Python package for transmission electron diffraction simulations and
 crystallographic computing, for all crystal systems. Its simulations are based on the theories of
