@@ -279,7 +279,16 @@ class DifPlotter:
         self.showItem(shown)
 
     def saveFigure(self, suffix=''):
-        '''Save the figure as it is, with *suffix* after its name.'''
+        '''Save the figure as it is, with *suffix* after its name, without the panel's button.'''
+        if self.panel_button is not None:
+            self.panel_button.ax.set_visible(False)
+        try:
+            self._saveFigure(suffix)
+        finally:
+            if self.panel_button is not None:
+                self.panel_button.ax.set_visible(True)
+
+    def _saveFigure(self, suffix=''):
         if self.save:
             save_type = _get_feature(self.type)
             save_to = compose_ofn(None, self.name, ty=save_type) + suffix
@@ -292,9 +301,11 @@ class DifPlotter:
                 self.fig.set_size_inches(self.save_size[0] / SAVE_DPI,
                                          self.save_size[1] / SAVE_DPI, forward=False)
                 self.spaceRows()
+                self.drawPanel()        # its type fitted to the saved size
                 self.fig.savefig(save_to + '.png', dpi=SAVE_DPI)
                 self.fig.set_size_inches(*shown, forward=False)
                 self.spaceRows()
+                self.drawPanel()
             print(f'image saved to: {save_to}.png')
    
     def spaceRows(self):
@@ -562,12 +573,29 @@ class DifPlotter:
             text(value, 14.0, y, fontweight='bold' if changed else 'normal')
             y += step
 
+    def addPanelButton(self):
+        '''
+        A button at the window's top right that hides or shows the controls panel, as the i
+        key does: about 110 by 22 points, whatever the window's size.
+        '''
+        if self.panel is None:
+            return
+        from matplotlib.widgets import Button
+        w = min(0.25, 110 / (self.fig.get_figwidth() * 72))
+        h = min(0.08, 22 / (self.fig.get_figheight() * 72))
+        self.panel_button = Button(self.fig.add_axes([0.99 - w, 0.99 - h, w, h]),
+                                   'Hide controls', color='0.94', hovercolor='0.85')
+        self.panel_button.label.set_fontsize(9)
+        self.panel_button.on_clicked(lambda event: self.togglePanel())
+
     def togglePanel(self):
-        '''The i key: show or hide the controls panel, the plots taking its room.'''
+        '''The button or the i key: show or hide the controls panel, the plots taking its room.'''
         if self.panel is None:
             return
         shown = not self.panel.get_visible()
         self.panel.set_visible(shown)
+        if self.panel_button is not None:
+            self.panel_button.label.set_text('Hide controls' if shown else 'Show controls')
         f = self.plots_width if shown else 1.0
         self.fig.subplots_adjust(left=0.04 * f, right=0.97 * f)
         if self.slider is not None:
@@ -717,6 +745,7 @@ class DifPlotter:
         # the share of the figure's width the plots take; the controls panel has the rest
         self.plots_width = display_size / width
         self.panel, self.panel_emc, self.panel_texts = None, None, []
+        self.panel_button = None
         if not hasattr(self, 'labels'):
             self.labels, self.varying = [], []
         if cShow:
@@ -755,6 +784,7 @@ class DifPlotter:
             _fit_window(self.fig, height=height)
             self.spaceRows()
             self.fig.canvas.mpl_connect('key_press_event', self.onKey)
+            self.addPanelButton()
 
         if type == 1:
             pyemaps_title = 'PYEMAPS - Kinematic Diffraction' 
@@ -857,7 +887,7 @@ def showDif(dpl=None,
     :param dpl: the patterns, with their controls.
     :type dpl: :py:class:`DPList <pyemaps.kdiffs.Diffraction>`
     :param cShow: show the controls: a panel beside the plots lists them all, with their
-        units, the ones changed from their defaults in bold (the i key hides or shows it),
+        units, the ones changed from their defaults in bold (its button, or the i key, hides it),
         and in a table, each plot's caption says what sets it apart in the run, such as its
         thickness, zone axis or LACBED beam. One plot at a time says it in its title, always.
     :type cShow: bool, optional
@@ -930,7 +960,7 @@ def showBloch(bimgs,
     :param bimgs: the images, with their controls.
     :type bimgs: :py:class:`BImgList <pyemaps.ddiffs.BlochImgs>`
     :param cShow: show the controls: a panel beside the plots lists them all, with their
-        units, the ones changed from their defaults in bold (the i key hides or shows it),
+        units, the ones changed from their defaults in bold (its button, or the i key, hides it),
         and in a table, each plot's caption says what sets it apart in the run, such as its
         thickness, zone axis or LACBED beam. One plot at a time says it in its title, always.
     :type cShow: bool, optional
@@ -1005,7 +1035,7 @@ def showStereo(slist, name,
     :param name: the crystal name, used in the window title and in saved file names.
     :type name: str
     :param cShow: show the controls: a panel beside the plots lists them all, with their
-        units, the ones changed from their defaults in bold (the i key hides or shows it),
+        units, the ones changed from their defaults in bold (its button, or the i key, hides it),
         and in a table, each plot's caption says what sets it apart in the run, such as its
         thickness, zone axis or LACBED beam. One plot at a time says it in its title, always.
     :type cShow: bool, optional
