@@ -546,13 +546,15 @@ def add_bloch(target):
        bimgs._set_device(use, gpu_name, note)
 
        self.session_controls(pix_size=pix_size, det_size=det_size)
+       # each LACBED image is one diffracted beam's, in the order emaps lists them
+       beams = self.getCalculatedBeams()[1] if isLACBED else None
        
        for i, th in enumerate(thlist):
           emc = deepcopy(self.session_controls)
           emc.simc(sth=th)
           if isLACBED:
                 for j in range(nout):
-                    bimgs.add(emc, bimg[:,:,i*nout + j])
+                    bimgs.add(emc, bimg[:,:,i*nout + j], beam=beams[j])
           else:
               bimgs.add(emc, bimg[:,:,i])
 
