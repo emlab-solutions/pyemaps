@@ -68,8 +68,8 @@ First check that yours qualifies:
    pyemaps --device
 
 It prints the CPU, and on a computer with an NVIDIA GPU, whether Bloch images can use it. If they
-can, or the only reason given is NVIDIA's missing libraries, install the ``gpu`` extra, which
-adds them (about 650 MB):
+can, or it tells you to install NVIDIA's CUDA libraries, install the ``gpu`` extra, which adds
+them (about 650 MB):
 
 .. code-block:: console
 
