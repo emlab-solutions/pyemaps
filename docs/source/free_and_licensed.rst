@@ -67,8 +67,9 @@ free trial. You don't lose any other work.
 **Do I need to stay online?** No. Only activation needs the internet: after that, every license
 check is offline.
 
-**Is the license tied to one computer?** Yes: a trial or a license is activated on one computer.
-:ref:`License Activation` has the details, including activating offline with a token.
+**Is the license tied to one computer?** Yes: a trial or a license is activated on one computer,
+and every user account on that computer shares it. :ref:`License Activation` has the details,
+including where the license is kept and activating offline with a token.
 
 **Is it free for academic use?** The core features are free for everyone. For the advanced
 features, :ref:`write to us <contact:Licenses>` about your use: academic or commercial, and

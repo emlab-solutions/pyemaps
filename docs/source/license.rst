@@ -67,7 +67,8 @@ To buy a license for the advanced features:
    email ready with the details we need.
 2. We create your order, and you receive a 19-character license activation token, in the form
    ``XXXX-XXXX-XXXX-XXXX``, by email.
-3. Activate the license with the token. Activation works online or offline:
+3. Activate the license with the token, once on each computer: every user account on that
+   computer then shares it. Activation works online or offline:
 
    .. code-block:: console
 

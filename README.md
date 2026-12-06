@@ -153,6 +153,7 @@ multislice) need one, and you can try them free:
   token, online or offline. Write to support@emlabsoftware.com for a token.
 - `pyemaps --license info` shows the current license.
 
+A license is activated on one computer, and every user account on that computer shares it.
 After activation, all license checks are offline. See
 [License Activation](https://emlab-solutions.github.io/pyemaps/user_guide/configuration.html#license-activation)
 for details.
