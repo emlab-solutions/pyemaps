@@ -32,7 +32,7 @@ Run it with:
 import matplotlib.pyplot as plt
 import numpy as np
 
-from pyemaps import Probe
+from pyemaps import Probe, fit_window
 
 # Residual aberrations, (amplitude, angle in degrees): a1, a2, b2 in nm; a3, a4, b4, d4, s3 in
 # um; a5 in mm.
@@ -123,6 +123,7 @@ def main():
           f"({result['evaluations']} probes)")
 
     fig.tight_layout()
+    fit_window(fig)     # the window sized from the screen and centred on it
     plt.show()
 
 

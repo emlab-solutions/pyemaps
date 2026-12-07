@@ -38,7 +38,7 @@ import tempfile
 
 import numpy as np
 
-from pyemaps import EMC, Crystal, StackImage, XDPImageError, write_im3
+from pyemaps import EMC, Crystal, StackImage, XDPImageError, fit_window, write_im3
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The phases' crystal structures, with their thermal factors: refined structures from the
@@ -139,6 +139,7 @@ def show(pm, truth):
         a.set_xticks([])
         a.set_yticks([])
     fig.tight_layout()
+    fit_window(fig)     # the window sized from the screen and centred on it
     plt.show()
     names = np.array(pm.names)
     decided = pm.decided()

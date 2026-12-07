@@ -185,8 +185,8 @@ class PhaseMap:
             ax.set_ylabel('scan row')
             fig.tight_layout()
         if show:
-            from .display import _fit_window
-            _fit_window(fig)
+            from .display import fit_window
+            fit_window(fig)
             if kind not in _SCORES:
                 fig.tight_layout()    # again, at the window's size
             plt.show()
