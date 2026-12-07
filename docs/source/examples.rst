@@ -1,15 +1,16 @@
 Examples
 ========
 
-pyEMAPS ships with sample scripts for each feature. ``pyemaps -cp samples`` copies them into a
-*pyemaps_samples* folder in the current directory, after asking you to confirm. Then run any of
-them with ``python``:
+pyEMAPS ships with sample scripts for each feature, in a folder for each: *kinematic*,
+*dynamic*, *stereo*, *crystal*, *imaging* (probes and images) and *stem4d*. ``pyemaps -cp
+samples`` copies them, with these folders, into a *pyemaps_samples* folder in the current
+directory, after asking you to confirm; its *README.md* lists them. Then run any of them with
+``python``:
 
 .. code-block:: console
 
    pyemaps -cp samples
-   cd pyemaps_samples
-   python si_dif.py
+   python pyemaps_samples/kinematic/si_dif.py
 
 pyEMAPS also ships with Jupyter notebooks that walk through the samples step by step.
 ``pyemaps -cp notebooks`` copies them into a *pyemaps_notebooks* folder, and ``pyemaps -cp``
@@ -28,7 +29,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
    .. grid:: 1 2 3 3
       :gutter: 3
 
-      .. grid-item-card:: si_dif.py
+      .. grid-item-card:: kinematic/si_dif.py
          :img-top: _static/images/cards/kinematic.png
          :img-alt: Kinematic diffraction pattern of silicon at [001], with Kikuchi lines
 
@@ -38,7 +39,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Guide: :doc:`user_guide/kinematic`
 
-      .. grid-item-card:: si_bloch.py :bdg-success:`NVIDIA GPU`
+      .. grid-item-card:: dynamic/si_bloch.py :bdg-success:`NVIDIA GPU`
          :img-top: _static/images/cards/bloch.png
          :img-alt: Bloch-wave CBED pattern of silicon at [001]
 
@@ -46,7 +47,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Guide: :doc:`user_guide/dynamic`
 
-      .. grid-item-card:: sialona_gpu.py :bdg-success:`NVIDIA GPU`
+      .. grid-item-card:: dynamic/sialona_gpu.py :bdg-success:`NVIDIA GPU`
          :img-top: _static/images/cards/sialona_gpu.png
          :img-alt: Bloch-wave CBED pattern of SiAlONa at [110], 200 Å thick
 
@@ -56,7 +57,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Guide: :ref:`bloch_gpu`
 
-      .. grid-item-card:: paracetamol_gpu.py :bdg-success:`NVIDIA GPU`
+      .. grid-item-card:: dynamic/paracetamol_gpu.py :bdg-success:`NVIDIA GPU`
          :img-top: _static/images/cards/paracetamol_gpu.png
          :img-alt: Bloch-wave CBED pattern of paracetamol form II at [001], 1000 Å thick
 
@@ -66,7 +67,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Guide: :ref:`bloch_gpu`
 
-      .. grid-item-card:: si_stereo.py
+      .. grid-item-card:: stereo/si_stereo.py
          :img-top: _static/images/cards/stereo.png
          :img-alt: Stereodiagram of silicon at [001]
 
@@ -75,13 +76,13 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Guide: :doc:`user_guide/stereo`
 
-      .. grid-item-card:: powder.py
+      .. grid-item-card:: kinematic/powder.py
          :img-top: _static/images/cards/powder.png
          :img-alt: Electron powder diffraction profile of silicon
 
          Electron powder diffraction profiles for Silicon and Diamond.
 
-      .. grid-item-card:: si_constructor.py
+      .. grid-item-card:: crystal/si_constructor.py
          :img-top: _static/images/cards/crystal.png
          :img-alt: Silicon supercell, atoms and bonds
 
@@ -89,7 +90,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Guide: :doc:`user_guide/crystals/inorganic`
 
-      .. grid-item-card:: ronchigram.py
+      .. grid-item-card:: imaging/ronchigram.py
          :img-top: _static/images/cards/ronchigram.png
          :img-alt: Ronchigram of an uncorrected lens
 
@@ -98,7 +99,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
          Guide: :doc:`user_guide/probe/ronchigram`.
          Notebook: :doc:`probe.ipynb <notebooks/probe>`
 
-      .. grid-item-card:: stem_probe.py
+      .. grid-item-card:: imaging/stem_probe.py
          :img-top: _static/images/cards/stem_probe.png
          :img-alt: Intensity of a corrected STEM probe, on a log scale
 
@@ -107,7 +108,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Guide: :doc:`user_guide/probe/stem_probe`
 
-      .. grid-item-card:: ctf.py
+      .. grid-item-card:: imaging/ctf.py
          :img-top: _static/images/cards/ctf.png
          :img-alt: Contrast transfer function of an objective lens, in two dimensions
 
@@ -116,7 +117,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Guide: :doc:`user_guide/probe/ctf`
 
-      .. grid-item-card:: hrem.py
+      .. grid-item-card:: imaging/hrem.py
          :img-top: _static/images/cards/hrem.png
          :img-alt: Thon rings: the diffractogram of an HREM image of amorphous carbon
 
@@ -124,7 +125,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Guide: :doc:`user_guide/probe/hrem`
 
-      .. grid-item-card:: crystal_thickness.py :bdg-info:`Free trial`
+      .. grid-item-card:: imaging/crystal_thickness.py :bdg-info:`Free trial`
          :img-top: _static/images/cards/multislice.png
          :img-alt: CBED pattern of silicon [110], 300 Å thick, by multislice
 
@@ -134,7 +135,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
          Guide: :doc:`user_guide/probe/multislice`.
          Notebook: :doc:`si_multislice.ipynb <notebooks/si_multislice>`
 
-      .. grid-item-card:: al_ediom.py :bdg-info:`Free trial`
+      .. grid-item-card:: stem4d/al_ediom.py :bdg-info:`Free trial`
          :img-top: _static/images/cards/al_ediom.png
          :img-alt: Experimental diffraction pattern of aluminium, the sample image al.img
 
@@ -143,7 +144,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
          Guide: :doc:`user_guide/stem4d/indexing`.
          Notebook: :doc:`al_ediom.ipynb <notebooks/al_ediom>`
 
-      .. grid-item-card:: al_orientmap.py :bdg-info:`Free trial`
+      .. grid-item-card:: stem4d/al_orientmap.py :bdg-info:`Free trial`
          :img-top: _static/images/cards/orientmap.png
          :img-alt: Orientation map of a synthetic aluminium scan, in inverse pole figure colours
 
@@ -153,7 +154,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
          Guide: :doc:`user_guide/stem4d/orientation`.
          Notebook: :doc:`al_orientmap.ipynb <notebooks/al_orientmap>`
 
-      .. grid-item-card:: al_cu_phasemap.py :bdg-info:`Free trial`
+      .. grid-item-card:: stem4d/al_cu_phasemap.py :bdg-info:`Free trial`
          :img-top: _static/images/cards/phasemap.png
          :img-alt: Phase map of a synthetic scan of aluminium and copper grains
 
@@ -166,16 +167,18 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 More samples
 ------------
 
-* *si_lacbed.py*: large-angle CBED, one image per diffracted beam.
-* *si_csf.py*: crystal structure factors.
-* *si_scm.py*: the scattering matrix, eigenvalues and diffracted beams of a Bloch session.
-* *al_dpgen.py*: generates a diffraction pattern database for Aluminium, used by 4D-STEM
+* *dynamic/si_lacbed.py*: large-angle CBED, one image per diffracted beam.
+* *crystal/si_csf.py*: crystal structure factors.
+* *dynamic/si_scm.py*: the scattering matrix, eigenvalues and diffracted beams of a Bloch
+  session.
+* *stem4d/al_dpgen.py*: generates a diffraction pattern database for Aluminium, used by 4D-STEM
   indexing. :bdg-info:`Free trial`
-* *convert_image.py*: converts a raw image into pyEMAPS' small-header image format.
+* *stem4d/convert_image.py*: converts a raw image into pyEMAPS' small-header image format.
   :bdg-info:`Free trial`
-* *adf.py*: annular bright and dark field images and a masked image from an experimental
+* *stem4d/adf.py*: annular bright and dark field images and a masked image from an experimental
   image. It needs *adftest900.im3*, available from
   `Zenodo <https://zenodo.org/records/14028793/files/adftest900.im3?download=1>`_; save it
-  in the *pyemaps_samples* folder. See :doc:`user_guide/stem4d/imaging`. :bdg-info:`Free trial`
-* *dm_diff.py*: draws kinematic diffraction patterns in DigitalMicrograph; run it inside DM.
-  See :doc:`user_guide/third_party`.
+  in the *pyemaps_samples/stem4d* folder. See :doc:`user_guide/stem4d/imaging`.
+  :bdg-info:`Free trial`
+* *stem4d/dm_diff.py*: draws kinematic diffraction patterns in DigitalMicrograph; run it inside
+  DM. See :doc:`user_guide/third_party`.

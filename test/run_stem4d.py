@@ -59,7 +59,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ALIMG = HERE.parent / 'samples' / 'al.img'
+ALIMG = HERE.parent / 'samples' / 'stem4d' / 'al.img'
 BASELINE = HERE / 'baseline' / 'stem4d' / 'al_index.txt'
 
 # Indexing parameters for al.img, as in the pyemaps 4D-STEM samples.

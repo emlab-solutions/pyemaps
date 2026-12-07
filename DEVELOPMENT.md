@@ -40,7 +40,7 @@ pyemaps
 ├─ cifreader.py   the CIF reader
 ├─ diffract       the simulation methods added to Crystal
 ├─ docs           the documentation (Sphinx). Document your changes!
-├─ samples        the sample scripts that ship with pyEMAPS
+├─ samples        the sample scripts that ship with pyEMAPS, in a folder for each feature
 ├─ scattering     scattering factor data
 ├─ spg            space group data
 ├─ test           the test suites and their baselines. Keep adding tests!

@@ -1189,19 +1189,20 @@ class Crystal:
         Example files: the samples include three CIF files of refined crystal structures from the
         `Crystallography Open Database <https://www.crystallography.net>`_ (COD), as COD
         distributes them:
-        `Al_COD_4004108.cif <https://github.com/emlab-solutions/pyemaps/blob/main/samples/Al_COD_4004108.cif>`_
+        `Al_COD_4004108.cif <https://github.com/emlab-solutions/pyemaps/blob/main/samples/stem4d/Al_COD_4004108.cif>`_
         (aluminium),
-        `Cu_COD_7101269.cif <https://github.com/emlab-solutions/pyemaps/blob/main/samples/Cu_COD_7101269.cif>`_
+        `Cu_COD_7101269.cif <https://github.com/emlab-solutions/pyemaps/blob/main/samples/stem4d/Cu_COD_7101269.cif>`_
         (copper) and
-        `Si_COD_2102763.cif <https://github.com/emlab-solutions/pyemaps/blob/main/samples/Si_COD_2102763.cif>`_
+        `Si_COD_2102763.cif <https://github.com/emlab-solutions/pyemaps/blob/main/samples/imaging/Si_COD_2102763.cif>`_
         (silicon). ``pyemaps -cp samples`` copies them, with the sample scripts, into a
-        *pyemaps_samples* folder in the current directory:
+        *pyemaps_samples* folder in the current directory, the first two in its *stem4d*
+        folder and the third in *imaging*:
 
         .. code-block:: python
 
             from pyemaps import Crystal
 
-            al = Crystal.from_cif('Al_COD_4004108.cif')   # run in pyemaps_samples
+            al = Crystal.from_cif('Al_COD_4004108.cif')   # run in pyemaps_samples/stem4d
             print(al.name)                                # 4004108, the file's data block
         """
 

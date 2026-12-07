@@ -54,18 +54,23 @@ def copy_examples(what):
         dest_dir = os.path.join(curr_dir, dest_sub)
         os.makedirs(dest_dir, exist_ok=True)
 
+        # the files at the top, then each folder's (the samples are in a folder for each
+        # feature: kinematic, dynamic, ...), keeping the folders
         copied, skipped = 0, []
-        for file_name in sorted(os.listdir(source_dir)):
-            source = os.path.join(source_dir, file_name)
-            if not os.path.isfile(source) or file_name in COPY_SKIP:
-                continue
-            destination = os.path.join(dest_dir, file_name)
-            if os.path.exists(destination):
-                skipped.append(file_name)
-                continue
-            shutil.copy(source, destination)
-            copied += 1
-            print(f'Copied {file_name} to {destination}')
+        for root, dirs, files in os.walk(source_dir):
+            dirs[:] = sorted(d for d in dirs if d != '__pycache__')
+            for file_name in sorted(files):
+                if file_name in COPY_SKIP or file_name.endswith('.pyc'):
+                    continue
+                rel = os.path.relpath(os.path.join(root, file_name), source_dir)
+                destination = os.path.join(dest_dir, rel)
+                if os.path.exists(destination):
+                    skipped.append(rel)
+                    continue
+                os.makedirs(os.path.dirname(destination), exist_ok=True)
+                shutil.copy(os.path.join(root, file_name), destination)
+                copied += 1
+                print(f'Copied {rel} to {destination}')
 
         print(f'Copied {copied} file{"" if copied == 1 else "s"} into {dest_dir}.')
         if len(skipped) == 1:
@@ -77,7 +82,10 @@ def copy_examples(what):
                   'again.')
 
         if n == 'samples':
-            print(f'Run a sample with: python {os.path.join(dest_sub, "<sample>.py")}')
+            print(f'Run a sample with: python '
+                  f'{os.path.join(dest_sub, "<folder>", "<sample>.py")}, for example '
+                  f'{os.path.join(dest_sub, "kinematic", "si_dif.py")}. '
+                  f'{os.path.join(dest_sub, "README.md")} lists them.')
         else:
             print(f'Open the notebooks with Jupyter (pip install jupyter): '
                   f'jupyter notebook {dest_sub}')
