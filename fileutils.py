@@ -140,7 +140,7 @@ def sample_data(name, download=None):
     """
     Return the path of a sample data file too large for the pyEMAPS package, which is kept on
     Zenodo instead, such as ``adftest900.im3``, the 4D-STEM image of the ``adf.py`` sample
-    (472 MB). It is looked for next to the samples, then in the ``sample_data`` folder of the
+    (472 MB). It is looked for among the samples, then in the ``sample_data`` folder of the
     pyEMAPS data folder (:py:func:`find_pyemaps_datahome`). If it is in neither, it can be
     downloaded into that folder, its size and checksum checked against the Zenodo record.
 
@@ -169,7 +169,9 @@ def sample_data(name, download=None):
     url, size, md5 = SAMPLE_DATA[name]
     samples = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'samples')
     folder = find_pyemaps_datahome('sample_data')
-    for d in (samples, folder):
+    # the samples' folders, whether the samples are in one folder or in a folder for each feature
+    places = [root for root, _, _ in os.walk(samples)] + [folder]
+    for d in places:
         path = os.path.join(d, name)
         if os.path.isfile(path) and os.path.getsize(path) == size:
             return path
