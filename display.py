@@ -270,6 +270,9 @@ NOTEBOOK_DPI = 150
 CAPTION_FONTSIZE = 8
 CAPTION_OFFSET = 3
 CAPTION_LINES = 1
+# the most of a plot's width a caption takes before it is put on two lines (spaceRows): a
+# little more than the plot, into the gap between the columns
+CAPTION_COLUMN = 1.1
 
 # The controls panel beside the plots (cShow): its width in design pixels, as DISPLAY_ONE_SIZE;
 # its type size in points, at most and at least, fitted to the panel; and its line height, in
@@ -277,6 +280,23 @@ CAPTION_LINES = 1
 PANEL_WIDTH = 500
 PANEL_FONTSIZE = (7.0, 10.0)
 PANEL_LINE = 1.45
+# in type sizes: the labels' indent under their group's heading, and the gap between the
+# labels and the values
+PANEL_INDENT = 0.8
+PANEL_GAP = 1.2
+PANEL_MARGIN = 1.0      # after the values, to the window's edge
+# the most of the window's width the panel takes when a small window needs it wider
+PANEL_SHARE_MAX = 0.45
+
+# The title over the plots, in points: its size, and the size below which a long title is
+# put on two lines (_fitTitle)
+TITLE_FONTSIZE = 14
+TITLE_WRAP_SIZE = 10
+
+# Miller indices in a table's plots, in points; a single plot's are 8. Those that would
+# overlap a lower index are left out (_hide_crowded_labels).
+TABLE_LABEL_FONTSIZE = 6
+LABEL_GAP = 1.5
 
 
 def _run_labels(emcs, beams=None):
@@ -301,17 +321,17 @@ def _run_labels(emcs, beams=None):
     return labels, varying
 
 
-def _caption_hspace(fig, nrows):
+def _caption_hspace(fig, nrows, lines=CAPTION_LINES):
     '''
     The subplot spacing (hspace, a fraction of a plot's height) that leaves room between the
-    rows of a table of *nrows* for the captions under each plot.
+    rows of a table of *nrows* for the captions under each plot, of *lines* lines.
     '''
     default = matplotlib.rcParams['figure.subplot.hspace']
     if nrows < 2:
         return default
     pars = fig.subplotpars
     available = fig.get_figheight() * 72 * (pars.top - pars.bottom)   # points
-    gap = CAPTION_OFFSET + CAPTION_LINES * CAPTION_FONTSIZE * 1.2 + 3  # caption, plus a margin
+    gap = CAPTION_OFFSET + lines * CAPTION_FONTSIZE * 1.2 + 3  # caption, plus a margin
     rows_height = available - (nrows - 1) * gap
     if rows_height <= 0:
         return default
@@ -361,6 +381,7 @@ class DifPlotter:
         finally:
             if self.panel_button is not None:
                 self.panel_button.ax.set_visible(True)
+                self._fitTitle()        # clear of the button again
 
     def _saveFigure(self, suffix=''):
         if self.save:
@@ -375,17 +396,34 @@ class DifPlotter:
                 self.fig.set_size_inches(self.save_size[0] / SAVE_DPI,
                                          self.save_size[1] / SAVE_DPI, forward=False)
                 self.spaceRows()
-                self.drawPanel()        # its type fitted to the saved size
+                self._relayout()        # the panel's type and the title fitted to it
                 self.fig.savefig(save_to + '.png', dpi=SAVE_DPI)
                 self.fig.set_size_inches(*shown, forward=False)
                 self.spaceRows()
-                self.drawPanel()
+                self._relayout()
             print(f'image saved to: {save_to}.png')
    
     def spaceRows(self):
-        '''Leave room between a table's rows for the captions, at the figure's size now.'''
+        '''
+        Leave room between a table's rows for the captions, at the figure's size now: on two
+        lines, split after their first comma, once any is wider than its column. They stay on
+        two once split, as they're drawn only once.
+        '''
         if self.layout == 'table' and self.cShow:
-            self.fig.subplots_adjust(hspace=_caption_hspace(self.fig, self.n1))
+            if self.caption_lines < 2 and self.labels:
+                widths = [self._measure(label) for label in self.labels if label]
+                column = (self.axes[0, 0].get_position().width * CAPTION_COLUMN *
+                          self.fig.get_figwidth() * 72)
+                if (None not in widths and widths and
+                        max(widths) * CAPTION_FONTSIZE > column and
+                        all(', ' in label for label in self.labels if label)):
+                    self.caption_lines = 2
+            self.fig.subplots_adjust(hspace=_caption_hspace(self.fig, self.n1,
+                                                            self.caption_lines))
+
+    def caption(self, label):
+        '''A table plot's caption, on caption_lines lines (spaceRows).'''
+        return label.replace(', ', ',\n', 1) if self.caption_lines > 1 else label
 
     def showItem(self, k):
         '''
@@ -396,7 +434,7 @@ class DifPlotter:
         self.current = k
         # the drawing scales the data it's given, so it draws a copy (see _show_inline)
         self.draw(copy.deepcopy(self.items[k]))
-        self.fig.suptitle(self.title(k), va='top', fontsize=14)
+        self.setTitle(self.title(k))
         if self.slider is not None and int(self.slider.val) != k + 1:
             self.slider.eventson = False    # moved here, not by the person: no redraw
             self.slider.set_val(k + 1)
@@ -521,16 +559,21 @@ class DifPlotter:
             if ishow:
                 labels.append(iax.text(centre[0], centre[1],
                                        str(d.idx),
-                                       {'color': 'red', 'fontsize': 8},
+                                       {'color': 'red',
+                                        'fontsize': TABLE_LABEL_FONTSIZE if in_table else 8},
                                        horizontalalignment='center',
                                        verticalalignment='bottom' if mode == 1 else 'center',
                                        clip_on=in_table))
 
-        if in_table:
-            _hide_cut_labels(iax, labels)
-
+        # the panel first: it sets how wide the plots are
         if self.cShow:
             self.plotControls(emc,iax)
+
+        if in_table:
+            _hide_cut_labels(iax, labels)
+            # the reflections nearest the centre first
+            labels.sort(key=lambda t: np.hypot(*t.get_position()))
+            _hide_crowded_labels(iax, labels)
 
 
     def plotDDif(self):
@@ -588,17 +631,18 @@ class DifPlotter:
         plots share.
         '''
         idx = self.difData[0]
-        if self.layout == 'table':
-            label = self.labels[idx] if idx < len(self.labels) else ''
-            if label:
-                ax.annotate(label,
-                            xy=(0.5, 0.0), xycoords='axes fraction',
-                            xytext=(0, -CAPTION_OFFSET), textcoords='offset points',
-                            color='dimgrey', fontsize=CAPTION_FONTSIZE,
-                            ha='center', va='top')
+        # the panel first: it sets how wide the plots are, and so the captions' lines
         if self.panel is not None and (self.layout != 'table' or self.panel_emc is None):
             self.panel_emc = emc
             self.drawPanel()
+        if self.layout == 'table':
+            label = self.labels[idx] if idx < len(self.labels) else ''
+            if label:
+                ax.annotate(self.caption(label),
+                            xy=(0.5, 0.0), xycoords='axes fraction',
+                            xytext=(0, -CAPTION_OFFSET), textcoords='offset points',
+                            color='dimgrey', fontsize=CAPTION_FONTSIZE,
+                            ha='center', va='top', multialignment='center')
 
     def drawPanel(self):
         '''
@@ -618,14 +662,34 @@ class DifPlotter:
             from .emcontrols import SIMC_PRINT
             dynamic = {SIMC_PRINT[k][0] for k in ('omega', 'sampling', 'sth')}
             rows = [r for r in rows if r[1] not in dynamic]
+        if self.layout == 'table':
+            rows = [(g, label, 'differs: see each plot', False) if label in self.varying
+                    else (g, label, value, changed) for g, label, value, changed in rows]
         lines = len(rows) + 2 * len({g for g, _, _, _ in rows})
+
+        # The widest label and value, in type sizes; the values start PANEL_GAP sizes after
+        # the labels
+        labels = [self._measure(label) for _, label, _, _ in rows]
+        values = [self._measure(value, 'bold' if changed else 'normal')
+                  for _, _, value, changed in rows]
+        if None in labels or None in values:
+            label_w, value_w = 13.2 - PANEL_INDENT - PANEL_GAP, 13.0  # can't measure: as before
+        else:
+            label_w, value_w = max(labels), max(values)
+        across = PANEL_INDENT + label_w + PANEL_GAP + value_w + PANEL_MARGIN
+        # The panel takes its design share of the width, or, in a window too small for its
+        # type at PANEL_FONTSIZE's smallest, as much more as that needs, up to PANEL_SHARE_MAX;
+        # then its type is fitted to it, so nothing runs past the window's edge
+        fig_w = self.fig.get_figwidth() * 72
+        share = max(self.panel_share, PANEL_FONTSIZE[0] * across / fig_w + 0.02)
+        self.plots_width = 1.0 - min(share, PANEL_SHARE_MAX)
+        self._place()
         box = self.panel.get_position()
-        w_pt = box.width * self.fig.get_figwidth() * 72
+        w_pt = box.width * fig_w
         h_pt = box.height * self.fig.get_figheight() * 72
-        # a label and its value take about 27 type sizes across
-        size = max(PANEL_FONTSIZE[0], min(PANEL_FONTSIZE[1], w_pt / 27,
-                                          h_pt / (lines * PANEL_LINE)))
+        size = min(PANEL_FONTSIZE[1], w_pt / across, h_pt / (lines * PANEL_LINE))
         step = size * PANEL_LINE
+        value_x = PANEL_INDENT + label_w + PANEL_GAP
 
         def text(words, x, y, **kw):
             self.panel_texts.append(
@@ -641,11 +705,74 @@ class DifPlotter:
                 text(g, 0, y, fontweight='bold')
                 y += step
                 group = g
-            if self.layout == 'table' and label in self.varying:
-                value, changed = 'differs: see each plot', False
-            text(label, 0.8, y, color='dimgrey')
-            text(value, 14.0, y, fontweight='bold' if changed else 'normal')
+            text(label, PANEL_INDENT, y, color='dimgrey')
+            text(value, value_x, y, fontweight='bold' if changed else 'normal')
             y += step
+
+    def _measure(self, words, weight='normal'):
+        '''*words*' width in points at a 1-point type size, or None if this backend can't say.'''
+        from matplotlib.font_manager import FontProperties
+        try:
+            renderer = self.fig.canvas.get_renderer()
+            w, _, _ = renderer.get_text_width_height_descent(
+                words, FontProperties(size=10, weight=weight), ismath=False)
+            return w / renderer.points_to_pixels(10.0)
+        except Exception:
+            return None
+
+    def _place(self):
+        '''
+        Lay out the plots, the controls panel and the slider for the panel's width
+        (plots_width), or without the panel when it's hidden, then fit the title.
+        '''
+        f = self.plots_width
+        self.panel.set_position([f + 0.01, 0.06, 0.98 - f, 0.84])
+        if not self.panel.get_visible():
+            f = 1.0
+        self.fig.subplots_adjust(left=0.04 * f, right=0.97 * f)
+        if self.slider is not None:
+            self.slider.ax.set_position([0.25 * f, 0.025, 0.5 * f, 0.025])
+        self.spaceRows()
+        self._fitTitle()
+
+    def _relayout(self):
+        '''The window's size changed, or the figure is saved at its design size.'''
+        if self.panel is not None and self.panel_emc is not None:
+            self.drawPanel()
+        else:
+            self._fitTitle()
+
+    def setTitle(self, title):
+        '''The figure's title, fitted to the room above the plots (_fitTitle).'''
+        self.title_text = title
+        self._fitTitle()
+
+    def _fitTitle(self):
+        '''
+        Centre the title over the plots, at TITLE_FONTSIZE, or smaller where that would run
+        into the panel's button or past the window's edge. Too long even at TITLE_WRAP_SIZE,
+        it goes on two lines: the name, then what sets the image apart.
+        '''
+        title = getattr(self, 'title_text', None)
+        if title is None:
+            return
+        shown = self.panel is not None and self.panel.get_visible()
+        x = (self.plots_width if shown else 1.0) / 2
+        right = 0.99
+        button = self.panel_button
+        if button is not None and button.ax.get_visible():
+            right = button.ax.get_position().x0
+        room = 2 * min(x - 0.01, right - 0.01 - x) * self.fig.get_figwidth() * 72
+        size, words = TITLE_FONTSIZE, title
+        width = self._measure(title)
+        if width:
+            size = min(TITLE_FONTSIZE, room / width)
+            sep = '  ·  '
+            if size < TITLE_WRAP_SIZE and sep in title:
+                words = title.replace(sep, '\n', 1)
+                width = max(self._measure(line) or width for line in words.split('\n'))
+                size = min(TITLE_FONTSIZE, room / width)
+        self.fig.suptitle(words, x=x, va='top', fontsize=size)
 
     def addPanelButton(self):
         '''
@@ -661,6 +788,7 @@ class DifPlotter:
                                    'Hide controls', color='0.94', hovercolor='0.85')
         self.panel_button.label.set_fontsize(9)
         self.panel_button.on_clicked(lambda event: self.togglePanel())
+        self._fitTitle()
 
     def togglePanel(self):
         '''The button or the i key: show or hide the controls panel, the plots taking its room.'''
@@ -670,10 +798,7 @@ class DifPlotter:
         self.panel.set_visible(shown)
         if self.panel_button is not None:
             self.panel_button.label.set_text('Hide controls' if shown else 'Show controls')
-        f = self.plots_width if shown else 1.0
-        self.fig.subplots_adjust(left=0.04 * f, right=0.97 * f)
-        if self.slider is not None:
-            self.slider.ax.set_position([0.25 * f, 0.025, 0.5 * f, 0.025])
+        self._place()
         self.fig.canvas.draw_idle()
                 
 
@@ -700,6 +825,8 @@ class DifPlotter:
                             color='blue')
         iax.add_patch(unitdis)
 
+        in_table = self.layout == 'table'
+        labels = []
         for s in sdata:
             c, r, idx = s['c'], s['r'], s['idx']
             radius =float(r)
@@ -718,18 +845,26 @@ class DifPlotter:
                    abs(index[1]) <= zl and \
                    abs(index[2]) <= zl:
 
-                    iax.text(centre[0],centre[1], 
+                    label = iax.text(centre[0],centre[1],
                             str(index),
-                            {'color': 'red', 'fontsize': 8},
+                            {'color': 'red',
+                             'fontsize': TABLE_LABEL_FONTSIZE if in_table else 8},
                             horizontalalignment='center',
                             verticalalignment='bottom')
+                    labels.append((sum(abs(i) for i in index), label))
 
             # set the limits
         iax.set_xlim([-1.0, 1.0])
         iax.set_ylim([-1.0, 1.0])
 
+        # the panel first: it sets how wide the plots are
         if self.cShow:
             self.plotControls(emc,iax)
+
+        if in_table:
+            # the lowest indices first, as {100}, {110} and {111}
+            labels.sort(key=lambda pair: pair[0])
+            _hide_crowded_labels(iax, [label for _, label in labels])
 
     def call_back(self):
         
@@ -795,6 +930,7 @@ class DifPlotter:
         self.layout = layout
         self.cShow = cShow
         self.bClose = bClose
+        self.n1 = n1
 
         if layout == 'table':
             display_size = DISPLAY_MULTIPLE_SIZE * n2
@@ -816,21 +952,24 @@ class DifPlotter:
             x.axis("off")
             x.set_aspect('equal')
 
-        # the share of the figure's width the plots take; the controls panel has the rest
+        # the share of the figure's width the plots take; the controls panel has the rest, or
+        # more in a small window (drawPanel)
         self.plots_width = display_size / width
+        self.panel_share = 1.0 - self.plots_width
         self.panel, self.panel_emc, self.panel_texts = None, None, []
         self.panel_button = None
+        self.slider = None
+        self.caption_lines = CAPTION_LINES
         if not hasattr(self, 'labels'):
             self.labels, self.varying = [], []
         if cShow:
-            f = self.plots_width
-            self.fig.subplots_adjust(left=0.04 * f, right=0.97 * f)
-            self.panel = self.fig.add_axes([f + 0.01, 0.06, 0.98 - f, 0.84])
+            self.panel = self.fig.add_axes([0, 0, 1, 1])
             self.panel.axis('off')
-            # its type is fitted to its size, so it's laid out again when the window changes
-            self.fig.canvas.mpl_connect('resize_event', lambda event: self.drawPanel())
+            self._place()
+        # the panel's type and the title are fitted to the window, so they're laid out again
+        # when it changes
+        self.fig.canvas.mpl_connect('resize_event', lambda event: self._relayout())
 
-        self.n1 = n1
         # the individual layout's images, as received, the one shown, how many will come, and
         # the slider to step through them (addStepping)
         self.items, self.current, self.count, self.slider = [], 0, 1, None
@@ -840,7 +979,7 @@ class DifPlotter:
         self.spaceRows()
 
         # the same size as the powder plot's title, in proportion to the labels (6 to 10)
-        self.fig.suptitle(self.name, va='top', fontsize=14)
+        self.setTitle(self.name)
 
     def __call__(self, pipe, type, name, bSave, n1, n2, cShow, bClose, layout, height, count,
                  labels, varying):
@@ -944,7 +1083,7 @@ def _show_inline(type, name, items, bSave, cShow, layout, labels=(), varying=())
         for data in group:
             plotter.draw(copy.deepcopy(data))
         if layout != 'table':
-            plotter.fig.suptitle(plotter.title(group[0][0]), va='top', fontsize=14)
+            plotter.setTitle(plotter.title(group[0][0]))
         plotter.savePlot(suffix=f'-{k + 1}' if len(groups) > 1 else '')
         plt.show()
 
@@ -1191,6 +1330,28 @@ def _hide_cut_labels(ax, labels):
         if (box.x0 < frame.x0 or box.x1 > frame.x1 or
                 box.y0 < frame.y0 or box.y1 > frame.y1):
             label.set_visible(False)
+
+
+def _hide_crowded_labels(ax, labels):
+    '''
+    Hide each of *labels* that would overlap one before it, which is kept: give the labels
+    most worth reading first. A table's plots are too small for every index to be read.
+    '''
+    try:
+        renderer = ax.figure.canvas.get_renderer()
+    except AttributeError:
+        return  # this backend can't measure text; every label stays
+    ax.apply_aspect()  # the frame's final size, as drawn
+    kept = []
+    for label in labels:
+        if not label.get_visible():
+            continue
+        # with a gap of LABEL_GAP points around it
+        box = label.get_window_extent(renderer).padded(renderer.points_to_pixels(LABEL_GAP))
+        if any(box.overlaps(other) for other in kept):
+            label.set_visible(False)
+        else:
+            kept.append(box)
 
 
 def _fit_text(ax, text, fill=0.9, min_size=4.0):
