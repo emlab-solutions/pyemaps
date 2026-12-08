@@ -254,6 +254,44 @@ def fit_window(fig, aspect=None, height=None, title=None, keep_layout=True):
     x, y = max(int((sw - w) / 2), 0), max(int((sh - total) / 2), 0)
     window.wm_geometry(f'+{x}+{y}')
     window.update_idletasks()
+    if not mapped:
+        _reveal_when_sized(fig, window, canvas, w)
+
+
+# seconds after which a window kept transparent while it's sized is shown anyway
+REVEAL_TIMEOUT = 2.0
+
+
+def _reveal_when_sized(fig, window, canvas, width):
+    '''
+    Keep a window not shown yet transparent until it's first drawn at its *width* in screen
+    pixels. Windows shows a window at 96 dpi and matplotlib scales it to the display's
+    scaling only after that, so it would appear small for a moment, then jump to its size.
+    '''
+    try:
+        window.attributes('-alpha', 0.0)
+    except Exception:
+        return      # a window manager without transparency: it shows as it is
+
+    def reveal():
+        if fig.canvas.manager is None or getattr(window, '_pyemaps_shown', False):
+            return
+        window._pyemaps_shown = True
+        fig.canvas.mpl_disconnect(cid)
+        try:
+            window.attributes('-alpha', 1.0)
+        except Exception:
+            pass
+
+    def on_draw(event):
+        try:
+            if canvas.winfo_width() >= 0.97 * width:
+                window.after_idle(reveal)
+        except Exception:
+            reveal()
+
+    cid = fig.canvas.mpl_connect('draw_event', on_draw)
+    window.after(int(REVEAL_TIMEOUT * 1000), reveal)
 
 
 # dots per inch for a plot window's saved figure: its design size in pixels (DISPLAY_ONE_SIZE,
@@ -1095,8 +1133,15 @@ class DifPlotter:
         self.save_size = None
         self.spaceRows()
 
-        # the same size as the powder plot's title, in proportion to the labels (6 to 10)
-        self.setTitle(self.name)
+        # the same size as the powder plot's title, in proportion to the labels (6 to 10); a
+        # table's names the controls its plots vary, telling one series' window from the next
+        title = self.name
+        if layout == 'table' and self.varying:
+            names = [v[:1].lower() + v[1:] for v in self.varying]
+            series = names[0] if len(names) == 1 else (', '.join(names[:-1]) + ' and ' +
+                                                       names[-1])
+            title += f'  \u00b7  {series} series'
+        self.setTitle(title)
 
     def __call__(self, pipe, type, name, bSave, n1, n2, cShow, bClose, layout, height, count,
                  labels, varying):
