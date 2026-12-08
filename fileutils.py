@@ -136,13 +136,46 @@ SAMPLE_DATA = {
 }
 
 
+def sample_data_folder():
+    """
+    Return the folder that pyEMAPS downloads sample data into (:py:func:`sample_data`): the
+    same folder wherever a sample or notebook runs from, and kept when pyEMAPS is upgraded.
+    It's the ``sample_data`` folder of the pyEMAPS data folder when ``PYEMAPS_DATA`` (or the
+    older ``PYEMAPS_CRYSTALS``) is set, and otherwise of your own pyEMAPS folder:
+    ``%LOCALAPPDATA%\\EMLabSolutionsInc\\pyEMAPS`` on Windows, ``~/.local/share/pyemaps``
+    elsewhere. The folder isn't created until something is downloaded into it.
+
+    :return: the folder's path.
+    :rtype: str
+    """
+    import sys
+
+    if os.environ.get('PYEMAPS_DATA') or os.environ.get('PYEMAPS_CRYSTALS'):
+        return os.path.join(find_datahome(), 'sample_data')
+    if sys.platform == 'win32' and os.environ.get('LOCALAPPDATA'):
+        base = os.path.join(os.environ['LOCALAPPDATA'], 'EMLabSolutionsInc', 'pyEMAPS')
+    else:
+        base = os.path.join(os.path.expanduser('~'), '.local', 'share', 'pyemaps')
+    return os.path.join(base, 'sample_data')
+
+
+def _interactive():
+    """Whether a question can be asked: in a terminal, or in a Jupyter notebook."""
+    import sys
+    if 'ipykernel' in sys.modules:
+        return True
+    return sys.stdin is not None and sys.stdin.isatty()
+
+
 def sample_data(name, download=None):
     """
     Return the path of a sample data file too large for the pyEMAPS package, which is kept on
-    Zenodo instead, such as ``adftest900.im3``, the 4D-STEM image of the ``adf.py`` sample
-    (472 MB). It is looked for among the samples, then in the ``sample_data`` folder of the
-    pyEMAPS data folder (:py:func:`find_pyemaps_datahome`). If it is in neither, it can be
-    downloaded into that folder, its size and checksum checked against the Zenodo record.
+    Zenodo instead, such as ``adftest900.im3``, the 4D-STEM image of the ``adf.py`` sample and
+    the ``adf.ipynb`` notebook (472 MB). It is looked for among the samples, then in
+    :py:func:`sample_data_folder`, and then where earlier pyEMAPS versions saved it: the
+    pyEMAPS data folder and its ``sample_data`` folder. If it is in none of them, it can be
+    downloaded into :py:func:`sample_data_folder`, its size and checksum checked against the
+    Zenodo record, so that every sample and notebook finds it there afterwards.
 
     .. code-block:: python
 
@@ -152,8 +185,8 @@ def sample_data(name, download=None):
 
     :param name: the file's name.
     :type name: str
-    :param download: ``True`` to download a missing file, ``False`` not to. By default, when
-        run in a terminal, it asks first; otherwise it doesn't download.
+    :param download: ``True`` to download a missing file, ``False`` not to. By default, in a
+        terminal or a Jupyter notebook, it asks first; otherwise it doesn't download.
     :type download: bool, optional
     :return: the file's path.
     :rtype: str
@@ -168,9 +201,13 @@ def sample_data(name, download=None):
                          f'{", ".join(sorted(SAMPLE_DATA))}')
     url, size, md5 = SAMPLE_DATA[name]
     samples = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'samples')
-    folder = find_pyemaps_datahome('sample_data')
-    # the samples' folders, whether the samples are in one folder or in a folder for each feature
-    places = [root for root, _, _ in os.walk(samples)] + [folder]
+    folder = sample_data_folder()
+    # the samples' folders, whether the samples are in one folder or in a folder for each
+    # feature; then the download folder; then where earlier versions saved it (the adf.ipynb
+    # notebook in the data folder, adf.py in its sample_data folder)
+    data = find_datahome()
+    places = ([root for root, _, _ in os.walk(samples)] +
+              [folder, data, os.path.join(data, 'sample_data')])
     for d in places:
         path = os.path.join(d, name)
         if os.path.isfile(path) and os.path.getsize(path) == size:
@@ -187,20 +224,24 @@ def sample_data(name, download=None):
            f'sample_data({name!r}, download=True)"')
     if download is None:
         download = False
-        if sys.stdin is not None and sys.stdin.isatty():
+        if _interactive():
             try:
                 answer = input(f'{name} ({mb} MB) is not on this computer. Download it from '
                                f'Zenodo into {folder}? [y/N] ')
-            except (EOFError, OSError):     # nothing to read: Windows' NUL is a "terminal"
+            except Exception:
+                # nothing to read: Windows' NUL counts as a terminal, and a notebook run by
+                # nbclient (run_notebooks.py) has no stdin. No answer means no.
                 answer = ''
                 print()
             download = answer.strip().lower() in ('y', 'yes')
     if not download:
         raise FileNotFoundError(how)
     try:
+        os.makedirs(folder, exist_ok=True)
         _download(url, target, size, md5)
     except Exception as e:
         raise FileNotFoundError(f'The download failed: {e}\n\n{how}') from e
+    print(f'Saved {name} as {target}; the pyEMAPS samples and notebooks find it there.')
     return target
 
 

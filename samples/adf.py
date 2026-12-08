@@ -21,9 +21,10 @@ generates and displays:
 
 adftest900.im3 (472 MB) is too large for the pyEMAPS package; it is on Zenodo:
 https://zenodo.org/records/14028793/files/adftest900.im3?download=1
-The first time the sample runs, it offers to download it into the sample_data folder of the
-pyEMAPS data folder, and checks it against the Zenodo record. You can also save it there, or
-next to this script, yourself.
+The first time the sample runs, it offers to download it, checks it against the Zenodo record,
+and says where it saved it: a folder that this sample and the adf.ipynb notebook both look in,
+whatever folder they run from (see pyemaps.fileutils.sample_data_folder). You can also save it
+there, or next to this script, yourself.
 
 It needs an activated pyEMAPS license; see the License page of the pyEMAPS documentation.
 Contact support@emlabsoftware.com for license information.
