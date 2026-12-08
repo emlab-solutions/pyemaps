@@ -161,7 +161,7 @@ def _brand_window(manager, window, title=None):
         pass        # the window keeps matplotlib's icon
 
 
-def fit_window(fig, aspect=None, height=None, title=None):
+def fit_window(fig, aspect=None, height=None, title=None, keep_layout=True):
     '''
     Open a matplotlib figure's window as pyEMAPS opens its own: sized from the screen,
     :py:func:`set_window_size`'s share of its height (80% by default), centred on it, with the
@@ -177,8 +177,10 @@ def fit_window(fig, aspect=None, height=None, title=None):
         fit_window(fig, title='pyEMAPS - My Plots')
         plt.show()
 
-    The figure keeps its contents, redrawn at the new size, and its shape unless *aspect* is
-    given. Only Tk windows (TkAgg, which pyEMAPS uses on Windows) are sized; in a Jupyter
+    The figure keeps its contents and its shape, unless *aspect* is given. A figure larger than
+    the window is shown smaller, as it was laid out: its text, lines and spacing shrink together,
+    as in its saved image scaled down, so titles and labels don't run into each other or off the
+    edge. Only Tk windows (TkAgg, which pyEMAPS uses on Windows) are sized; in a Jupyter
     notebook, or with another backend, it does nothing.
 
     :param fig: the figure.
@@ -190,6 +192,10 @@ def fit_window(fig, aspect=None, height=None, title=None):
     :param title: the window's title. By default a title set already is kept, and matplotlib's
         "Figure 1" becomes "pyEMAPS".
     :type title: str, optional
+    :param keep_layout: show a figure larger than the window smaller, as it was laid out. With
+        ``False``, the figure takes the window's size and keeps its type size, for a figure
+        that lays itself out for its window, as pyEMAPS' diffraction windows do.
+    :type keep_layout: bool, optional
     '''
     manager = fig.canvas.manager
     window = getattr(manager, 'window', None)
@@ -206,7 +212,8 @@ def fit_window(fig, aspect=None, height=None, title=None):
     sw, sh = window.winfo_screenwidth(), window.winfo_screenheight()
     window.update_idletasks()
     scale = 1.0
-    if not window.winfo_ismapped():
+    mapped = bool(window.winfo_ismapped())
+    if not mapped:
         try:
             scale = max(float(window.tk.call('tk', 'scaling')) * 72 / 96, 1.0)
         except Exception:
@@ -220,13 +227,30 @@ def fit_window(fig, aspect=None, height=None, title=None):
         w = WINDOW_MAX_WIDTH * sw
         h = w / aspect
         total = h + bar
+    design_w, design_h = fig.get_size_inches()
+    zoom = keep_layout and w / scale / fig.dpi < design_w
     manager.resize(int(w / scale), int(h / scale))
     # matplotlib's toolbar starts as wide as the figure did, and the window can't be narrower
     toolbar = getattr(manager, 'toolbar', None)
     if toolbar is not None and hasattr(toolbar, 'configure'):
         toolbar.configure(width=int(w / scale))
-    # the figure takes that size when the window appears; take it now, for layouts made before
-    fig.set_size_inches(w / scale / fig.dpi, h / scale / fig.dpi, forward=False)
+    if zoom:
+        # Keep the figure's inches, and so its layout, and lower its dots per inch to fit the
+        # window. matplotlib sets the dpi to the display's scaling times _original_dpi when the
+        # window appears, so that's set too: the window then shows the figure w screen pixels
+        # wide.
+        ratio = scale if not mapped else float(getattr(fig.canvas, 'device_pixel_ratio', 1.0))
+        screen_dpi = w / design_w
+        try:
+            fig._original_dpi = screen_dpi / ratio
+            fig._set_dpi(screen_dpi if mapped else screen_dpi / ratio, forward=False)
+            fig.set_size_inches(design_w, design_h, forward=False)
+        except AttributeError:      # a matplotlib without these: take the window's size
+            zoom = False
+    if not zoom:
+        # the figure takes that size when the window appears; take it now, for layouts made
+        # before
+        fig.set_size_inches(w / scale / fig.dpi, h / scale / fig.dpi, forward=False)
     x, y = max(int((sw - w) / 2), 0), max(int((sh - total) / 2), 0)
     window.wm_geometry(f'+{x}+{y}')
     window.update_idletasks()
@@ -831,7 +855,8 @@ class DifPlotter:
         self.save_size = tuple(self.fig.get_size_inches() * SAVE_DPI)
         self.count = count
         if hasDisplay:
-            fit_window(self.fig, height=height)
+            # the plots lay themselves out for the window (spaceRows, the controls panel)
+            fit_window(self.fig, height=height, keep_layout=False)
             self.spaceRows()
             self.fig.canvas.mpl_connect('key_press_event', self.onKey)
             self.addPanelButton()
