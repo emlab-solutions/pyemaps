@@ -40,7 +40,7 @@ import tempfile
 import numpy as np
 
 from pyemaps import (EMC, Crystal, StackImage, XDPImageError, write_im3,
-                     OrientationMap, OM_INDEXED)
+                     OrientationMap, OM_INDEXED, fit_window)
 
 # Aluminium from the Crystallography Open Database (https://www.crystallography.net, public
 # domain): COD 4004108, Didier et al. (2020), a = 4.0494 Å, B = 0.8 Å²
@@ -181,6 +181,7 @@ def show(m, truth):
         else:
             a.axis('off')
     fig.tight_layout()
+    fit_window(fig)     # the window sized from the screen and centred on it
     plt.show()
 
     ok = ~np.isnan(err)

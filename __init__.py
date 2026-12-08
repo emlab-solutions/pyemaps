@@ -165,7 +165,7 @@ except ImportError as e:
     print(f'Error importing kinematic constants: {e}')
 
 #--------------Pyemaps Display Functions-------------------------------------
-from .display import showDif, showBloch, showStereo, plot2Powder, set_window_size
+from .display import showDif, showBloch, showStereo, plot2Powder, set_window_size, fit_window
 
 #--------------Experimental images from image files (TIFF, .im3)--------------------
 from .expimage import read_image, write_im3, image_readers, image_datasets, ExperimentalImage

@@ -31,7 +31,7 @@ import math
 
 import matplotlib.pyplot as plt
 
-from pyemaps import Crystal, Probe
+from pyemaps import Crystal, Probe, fit_window
 
 SILICON = Crystal.from_builtin('Silicon')
 A = float(SILICON.cell.a)
@@ -99,6 +99,7 @@ def main():
 
     fig.suptitle('Silicon [110]: the dumbbells, 1.36 Å apart, 200 kV')
     fig.tight_layout()
+    fit_window(fig)     # the window sized from the screen and centred on it
     plt.show()
 
 

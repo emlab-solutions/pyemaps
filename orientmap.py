@@ -395,8 +395,8 @@ class OrientationMap:
         ax.set_xlabel('scan column')
         ax.set_ylabel('scan row')
         if show:
-            from .display import _fit_window
-            _fit_window(fig)
+            from .display import fit_window
+            fit_window(fig)
         fig.tight_layout()
         if show:
             plt.show()

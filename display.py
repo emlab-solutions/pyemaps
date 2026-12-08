@@ -134,13 +134,32 @@ def set_window_size(height=DEFAULT_WINDOW_HEIGHT):
     _window_height = height
 
 
-def _fit_window(fig, aspect=None, height=None):
+def fit_window(fig, aspect=None, height=None):
     '''
-    Size *fig*'s window to *height* (set_window_size's, if None) of the screen's height, with
-    its plot area *aspect* times as wide as it is tall (the figure's own shape, if None), and
-    centre it on the screen. The figure keeps its contents: matplotlib redraws them at the new
-    size. Only Tk windows (TkAgg, the backend pyEMAPS uses on Windows) are sized; in a notebook
-    or with another backend the figure keeps the size it was made with.
+    Open a matplotlib figure's window as pyEMAPS opens its own: sized from the screen,
+    :py:func:`set_window_size`'s share of its height (80% by default), and centred on it.
+    Call it on a figure you made yourself, before ``plt.show()``:
+
+    .. code-block:: python
+
+        import matplotlib.pyplot as plt
+        from pyemaps import fit_window
+
+        fig, axes = plt.subplots(2, 3, figsize=(15, 10))
+        ...                     # draw in axes
+        fit_window(fig)
+        plt.show()
+
+    The figure keeps its contents, redrawn at the new size, and its shape unless *aspect* is
+    given. Only Tk windows (TkAgg, which pyEMAPS uses on Windows) are sized; in a Jupyter
+    notebook, or with another backend, it does nothing.
+
+    :param fig: the figure.
+    :type fig: matplotlib.figure.Figure
+    :param aspect: the plot area's width over its height. Defaults to the figure's own.
+    :type aspect: float, optional
+    :param height: the share of the screen's height. Defaults to :py:func:`set_window_size`'s.
+    :type height: float, optional
     '''
     manager = fig.canvas.manager
     window = getattr(manager, 'window', None)
@@ -781,7 +800,7 @@ class DifPlotter:
         self.save_size = tuple(self.fig.get_size_inches() * SAVE_DPI)
         self.count = count
         if hasDisplay:
-            _fit_window(self.fig, height=height)
+            fit_window(self.fig, height=height)
             self.spaceRows()
             self.fig.canvas.mpl_connect('key_press_event', self.onKey)
             self.addPanelButton()
@@ -1217,7 +1236,7 @@ def displayXImage(img,
 
         fig, ax = plt.subplots(figsize=bsize, dpi=qedDPI)
         # a mask at half the size of an image
-        _fit_window(fig, height=_window_height / 2 if isMask else None)
+        fit_window(fig, height=_window_height / 2 if isMask else None)
 
         # canvas.set_window_title was removed in matplotlib 3.6
         if fig.canvas.manager is not None:
@@ -1287,7 +1306,7 @@ def plot2Powder(pw1, pw2, bClose=True, titles=('', ''), ylabels=('Intensity', 'I
     """
 
     fig, (ax1, ax2) = plt.subplots(nrows = 2)
-    _fit_window(fig)
+    fit_window(fig)
     
     title = 'pyEMAPS - Powder Diffraction'
     # canvas.set_window_title was removed in matplotlib 3.6
