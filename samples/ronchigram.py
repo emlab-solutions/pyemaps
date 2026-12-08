@@ -76,7 +76,8 @@ def main():
         print(f'{name}: {probe}')
     fig.suptitle('Ronchigrams and aberration phase maps, 200 kV, 25 mrad aperture (yellow)')
     fig.tight_layout()
-    fit_window(fig)     # the window sized from the screen and centred on it
+    # the window sized from the screen and centred on it, with the pyEMAPS icon
+    fit_window(fig, title='pyEMAPS - Ronchigrams')
     plt.show()
 
 

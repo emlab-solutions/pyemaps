@@ -396,7 +396,7 @@ class OrientationMap:
         ax.set_ylabel('scan row')
         if show:
             from .display import fit_window
-            fit_window(fig)
+            fit_window(fig, title='pyEMAPS - Orientation Map')
         fig.tight_layout()
         if show:
             plt.show()

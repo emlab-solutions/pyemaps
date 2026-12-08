@@ -78,7 +78,8 @@ def main():
         ax.set_xlabel('1/Å')
         ax.set_title('Fourier transform: Thon rings')
     fig.tight_layout()
-    fit_window(fig)     # the window sized from the screen and centred on it
+    # the window sized from the screen and centred on it, with the pyEMAPS icon
+    fit_window(fig, title='pyEMAPS - HREM Images')
     plt.show()
 
 

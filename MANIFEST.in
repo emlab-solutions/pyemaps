@@ -11,6 +11,8 @@ include license.txt
 include license-exception.txt
 
 include cdata/*.xtl
+include icons/pyemaps.ico
+include icons/pyemaps.png
 include samples/*.py
 include samples/*.cif
 include samples/*.xtl

@@ -226,6 +226,9 @@ setup(name                              ="pyemaps",
                                             ('pyemaps/samples', get_samples()),
                                             ('pyemaps/notebooks', get_notebooks()),
                                             ('pyemaps/cdata', get_cdata()),
+                                            # the plot windows' icon (display.py)
+                                            ('pyemaps/icons', ['icons/pyemaps.ico',
+                                                               'icons/pyemaps.png']),
 
                                           ],
       exclude_package_data              = {'pyemaps':['*.i', 

@@ -731,6 +731,11 @@ class StackImage():
                     print(f'Python ----Failed to get diffraction patterns for the experimental image')
                     return ret
                 
+            if not title:
+                # the image's file, as its title, and whether its peaks are drawn
+                fname = getattr(self, '_fname', None)
+                name = os.path.basename(fname) if fname else 'Experimental image'
+                title = f'{name}, indexed peaks' if peakDP else name
             displayXImage(yi,
                           fsize=(xnr, xnc),  
                           iShow = iShow, 
@@ -790,7 +795,7 @@ class StackImage():
             print(f'Python ----Failed to get fit image')
             return ret
             
-        displayXImage(fimg.reshape(nr, nc), fsize=(nr, nc))
+        displayXImage(fimg.reshape(nr, nc), fsize=(nr, nc), suptitle='Peak Search Fit')
         return 0 
     
     @staticmethod
