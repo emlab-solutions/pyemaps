@@ -24,12 +24,33 @@ COPY_SETS = {
 COPY_SKIP = {'si_pyemaps.py'}
 
 
+def _ask_yes(question):
+    """Ask a yes/no question, yes by default: True unless the answer starts with n."""
+    try:
+        answer = input(question)
+    except EOFError:            # nothing to read, as in a script: the default
+        print()
+        answer = ''
+    return not answer.strip().lower().startswith('n')
+
+
+def _shown(names, most=8):
+    """A few of *names*, for a message: all of them, or the first *most* and how many more."""
+    if len(names) <= most:
+        return ', '.join(names)
+    return f'{", ".join(names[:most])} and {len(names) - most} more'
+
+
 def copy_examples(what):
     '''
     Copy the sample scripts, the notebooks, or both into folders in the current directory,
-    after asking to confirm. *what* is 'samples', 'notebooks' or 'all'. Files that already exist
-    there are left alone, so copying again doesn't overwrite your changes.
+    after asking to confirm. *what* is 'samples', 'notebooks' or 'all'. Files already there that
+    differ from this pyEMAPS version's, such as an earlier version's or your own changes, are
+    replaced after asking, yes by default; identical ones are left as they are. Files there
+    that this version doesn't have, such as an earlier version's samples, are listed and left
+    alone.
     '''
+    import filecmp
     import os
     import shutil
     import sys
@@ -39,8 +60,7 @@ def copy_examples(what):
     curr_dir = os.getcwd()
 
     plan = ' and '.join(f'the {COPY_SETS[n][0]} into {COPY_SETS[n][2]}' for n in names)
-    inp = input(f'Copy {plan}, in the current directory? [Y/n] ')
-    if inp and not inp.lower().strip()[:1] == 'y':
+    if not _ask_yes(f'Copy {plan}, in the current directory? [Y/n] '):
         print('Nothing copied.')
         sys.exit(1)
 
@@ -56,30 +76,62 @@ def copy_examples(what):
 
         # the files at the top, then each folder's (the samples are in a folder for each
         # feature: kinematic, dynamic, ...), keeping the folders
-        copied, skipped = 0, []
-        for root, dirs, files in os.walk(source_dir):
+        files = []
+        for root, dirs, fnames in os.walk(source_dir):
             dirs[:] = sorted(d for d in dirs if d != '__pycache__')
-            for file_name in sorted(files):
+            for file_name in sorted(fnames):
                 if file_name in COPY_SKIP or file_name.endswith('.pyc'):
                     continue
                 rel = os.path.relpath(os.path.join(root, file_name), source_dir)
-                destination = os.path.join(dest_dir, rel)
-                if os.path.exists(destination):
-                    skipped.append(rel)
-                    continue
-                os.makedirs(os.path.dirname(destination), exist_ok=True)
-                shutil.copy(os.path.join(root, file_name), destination)
-                copied += 1
-                print(f'Copied {rel} to {destination}')
+                files.append((rel, os.path.join(root, file_name), os.path.join(dest_dir, rel)))
+
+        new = [f for f in files if not os.path.exists(f[2])]
+        same = [f for f in files if os.path.exists(f[2]) and
+                filecmp.cmp(f[1], f[2], shallow=False)]
+        differ = [f for f in files if f not in new and f not in same]
+
+        replace = False
+        one = len(differ) == 1
+        if differ:
+            what = (f'1 file in {dest_dir} differs' if one else
+                    f'{len(differ)} files in {dest_dir} differ')
+            them = 'it' if one else 'them'
+            print(f'{what} from this pyEMAPS version\'s {desc}: '
+                  f'{_shown([f[0] for f in differ])}. Replacing {them} loses any changes you '
+                  f'made to {them}.')
+            replace = _ask_yes(f'Replace {them} with this version\'s? [Y/n] ')
+
+        copied = 0
+        for rel, source, destination in new + (differ if replace else []):
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            shutil.copy(source, destination)
+            copied += 1
+            print(f'Copied {rel} to {destination}')
 
         print(f'Copied {copied} file{"" if copied == 1 else "s"} into {dest_dir}.')
-        if len(skipped) == 1:
-            print(f'Skipped {skipped[0]}, which already exists there. To get a fresh copy, '
-                  'rename or delete it and copy again.')
-        elif skipped:
-            print(f'Skipped {len(skipped)} files that already exist there: '
-                  f'{", ".join(skipped)}. To get fresh copies, rename or delete them and copy '
-                  'again.')
+        if same:
+            print(f'{len(same)} file{" was" if len(same) == 1 else "s were"} there already, '
+                  f'the same as this version\'s.')
+        if differ and not replace:
+            print(f'Kept {"your file" if one else f"your {len(differ)} files"}: '
+                  f'{_shown([f[0] for f in differ])}.')
+
+        # files there that this version doesn't have, such as an earlier version's samples
+        # before they were put in a folder for each feature: listed, never deleted
+        ours = {f[0] for f in files}
+        extra = []
+        for root, dirs, fnames in os.walk(dest_dir):
+            dirs[:] = sorted(d for d in dirs if d != '__pycache__')
+            for file_name in sorted(fnames):
+                rel = os.path.relpath(os.path.join(root, file_name), dest_dir)
+                if rel not in ours and file_name not in COPY_SKIP and \
+                        not file_name.endswith('.pyc'):
+                    extra.append(rel)
+        if extra:
+            one = len(extra) == 1
+            print(f'{len(extra)} file{"" if one else "s"} in {dest_dir} {"is" if one else "are"} '
+                  f'not part of this version\'s {desc}, such as an earlier version\'s or your '
+                  f'own; {"it was" if one else "they were"} left alone: {_shown(extra)}.')
 
         if n == 'samples':
             print(f'Run a sample with: python '
@@ -148,7 +200,8 @@ def main():
                         metavar='samples|notebooks',
                         help="copy the sample scripts into pyemaps_samples, the Jupyter\n"
                              "notebooks into pyemaps_notebooks, or, with neither, both.\n"
-                             "Files that already exist there aren't overwritten.",
+                             "Files there that differ from this version's are replaced\n"
+                             "after asking, yes by default.",
                         required=False)
     
     if PKG_TYPE != TYPE_FREE:

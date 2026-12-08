@@ -14,8 +14,9 @@ directory, after asking you to confirm; its *README.md* lists them. Then run any
 
 pyEMAPS also ships with Jupyter notebooks that walk through the samples step by step.
 ``pyemaps -cp notebooks`` copies them into a *pyemaps_notebooks* folder, and ``pyemaps -cp``
-copies both. Files already in those folders aren't overwritten, so copying again keeps your
-changes. To read them with their results, without running anything, see the
+copies both. If files already in those folders differ from the installed version's, such as an
+earlier version's or ones you changed, it asks before replacing them, yes by default. To read
+them with their results, without running anything, see the
 `notebooks folder <https://github.com/emlab-solutions/pyemaps/tree/main/notebooks>`_ on GitHub.
 Six of them are also shown in these docs with their results:
 :doc:`probe.ipynb <notebooks/probe>` and :doc:`si_multislice.ipynb <notebooks/si_multislice>`

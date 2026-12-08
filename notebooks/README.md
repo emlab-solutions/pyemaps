@@ -38,7 +38,8 @@ jupyter notebook pyemaps_notebooks
 ```
 
 `pyemaps -cp notebooks` copies the notebooks that come with pyEMAPS into a `pyemaps_notebooks`
-folder, without their results, so you see them appear as you run each cell. It doesn't overwrite
-notebooks already there, so copying again keeps your changes.
+folder, without their results, so you see them appear as you run each cell. If notebooks
+already there differ from the installed version's, such as ones you ran or changed, it asks
+before replacing them, yes by default; answer `n` to keep yours.
 
 In a notebook, pyEMAPS draws its plots in the notebook.
