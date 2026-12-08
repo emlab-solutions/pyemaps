@@ -74,14 +74,6 @@ def _get_feature(ty):
 
     return list(feat_lookup.keys())[list(feat_lookup.values()).index(ty)]
 
-def _find_dpi():
-    matplotlib.use('TkAgg')
-    dpi = 96 #default
-    try:
-        import tkinter as tk
-    except ImportError:
-        return dpi
-
     root = tk.Tk()
     root.withdraw()    
     try:
@@ -110,6 +102,89 @@ def _isWin():
 
 # seconds a window with bClose=True stays up after its last image
 CLOSE_DELAY = 3
+
+# A plot window's height, as a share of the screen's (set_window_size); a window too wide for
+# the screen at that height is narrowed to WINDOW_MAX_WIDTH of the screen's width instead
+DEFAULT_WINDOW_HEIGHT = 0.8
+WINDOW_MAX_WIDTH = 0.95
+_window_height = DEFAULT_WINDOW_HEIGHT
+
+
+def set_window_size(height=DEFAULT_WINDOW_HEIGHT):
+    '''
+    Set how big pyEMAPS' plot windows open: their height as a share of the screen's, 0.8
+    (80%) by default. Each window keeps its own shape, centred on the screen, and one too wide
+    for the screen at that height is narrowed to fit. It applies to the windows opened after
+    it, and not to plots in a Jupyter notebook.
+
+    .. code-block:: python
+
+        from pyemaps import set_window_size
+
+        set_window_size(0.6)    # windows 60% of the screen's height
+
+    :param height: the share of the screen's height, from 0.2 to 1.
+    :type height: float, optional
+    :raise ValueError: if *height* is outside 0.2 to 1.
+    '''
+    global _window_height
+    height = float(height)
+    if not 0.2 <= height <= 1.0:
+        raise ValueError(f'the window height must be from 0.2 to 1 of the screen\'s, not {height}')
+    _window_height = height
+
+
+def _fit_window(fig, aspect=None, height=None):
+    '''
+    Size *fig*'s window to *height* (set_window_size's, if None) of the screen's height, with
+    its plot area *aspect* times as wide as it is tall (the figure's own shape, if None), and
+    centre it on the screen. The figure keeps its contents: matplotlib redraws them at the new
+    size. Only Tk windows (TkAgg, the backend pyEMAPS uses on Windows) are sized; in a notebook
+    or with another backend the figure keeps the size it was made with.
+    '''
+    manager = fig.canvas.manager
+    window = getattr(manager, 'window', None)
+    if window is None or not hasattr(window, 'winfo_screenheight'):
+        return
+    height = _window_height if height is None else height
+    if aspect is None:
+        aspect = fig.get_figwidth() / fig.get_figheight()
+    # The screen's size is in its own pixels (matplotlib makes the process DPI-aware on
+    # Windows), but a window not shown yet is sized at 96 dpi, and matplotlib scales it by the
+    # display's scaling once it appears: 1.5 at 150%. Tk's scaling, in pixels a point, gives that
+    # factor before then. A window already shown (interactive mode) is sized in screen pixels.
+    sw, sh = window.winfo_screenwidth(), window.winfo_screenheight()
+    window.update_idletasks()
+    scale = 1.0
+    if not window.winfo_ismapped():
+        try:
+            scale = max(float(window.tk.call('tk', 'scaling')) * 72 / 96, 1.0)
+        except Exception:
+            pass
+    canvas = manager.canvas.get_tk_widget()
+    bar = max(window.winfo_reqheight() - canvas.winfo_reqheight(), 0) * scale
+    total = height * sh
+    h = total - bar
+    w = h * aspect
+    if w > WINDOW_MAX_WIDTH * sw:
+        w = WINDOW_MAX_WIDTH * sw
+        h = w / aspect
+        total = h + bar
+    manager.resize(int(w / scale), int(h / scale))
+    # matplotlib's toolbar starts as wide as the figure did, and the window can't be narrower
+    toolbar = getattr(manager, 'toolbar', None)
+    if toolbar is not None and hasattr(toolbar, 'configure'):
+        toolbar.configure(width=int(w / scale))
+    # the figure takes that size when the window appears; take it now, for layouts made before
+    fig.set_size_inches(w / scale / fig.dpi, h / scale / fig.dpi, forward=False)
+    x, y = max(int((sw - w) / 2), 0), max(int((sh - total) / 2), 0)
+    window.wm_geometry(f'+{x}+{y}')
+    window.update_idletasks()
+
+
+# dots per inch for a plot window's saved figure: its design size in pixels (DISPLAY_ONE_SIZE,
+# or DISPLAY_MULTIPLE_SIZE a column) at this dpi
+SAVE_DPI = 100
 
 # dots per inch for sizing figures in a notebook: an individual plot is 6 inches wide, and a
 # table 10 inches (3.3 per column)
@@ -158,9 +233,25 @@ class DifPlotter:
         if self.save:
             save_type = _get_feature(self.type)
             save_to = compose_ofn(None, self.name, ty=save_type) + suffix
-            self.fig.savefig(save_to + '.png')
+            if self.save_size is None:
+                self.fig.savefig(save_to + '.png')
+            else:
+                # a plot window: the file at the size the plot was designed for (setup), at
+                # SAVE_DPI, whatever the window's size, then the window's size back
+                shown = self.fig.get_size_inches()
+                self.fig.set_size_inches(self.save_size[0] / SAVE_DPI,
+                                         self.save_size[1] / SAVE_DPI, forward=False)
+                self.spaceRows()
+                self.fig.savefig(save_to + '.png', dpi=SAVE_DPI)
+                self.fig.set_size_inches(*shown, forward=False)
+                self.spaceRows()
             print(f'image saved to: {save_to}.png')
    
+    def spaceRows(self):
+        '''Leave room between a table's rows for the captions, at the figure's size now.'''
+        if self.layout == 'table' and self.cShow:
+            self.fig.subplots_adjust(hspace=_caption_hspace(self.fig, self.n1))
+
     def terminate(self):
         if self.bClose:
             # keep the last image up for CLOSE_DELAY seconds, then close the window
@@ -408,16 +499,6 @@ class DifPlotter:
         plt.show()
         
 
-    def position_fig(self, x, y):
-        backend = matplotlib.get_backend()
-        if backend == 'TkAgg':
-            self.fig.canvas.manager.window.wm_geometry("+%d+%d" % (x, y))
-
-        elif backend == 'WXAgg':
-            self.fig.canvas.manager.window.SetPosition((x, y))
-        else:
-            pass
-
 
     def setup(self, type, name, bSave, n1, n2, cShow, bClose, layout, dpi, fit_rows=False):
         '''
@@ -453,27 +534,27 @@ class DifPlotter:
             x.axis("off")
             x.set_aspect('equal')
 
-        if layout == 'table' and cShow:
-            # each row needs room for the captions under it
-            self.fig.subplots_adjust(hspace=_caption_hspace(self.fig, n1))
+        self.n1 = n1
+        # pixels: the size to save a plot window's figure at (savePlot); None saves the figure
+        # as it is
+        self.save_size = None
+        self.spaceRows()
 
         # the same size as the powder plot's title, in proportion to the labels (6 to 10)
         self.fig.suptitle(self.name, va='top', fontsize=14)
 
-    def __call__(self, pipe, type, name, bSave, n1, n2, cShow, bClose, layout):
-        import sys
-
+    def __call__(self, pipe, type, name, bSave, n1, n2, cShow, bClose, layout, height):
         self.pipe = pipe
 
-        if sys.platform == 'win32':
-            curr_dpi = _find_dpi()
-        else:
-            curr_dpi = 96
-
-        self.setup(type, name, bSave, n1, n2, cShow, bClose, layout, curr_dpi)
-
+        # The figure, as tall as a table's rows when that's wider than square, else square;
+        # then its window sized and centred on the screen. The child process starts with
+        # set_window_size's default, so *height* comes with it.
+        self.setup(type, name, bSave, n1, n2, cShow, bClose, layout, SAVE_DPI,
+                   fit_rows=n1 < n2)
+        self.save_size = tuple(self.fig.get_size_inches() * SAVE_DPI)
         if hasDisplay:
-            self.position_fig(20, 20)
+            _fit_window(self.fig, height=height)
+            self.spaceRows()
 
         if type == 1:
             pyemaps_title = 'PYEMAPS - Kinematic Diffraction' 
@@ -519,7 +600,8 @@ class NBPlot:
                   n2,
                   cShow, 
                   bClose,
-                  layout), 
+                  layout,
+                  _window_height),
             daemon=False)
 
         self.plot_process.start()
@@ -873,6 +955,8 @@ def displayXImage(img,
             bsize = (1.0, 1.0*nr/nc)
 
         fig, ax = plt.subplots(figsize=bsize, dpi=qedDPI)
+        # a mask at half the size of an image
+        _fit_window(fig, height=_window_height / 2 if isMask else None)
 
         # canvas.set_window_title was removed in matplotlib 3.6
         if fig.canvas.manager is not None:
@@ -942,6 +1026,7 @@ def plot2Powder(pw1, pw2, bClose=True, titles=('', ''), ylabels=('Intensity', 'I
     """
 
     fig, (ax1, ax2) = plt.subplots(nrows = 2)
+    _fit_window(fig)
     
     title = 'pyEMAPS - Powder Diffraction'
     # canvas.set_window_title was removed in matplotlib 3.6

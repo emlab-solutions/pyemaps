@@ -2,4 +2,4 @@ Display
 =======
 
 .. automodule:: pyemaps.display
-   :members: showDif, showBloch, showStereo, plot2Powder
+   :members: showDif, showBloch, showStereo, plot2Powder, set_window_size
