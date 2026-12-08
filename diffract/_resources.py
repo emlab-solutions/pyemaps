@@ -58,9 +58,12 @@ MEMORY_WARN_FRACTION = 0.5
 # SIDE_BY_SIDE_FLOOR times that. Only when a decision's threshold (the GPU's, the long-run
 # warning's) falls between the two is the point solved side by side, which costs about one
 # sampling point per thread. On that desktop, at 6, 12 and 24 threads, for paracetamol forms I
-# and II and SiAlONa, the bounds came to 0.36 to 0.9 and 1.4 to 3.6 times the images' time,
-# and the side-by-side estimate to 0.84 to 1.04 times it.
-SIDE_BY_SIDE_FLOOR = 0.25
+# and II and SiAlONa, the side-by-side estimate came to 0.84 to 1.04 times the images' time.
+# On a 12-thread laptop (6 cores with hyper-threading) a point side by side ran at only 0.19 to
+# 0.22 of its speed alone, so the floor is 0.15, below both computers, and the side-by-side
+# estimate there came to 0.83 to 0.94 times the images' time. A lower floor widens the bounds,
+# so the point is solved side by side more often.
+SIDE_BY_SIDE_FLOOR = 0.15
 
 # Before image_timing, the run time was estimated from the timing point solved on all threads
 # (image_pilot), which runs faster than a point side by side. On a 6-core PC the sampling points

@@ -290,8 +290,8 @@ def add_bloch(target):
         Solve the centre sampling point on its own, as the images will solve it: (method, the
         images' _CpuTime), or (None, None) if that failed. With emaps' image_timing it's solved
         alone on one thread, which bounds the images' time: at least its time x the points /
-        *threads*, since a point is no faster side by side, and at most SIDE_BY_SIDE_FLOOR
-        times slower than that. With an older emaps, image_pilot solves it on all threads, and
+        *threads*, since a point is no faster side by side, and at most 1 / SIDE_BY_SIDE_FLOOR
+        times that. With an older emaps, image_pilot solves it on all threads, and
         the estimate scales its time by pilot_factor: a fast point is solved up to
         PILOT_TIMINGS times, within PILOT_BUDGET_SECONDS, and the fastest time kept, since one
         timing can run long. With emaps before 2.8.0, which has no such timing point, the
