@@ -100,7 +100,7 @@ def _cuda_version(v):
 def _reason(stat, name, ccmaj, ccmin, driver, cuda, msg):
     '''Why Bloch images can't use the GPU, for a person to read.'''
     if stat == _NO_DRIVER:
-        return 'there is no NVIDIA driver, so no NVIDIA GPU'
+        return 'no NVIDIA GPU and no GPU acceleration'
     if stat == _NO_DEVICE:
         hidden = os.environ.get('CUDA_VISIBLE_DEVICES')
         return 'the NVIDIA driver sees no GPU' + \

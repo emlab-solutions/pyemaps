@@ -15,6 +15,39 @@ has a ``message`` attribute with its error message.
 .. Date Created:       June 28, 2022
 """
 
+import warnings as _warnings
+
+
+class PyemapsWarning(UserWarning):
+    """
+    The category of the warnings pyEMAPS gives, such as that dynamic diffraction images will
+    take long or need much of the free memory. They print as ``User Warning: <message>``,
+    without Python's file name, line number and source line, which point inside pyEMAPS rather
+    than at your code. Being a ``UserWarning``, they are filtered and caught as before:
+
+    .. code-block:: python
+
+        import warnings
+        from pyemaps import PyemapsWarning
+
+        warnings.simplefilter('ignore', PyemapsWarning)     # silence pyEMAPS' warnings
+    """
+    pass
+
+
+def _format_warning(message, category, filename, lineno, line=None,
+                    _python_format=_warnings.formatwarning):
+    '''pyEMAPS' warnings as "User Warning: <message>"; any other warning as Python shows it.'''
+    if isinstance(category, type) and issubclass(category, PyemapsWarning):
+        return f'User Warning: {message}\n'
+    return _python_format(message, category, filename, lineno, line)
+
+
+if not getattr(_warnings.formatwarning, '_pyemaps', False):     # once, even on a reload
+    _format_warning._pyemaps = True
+    _warnings.formatwarning = _format_warning
+
+
 class pyemapsError(Exception):
     """
     Reserved for future use; not raised.
