@@ -8,14 +8,20 @@
 # combination with the separately licensed backend, emaps.
 
 '''
-How well the Bloch time estimate predicts the images' real time on this computer (#254).
+How well the Bloch time estimate predicts the images' real time on this computer (#254, #274).
 
-pyEMAPS estimates how long Bloch images take by timing one sampling point, the timing point
-(bloch.image_pilot), and scaling it by pilot_factor(method) x the sampling points. This script
-runs each case in new processes, one per run. In each, it times the timing point three times in
-a row, then makes the images on the CPU and times them, and prints the ratio of the estimate to
-the real time: from the first timing (pyEMAPS before #254) and from the fastest of the three
-(after it). A ratio of 1 is a perfect estimate.
+pyEMAPS estimates how long Bloch images take on the CPU by solving one sampling point, the
+timing point, as the images will. With emaps' bloch.image_timing it first solves the point
+alone on one thread, which bounds the images' time: at least that time x the points / the
+threads, at most 1 / SIDE_BY_SIDE_FLOOR times more. When a decision depends on where in those
+bounds the time falls, it solves the point side by side, one copy on each thread, as the images
+solve theirs, and that gives the estimate. Before image_timing, it solved the point on all
+threads (bloch.image_pilot) and scaled the fastest of three timings by pilot_factor(method).
+
+This script runs each case in new processes, one per run. In each, it does what pyEMAPS does
+(the point alone, then side by side), then the older image_pilot timing, then makes the images
+on the CPU and times them. It prints each estimate's ratio to the real time (1 is exact), and
+what the timings cost. With an emaps that has no image_timing, it prints only the older one.
 
     python pilot_timing.py                    # SiAlONa 6 runs, paracetamol I and II 3 each
     python pilot_timing.py --case SiAlONa --runs 4
@@ -23,8 +29,8 @@ the real time: from the first timing (pyEMAPS before #254) and from the fastest 
 
 The cases are run_gpu.py's: SiAlONa (about 700 strong beams), paracetamol I (about 550) and
 paracetamol II (about 1,300). The images run on the CPU (EMAPS_BLOCH_DEVICE=cpu), with all of
-its threads. Paracetamol II takes about 2 minutes a run on a 12-thread laptop. It checks
-nothing and exits 0.
+its threads, or OMP_NUM_THREADS of them. Paracetamol II takes about 2 minutes a run on a
+12-thread laptop. It checks nothing and exits 0.
 '''
 
 import argparse
@@ -52,8 +58,14 @@ CASES = {
 DEFAULT_RUNS = {'SiAlONa': 6, 'para I': 3, 'para II': 3}
 
 
+def timed(f, *args):
+    start = time.perf_counter()
+    out = f(*args)
+    return out, time.perf_counter() - start
+
+
 def child(case):
-    '''One run of *case*: three timings of the timing point, then the images; a JSON line.'''
+    '''One run of *case*: the timings, then the images; a JSON line.'''
     import numpy as np
     from numpy import asfortranarray as farray
     from pyemaps import EMC, SIMC, TY_NORMAL, Crystal
@@ -69,20 +81,26 @@ def child(case):
         cr.beginBloch(omega=c['omega'], sampling=c['sampling'], dbsize=c['dsize'],
                       em_controls=EMC(cl=c['cl'], zone=c['zone'], simc=simc))
     ndiag, ntilt = int(bloch.ndiag_max), int(bloch.ntilt)
-    th = list(range(c['sth'][0], c['sth'][1] + 1, c['sth'][2]))
+    threads = min(res.openmp_threads(), max(ntilt, 1))
+    th = farray(np.array(list(range(c['sth'][0], c['sth'][1] + 1, c['sth'][2]))),
+                dtype=np.int32)
+    r = dict(ndiag=ndiag, ntilt=ntilt, threads=threads)
+    if hasattr(bloch, 'image_timing'):
+        (method, alone, ret0), cost0 = timed(bloch.image_timing, th, 0)
+        (_, side, ret1), cost1 = timed(bloch.image_timing, th, 1)
+        r.update(alone=alone, side=side, ret=[int(ret0), int(ret1)], cost=[cost0, cost1],
+                 floor=res.SIDE_BY_SIDE_FLOOR)
     pilots = []
     for _ in range(3):
-        start = time.perf_counter()
-        method, _ = bloch.image_pilot(farray(np.array(th), dtype=np.int32))
-        pilots.append(time.perf_counter() - start)
-    start = time.perf_counter()
+        (method, _), seconds = timed(bloch.image_pilot, th)
+        pilots.append(seconds)
     with redirect_stdout(io.StringIO()):
-        cr.getBlochImages(sample_thickness=c['sth'], nType=TY_NORMAL, device='cpu')
-    images = time.perf_counter() - start
+        _, images = timed(lambda: cr.getBlochImages(sample_thickness=c['sth'], nType=TY_NORMAL,
+                                                    device='cpu'))
     cr.endBloch()
-    print(json.dumps(dict(ndiag=ndiag, ntilt=ntilt, method=int(method), pilots=pilots,
-                          factor=res.pilot_factor(int(method)), images=images,
-                          threads=res.openmp_threads())))
+    r.update(method=int(method), pilots=pilots, factor=res.pilot_factor(int(method)),
+             images=images)
+    print(json.dumps(r))
 
 
 def run(case, runs):
@@ -96,12 +114,23 @@ def run(case, runs):
             print(f'  run {i + 1} failed: {out.stderr.strip()[-500:]}')
             continue
         r = json.loads(lines[-1])
-        k = r['factor'] * r['ntilt']
-        p = r['pilots']
-        print(f"  run {i + 1}: {r['ndiag']:,} strong beams x {r['ntilt']} points, "
-              f"{r['threads']} threads | timings {p[0]:.3f} {p[1]:.3f} {p[2]:.3f} s | "
-              f"images {r['images']:.1f} s | ratio: first timing {p[0] * k / r['images']:.2f}, "
-              f"fastest of 3 {min(p) * k / r['images']:.2f}", flush=True)
+        real, n = r['images'], r['ntilt']
+        old = min(r['pilots']) * r['factor'] * n
+        text = (f"  run {i + 1}: {r['ndiag']:,} strong beams x {n} points, {r['threads']} "
+                f"threads | images {real:.1f} s |")
+        if 'alone' in r:
+            if any(r['ret']):
+                text += f" image_timing failed {r['ret']} |"
+            else:
+                low = r['alone'] * n / r['threads']
+                high = min(low / r['floor'], r['alone'] * n)
+                side = r['side'] * n
+                text += (f" alone {r['alone']:.3f} s: bounds {low:.1f}-{high:.1f} s "
+                         f"({low / real:.2f}-{high / real:.2f}) | side by side {side:.1f} s "
+                         f"({side / real:.2f}) | cost {r['cost'][0]:.2f} + {r['cost'][1]:.2f} s"
+                         f" ({(r['cost'][0] + r['cost'][1]) / real:.0%}) |")
+        text += f" image_pilot {old:.1f} s ({old / real:.2f})"
+        print(text, flush=True)
 
 
 def main():
@@ -109,7 +138,7 @@ def main():
         child(sys.argv[2])
         return
     parser = argparse.ArgumentParser(description='How well the Bloch time estimate predicts '
-                                                 'the real time (#254).')
+                                                 'the real time (#254, #274).')
     parser.add_argument('--case', choices=sorted(CASES), help='one case; all three by default')
     parser.add_argument('--runs', type=int, help='runs of each case, each in a new process '
                                                  '(SiAlONa 6, paracetamol I and II 3 by default)')

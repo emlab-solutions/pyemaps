@@ -54,8 +54,9 @@ Crystals with large unit cells, such as :doc:`organic crystals <crystals/organic
 beams, and their Bloch simulations can need a lot of memory and time. pyEMAPS checks the memory
 before it allocates it, and stops with a :py:class:`~pyemaps.errors.BlochError` that says how
 much is needed if it isn't free. Before making the images of a run with 400 strong beams or
-more, it also solves one sampling point on your computer, as the images will, and warns if the
-images will take more than a minute:
+more, it also times one sampling point on your computer: alone on one thread and, when that
+leaves the answer open, one copy on each thread at once, as the images solve theirs. It warns if
+the images will take more than a minute:
 
 ::
 
