@@ -307,6 +307,12 @@ HOVER_REACH = 6
 # points between the image slider's ends and its label and number, clear of its knob
 SLIDER_GAP = 12
 
+# At a plot window's bottom right: what a click does, while the window would close by itself
+# (bClose), and once it's kept open (hold)
+HOLD_HINT = 'Click to keep this window open'
+HELD_HINT = 'Kept open: close the window when done'
+
+
 
 def _run_labels(emcs, beams=None):
     '''
@@ -383,17 +389,21 @@ class DifPlotter:
 
     def saveFigure(self, suffix=''):
         '''
-        Save the figure as it is, with *suffix* after its name, without the panel's button, and
-        without the note's hint to point at the spots.
+        Save the figure as it is, with *suffix* after its name, without the panel's button, the
+        note's hint to point at the spots, or the hint to click.
         '''
         if self.panel_button is not None:
             self.panel_button.ax.set_visible(False)
         if self.index_note is not None:
             self.index_note.set_text(INDEX_NOTE)
+        if self.hold_hint is not None:
+            self.hold_hint.set_visible(False)
         try:
             self._saveFigure(suffix)
         finally:
             self._showNote()
+            if self.hold_hint is not None:
+                self.hold_hint.set_visible(True)
             if self.panel_button is not None:
                 self.panel_button.ax.set_visible(True)
                 self._fitTitle()        # clear of the button again
@@ -480,7 +490,7 @@ class DifPlotter:
         f = self.plots_width
         self.slider = Slider(self.fig.add_axes([0.25 * f, 0.025, 0.5 * f, 0.025]), 'image', 1,
                              self.count, valinit=1, valstep=1, valfmt='%d')
-        self.slider.on_changed(lambda v: self.step(int(v) - 1))
+        self.slider.on_changed(lambda v: (self.hold(), self.step(int(v) - 1)))
         # its label and number SLIDER_GAP points from its ends, where the knob stops, whatever
         # the window's size
         from matplotlib.transforms import offset_copy
@@ -496,6 +506,7 @@ class DifPlotter:
             self.showItem(k)
 
     def onKey(self, event):
+        self.hold()
         if event.key == 'i':
             self.togglePanel()
         elif event.key == 'right':
@@ -503,11 +514,26 @@ class DifPlotter:
         elif event.key == 'left':
             self.step(self.current - 1)
 
+    def hold(self, event=None):
+        '''
+        A click in the window, a key or the slider: the person is looking, so the window stays
+        on the image they chose, and open (hold_hint), rather than moving on to each new image
+        and closing by itself.
+        '''
+        if self.held:
+            return
+        self.held = True
+        if self.hold_hint is not None:
+            self.hold_hint.set_text(HELD_HINT)
+            self.fig.canvas.draw_idle()
+
     def terminate(self):
         if self.bClose:
-            # keep the last image up for CLOSE_DELAY seconds, then close the window
+            # keep the last image up for CLOSE_DELAY seconds, then close the window, unless
+            # the person has clicked in it (hold), before or during the wait
             plt.pause(CLOSE_DELAY)
-            plt.close(self.fig) #just close the current figure
+            if not self.held:
+                plt.close(self.fig) #just close the current figure
         # Otherwise:
         # users must close this window after done
             
@@ -968,7 +994,8 @@ class DifPlotter:
                 self.items.append(command)
                 if self.count > 1 and self.slider is None and hasDisplay:
                     self.addStepping()
-                self.showItem(len(self.items) - 1)
+                if not self.held or len(self.items) == 1:
+                    self.showItem(len(self.items) - 1)
 
                 plt.pause(1.0)
 
@@ -1048,6 +1075,8 @@ class DifPlotter:
         # interactive in a plot window, where pointing shows them
         self.hidden, self.index_note, self.tip, self.tip_for = {}, None, None, None
         self.interactive = False
+        # kept by the person (hold), and the hint saying what a click does
+        self.held, self.hold_hint = False, None
         if not hasattr(self, 'labels'):
             self.labels, self.varying = [], []
         if cShow:
@@ -1088,6 +1117,10 @@ class DifPlotter:
             self.fig.canvas.mpl_connect('key_press_event', self.onKey)
             self.interactive = True
             self.fig.canvas.mpl_connect('motion_notify_event', self.onHover)
+            self.fig.canvas.mpl_connect('button_press_event', self.hold)
+            if bClose:
+                self.hold_hint = self.fig.text(0.99, 0.012, HOLD_HINT, ha='right', va='bottom',
+                                               fontsize=CAPTION_FONTSIZE, color='dimgrey')
             self.addPanelButton()
 
         if type == 1:
