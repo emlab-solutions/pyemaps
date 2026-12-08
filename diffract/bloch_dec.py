@@ -250,20 +250,86 @@ def add_bloch(target):
         self.session_controls=em_controls
         return nsampling, sp
 
-    def _timeBlochPoint(thicknesses):
+    class _CpuTime:
         '''
-        Solve the centre sampling point on its own, as the images will solve it: (method,
-        seconds), or (None, None) if that failed. With emaps before 2.8.0, which has no such
-        timing point, the eigenproblem's scattering matrix stands in.
+        The images' estimated time on the CPU, in seconds, known to lie between *low* and
+        *high*. A question about it whose answer differs across that range narrows it to one
+        value, by solving the timing point side by side, one copy on each thread, as the images
+        will (emaps' image_timing; see SIDE_BY_SIDE_FLOOR).
         '''
-        start = time.perf_counter()
-        if hasattr(bloch, 'image_pilot'):
-            method, ret = bloch.image_pilot(farray(np.array(thicknesses), dtype=np.int32))
-        else:
-            _, ret = bloch.compute_scm([0, 0])
-            method = _res.SCATTERING_MATRIX
-        seconds = time.perf_counter() - start
-        return (int(method), seconds) if ret == 0 else (None, None)
+        def __init__(self, thicknesses, ntilt, low, high):
+            self.thicknesses, self.ntilt = thicknesses, ntilt
+            self.low, self.high = low, max(high, low)
+
+        @property
+        def known(self):
+            return self.low == self.high
+
+        def at_least(self, seconds):
+            '''Whether the images take *seconds* or more on the CPU.'''
+            if self.low >= seconds:
+                return True
+            if self.high < seconds:
+                return False
+            return self.measure() >= seconds
+
+        def measure(self):
+            '''The estimate itself; if the point fails side by side, the high end, the cautious
+            one for a warning.'''
+            if not self.known:
+                _, per_point, ret = bloch.image_timing(self.thicknesses, 1)
+                value = per_point * self.ntilt if ret == 0 and per_point > 0 else self.high
+                self.low = self.high = value
+            return self.low
+
+        def text(self):
+            '''For a note: "about 1.4 s", or "at most 1.6 s" when it wasn't narrowed.'''
+            return f'about {self.low:.1f} s' if self.known else f'at most {self.high:.1f} s'
+
+    def _timeBlochPoint(thicknesses, ntilt, threads):
+        '''
+        Solve the centre sampling point on its own, as the images will solve it: (method, the
+        images' _CpuTime), or (None, None) if that failed. With emaps' image_timing it's solved
+        alone on one thread, which bounds the images' time: at least its time x the points /
+        *threads*, since a point is no faster side by side, and at most 1 / SIDE_BY_SIDE_FLOOR
+        times that. With an older emaps, image_pilot solves it on all threads, and
+        the estimate scales its time by pilot_factor: a fast point is solved up to
+        PILOT_TIMINGS times, within PILOT_BUDGET_SECONDS, and the fastest time kept, since one
+        timing can run long. With emaps before 2.8.0, which has no such timing point, the
+        eigenproblem's scattering matrix stands in.
+        '''
+        th = farray(np.array(thicknesses), dtype=np.int32)
+        if hasattr(bloch, 'image_timing'):
+            method, seconds, ret = bloch.image_timing(th, 0)
+            if ret != 0:
+                return None, None
+            low = seconds * ntilt / max(threads, 1)
+            high = min(low / _res.SIDE_BY_SIDE_FLOOR, seconds * ntilt)
+            return int(method), _CpuTime(th, ntilt, low, high)
+
+        def once():
+            start = time.perf_counter()
+            if hasattr(bloch, 'image_pilot'):
+                method, ret = bloch.image_pilot(th)
+            else:
+                _, ret = bloch.compute_scm([0, 0])
+                method = _res.SCATTERING_MATRIX
+            return method, ret, time.perf_counter() - start
+
+        method, ret, seconds = once()
+        spent = seconds
+        for _ in range(_res.PILOT_TIMINGS - 1):
+            if ret != 0 or spent >= _res.PILOT_BUDGET_SECONDS:
+                break
+            method2, ret2, again = once()
+            if ret2 != 0:
+                break
+            spent += again
+            method, seconds = method2, min(seconds, again)
+        if ret != 0:
+            return None, None
+        seconds *= _res.pilot_factor(int(method)) * ntilt
+        return int(method), _CpuTime(th, ntilt, seconds, seconds)
 
     def _setDevice(dev):
         '''The images' device in emaps: 0 the CPU, 1 the GPU. An emaps without GPU support
@@ -283,21 +349,22 @@ def add_bloch(target):
         return BlochError(f"Bloch images can't run on {where}: {reason}. With device='cpu' "
                           f"or 'auto', the CPU makes them.")
 
-    def _autoDevice(ndiag, seconds):
+    def _autoDevice(ndiag, cpu):
         '''
         device='auto': ('gpu' or 'cpu', the GPUInfo if the GPU was checked, emaps' answer for it,
-        why the CPU makes the images). Checking the GPU starts it, so that happens only for
-        images estimated at GPU_MIN_SECONDS or more on the CPU.
+        why the CPU makes the images). *cpu* is the images' _CpuTime, or None if they weren't
+        timed. Checking the GPU starts it, so that happens only for images estimated at
+        GPU_MIN_SECONDS or more on the CPU.
         '''
         if not hasattr(bloch, 'set_device'):
             return 'cpu', None, None, 'this emaps has no GPU support'
         if ndiag < _res.PILOT_MIN_NDIAG:
             return 'cpu', None, None, (f'{ndiag:,} strong beams, fewer than '
                                        f'{_res.PILOT_MIN_NDIAG}: a short run')
-        if seconds is None:
+        if cpu is None:
             return 'cpu', None, None, "the images couldn't be timed"
-        if seconds < _res.GPU_MIN_SECONDS:
-            return 'cpu', None, None, (f'about {seconds:.1f} s on the CPU, under the '
+        if not cpu.at_least(_res.GPU_MIN_SECONDS):
+            return 'cpu', None, None, (f'{cpu.text()} on the CPU, under the '
                                        f'{_res.GPU_MIN_SECONDS:g} s that makes the GPU worth '
                                        f'starting')
         stat, info = _gpu._gpu_status()
@@ -305,18 +372,24 @@ def add_bloch(target):
             return 'cpu', info, stat, info.reason
         return 'gpu', info, stat, ''
 
-    def _warnLongRun(device, info, ndiag, ntilt, seconds, why, stacklevel):
+    def _warnLongRun(device, info, ndiag, ntilt, cpu, why, stacklevel):
         '''
-        Warn if the images will take longer than LONG_RUN_SECONDS: *seconds* on the CPU, less
-        on the GPU. *why*, for the CPU, says why the GPU isn't making them, if that helps.
+        Warn if the images will take LONG_RUN_SECONDS or more: *cpu*, their _CpuTime, on the
+        CPU, less on the GPU. *why*, for the CPU, says why the GPU isn't making them, if that
+        helps. A time that only its bounds put over the limit is given as their range: solving
+        the point side by side would cost a long run about one sampling point per thread.
         '''
-        where = 'on this computer'
+        where, speedup = 'on this computer', 1.0
         if device == 'gpu':
-            seconds /= _res.gpu_speedup(ndiag)
+            speedup = _res.gpu_speedup(ndiag)
             where = f'on the GPU ({info.name})' if info is not None and info.name else 'on the GPU'
-        if seconds <= _res.LONG_RUN_SECONDS:
+        if not cpu.at_least(_res.LONG_RUN_SECONDS * speedup):
             return
-        msg = (f'These Bloch images will take {_res.duration(seconds)} {where}: {ndiag:,} strong '
+        if cpu.known:
+            when = _res.duration(cpu.low / speedup)
+        else:
+            when = _res.duration_range(cpu.low / speedup, cpu.high / speedup)
+        msg = (f'These Bloch images will take {when} {where}: {ndiag:,} strong '
                f'beams at each of {ntilt} sampling points. To shorten it, lower sampling (the time '
                f'grows with its square), omega, or gmax in em_controls.')
         if device == 'cpu' and why:
@@ -328,15 +401,18 @@ def add_bloch(target):
        Before the session's images are made: choose the device, raise BlochError if they need
        more memory than is free or *device* is 'gpu' and the GPU can't make them, and warn if
        they will take long. The time is measured on this computer, by solving one sampling
-       point on its own on the CPU, as the images will solve it (about 1% of the work), and
-       scaling to all of them; only when at least PILOT_MIN_NDIAG (400) beams are strong, since
-       smaller runs are short. That point also says how the images are solved: by propagating
-       the beams through the thicknesses, or as an eigenproblem, which needs more memory.
+       point on the CPU as the images will solve it, and scaling to all of them; only when at
+       least PILOT_MIN_NDIAG (400) beams are strong, since smaller runs are short. The point is
+       solved alone on one thread, which bounds the time, and then, if the device or the
+       warning depends on where in those bounds the time falls, side by side on every thread,
+       as the images solve theirs (see _CpuTime). That point also says how the images are
+       solved: by propagating the beams through the thicknesses, or as an eigenproblem, which
+       needs more memory.
 
        *device* is 'cpu', 'gpu', or 'auto' to choose: the GPU when it can make the images and
        the CPU would take at least GPU_MIN_SECONDS (2), else the CPU. Returns (the device,
        'cpu' or 'gpu'; the GPUInfo if the GPU was checked, else None; why 'auto' chose the CPU,
-       empty otherwise; the images' estimated seconds on the CPU, None if not timed).
+       empty otherwise; the images' _CpuTime, None if not timed).
        """
        ndiag, ntilt = int(bloch.ndiag_max), int(bloch.ntilt)
        info = None
@@ -345,9 +421,9 @@ def add_bloch(target):
             if not info.usable:
                 raise _gpuError(info, info.reason)
        threads = min(_res.openmp_threads(), max(ntilt, 1))
-       method, seconds = None, None
+       method, cpu = None, None
        if ndiag >= _res.PILOT_MIN_NDIAG:
-            method, seconds = _timeBlochPoint(thicknesses)
+            method, cpu = _timeBlochPoint(thicknesses, ntilt, threads)
        propagated = method == _res.PROPAGATED
        need = _res.images_bytes(ndiag, threads, det_size, nslices, propagated)
        free = _res.available_memory()
@@ -363,17 +439,15 @@ def add_bloch(target):
                           f'{_res.gb(free)} free; the computer may slow down.',
                           PyemapsWarning, stacklevel=3)
 
-       if seconds is not None:
-            seconds *= _res.pilot_factor(method) * ntilt
        note, stat = '', None
        if device == 'auto':
-            device, info, stat, note = _autoDevice(ndiag, seconds)
-       if seconds is not None:
+            device, info, stat, note = _autoDevice(ndiag, cpu)
+       if cpu is not None:
             # an NVIDIA GPU that a new driver or the gpu extra would put to work
             why = (f'An NVIDIA GPU would be faster, but {info.reason}.'
                    if stat in _gpu._FIXABLE else '')
-            _warnLongRun(device, info, ndiag, ntilt, seconds, why, stacklevel=3)
-       return device, info, note, seconds
+            _warnLongRun(device, info, ndiag, ntilt, cpu, why, stacklevel=3)
+       return device, info, note, cpu
 
     def getBlochImages(self,
                   sample_thickness = DEF_THICKNESS,
@@ -467,7 +541,7 @@ def add_bloch(target):
             raise BlochError(f"device must be 'auto', 'cpu' or 'gpu', not {device!r}")
        requested = _gpu._requested_device(device.lower())
 
-       use, info, note, cpu_seconds = self._checkBlochImages(
+       use, info, note, cpu_time = self._checkBlochImages(
             det_size, ndep * (bloch.getncalcbeams() if nType == TY_LACBED else 1), thlist,
             requested)
 
@@ -516,9 +590,9 @@ def add_bloch(target):
                             pass
                     raise _gpuError(info, reason)
                 use, note = 'cpu', f"the GPU couldn't make them: {reason}"
-                if cpu_seconds is not None:
+                if cpu_time is not None:
                     _warnLongRun('cpu', info, int(bloch.ndiag_max), int(bloch.ntilt),
-                                 cpu_seconds, f'The GPU couldn\'t make them: {reason}.',
+                                 cpu_time, f'The GPU couldn\'t make them: {reason}.',
                                  stacklevel=2)
                 _setDevice(0)
                 bimg.fill(0)
