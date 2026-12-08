@@ -193,9 +193,38 @@ NOTEBOOK_DPI = 150
 # the controls written under each plot, in points: the font size, the gap between the plot's
 # frame and the caption, and the caption's lines (plot_format gives at most two: the
 # controls, then the simulation controls)
-CAPTION_FONTSIZE = 6
+CAPTION_FONTSIZE = 8
 CAPTION_OFFSET = 3
-CAPTION_LINES = 2
+CAPTION_LINES = 1
+
+# The controls panel beside the plots (cShow): its width in design pixels, as DISPLAY_ONE_SIZE;
+# its type size in points, at most and at least, fitted to the panel; and its line height, in
+# type sizes
+PANEL_WIDTH = 500
+PANEL_FONTSIZE = (7.0, 10.0)
+PANEL_LINE = 1.45
+
+
+def _run_labels(emcs, beams=None):
+    '''
+    What tells each image of a run apart, for its title or its caption in a table: its beam
+    (LACBED), then each control whose value differs between the images, as "label value".
+    Returns the labels, one per image, and the labels of the controls that differ.
+    '''
+    rows = [e._rows() for e in emcs]
+    varying = []
+    if len(rows) > 1:
+        for j, row in enumerate(rows[0]):
+            if len({r[j][2] for r in rows}) > 1:
+                varying.append(row[1])
+    labels = []
+    for i, r in enumerate(rows):
+        parts = []
+        if beams and beams[i] is not None:
+            parts.append('beam ({} {} {})'.format(*beams[i]))
+        parts += [f'{label} {value}' for _, label, value, _ in r if label in varying]
+        labels.append(', '.join(parts))
+    return labels, varying
 
 
 def _caption_hspace(fig, nrows):
@@ -250,7 +279,16 @@ class DifPlotter:
         self.showItem(shown)
 
     def saveFigure(self, suffix=''):
-        '''Save the figure as it is, with *suffix* after its name.'''
+        '''Save the figure as it is, with *suffix* after its name, without the panel's button.'''
+        if self.panel_button is not None:
+            self.panel_button.ax.set_visible(False)
+        try:
+            self._saveFigure(suffix)
+        finally:
+            if self.panel_button is not None:
+                self.panel_button.ax.set_visible(True)
+
+    def _saveFigure(self, suffix=''):
         if self.save:
             save_type = _get_feature(self.type)
             save_to = compose_ofn(None, self.name, ty=save_type) + suffix
@@ -263,9 +301,11 @@ class DifPlotter:
                 self.fig.set_size_inches(self.save_size[0] / SAVE_DPI,
                                          self.save_size[1] / SAVE_DPI, forward=False)
                 self.spaceRows()
+                self.drawPanel()        # its type fitted to the saved size
                 self.fig.savefig(save_to + '.png', dpi=SAVE_DPI)
                 self.fig.set_size_inches(*shown, forward=False)
                 self.spaceRows()
+                self.drawPanel()
             print(f'image saved to: {save_to}.png')
    
     def spaceRows(self):
@@ -282,13 +322,22 @@ class DifPlotter:
         self.current = k
         # the drawing scales the data it's given, so it draws a copy (see _show_inline)
         self.draw(copy.deepcopy(self.items[k]))
-        if self.count > 1:
-            self.fig.suptitle(f'{self.name}  ({k + 1} of {self.count})', va='top', fontsize=14)
+        self.fig.suptitle(self.title(k), va='top', fontsize=14)
         if self.slider is not None and int(self.slider.val) != k + 1:
             self.slider.eventson = False    # moved here, not by the person: no redraw
             self.slider.set_val(k + 1)
             self.slider.eventson = True
         self.fig.canvas.draw_idle()
+
+    def title(self, k):
+        '''Image *k*'s title: the name, what sets it apart in its run, and its number.'''
+        title = self.name
+        label = self.labels[k] if k < len(self.labels) else ''
+        if label:
+            title += f'  \u00b7  {label}'
+        if self.count > 1:
+            title += f'  ({k + 1} of {self.count})'
+        return title
 
     def addStepping(self):
         '''
@@ -301,10 +350,10 @@ class DifPlotter:
             if key in matplotlib.rcParams[keymap]:
                 matplotlib.rcParams[keymap].remove(key)
         self.fig.subplots_adjust(bottom=0.14)
-        self.slider = Slider(self.fig.add_axes([0.3, 0.025, 0.4, 0.025]), 'image', 1,
+        f = self.plots_width
+        self.slider = Slider(self.fig.add_axes([0.25 * f, 0.025, 0.5 * f, 0.025]), 'image', 1,
                              self.count, valinit=1, valstep=1, valfmt='%d')
         self.slider.on_changed(lambda v: self.step(int(v) - 1))
-        self.fig.canvas.mpl_connect('key_press_event', self.onKey)
 
     def step(self, k):
         '''Show image *k* (from 0), if it has been received.'''
@@ -312,7 +361,9 @@ class DifPlotter:
             self.showItem(k)
 
     def onKey(self, event):
-        if event.key == 'right':
+        if event.key == 'i':
+            self.togglePanel()
+        elif event.key == 'right':
             self.step(self.current + 1)
         elif event.key == 'left':
             self.step(self.current - 1)
@@ -457,14 +508,99 @@ class DifPlotter:
 
     def plotControls(self, emc, ax):
         '''
-        Write the controls that aren't at their defaults under the plot: centred, a fixed
-        distance below its frame, so a table can leave room for them (see _caption_hspace).
+        The controls: in a table, what sets this plot apart, under it (centred, a fixed
+        distance below its frame, so the table can leave room: _caption_hspace); and the
+        panel beside the plots, with the controls of the plot shown or, for a table, those the
+        plots share.
         '''
-        ax.annotate(emc.plot_format(),
-                    xy=(0.5, 0.0), xycoords='axes fraction',
-                    xytext=(0, -CAPTION_OFFSET), textcoords='offset points',
-                    color='grey', fontsize=CAPTION_FONTSIZE,
-                    ha='center', va='top')
+        idx = self.difData[0]
+        if self.layout == 'table':
+            label = self.labels[idx] if idx < len(self.labels) else ''
+            if label:
+                ax.annotate(label,
+                            xy=(0.5, 0.0), xycoords='axes fraction',
+                            xytext=(0, -CAPTION_OFFSET), textcoords='offset points',
+                            color='dimgrey', fontsize=CAPTION_FONTSIZE,
+                            ha='center', va='top')
+        if self.panel is not None and (self.layout != 'table' or self.panel_emc is None):
+            self.panel_emc = emc
+            self.drawPanel()
+
+    def drawPanel(self):
+        '''
+        The controls panel: every control, labelled with its unit as ``print`` shows it, under
+        Microscope and Simulation, the values changed from their defaults in bold. In a table,
+        a control that differs between the plots says so; each plot's caption gives its value.
+        The type is fitted to the panel's size.
+        '''
+        if self.panel is None or self.panel_emc is None:
+            return
+        for t in self.panel_texts:
+            t.remove()
+        self.panel_texts = []
+        rows = self.panel_emc._rows()
+        if self.type != TY_BLOCH:
+            # only dynamic diffraction uses these (SIMControl)
+            from .emcontrols import SIMC_PRINT
+            dynamic = {SIMC_PRINT[k][0] for k in ('omega', 'sampling', 'sth')}
+            rows = [r for r in rows if r[1] not in dynamic]
+        lines = len(rows) + 2 * len({g for g, _, _, _ in rows})
+        box = self.panel.get_position()
+        w_pt = box.width * self.fig.get_figwidth() * 72
+        h_pt = box.height * self.fig.get_figheight() * 72
+        # a label and its value take about 27 type sizes across
+        size = max(PANEL_FONTSIZE[0], min(PANEL_FONTSIZE[1], w_pt / 27,
+                                          h_pt / (lines * PANEL_LINE)))
+        step = size * PANEL_LINE
+
+        def text(words, x, y, **kw):
+            self.panel_texts.append(
+                self.panel.annotate(words, xy=(0, 1), xycoords='axes fraction',
+                                    xytext=(x * size, -y), textcoords='offset points',
+                                    va='top', fontsize=size, **kw))
+
+        y, group = 0.0, None
+        for g, label, value, changed in rows:
+            if g != group:
+                if group is not None:
+                    y += step * 0.6
+                text(g, 0, y, fontweight='bold')
+                y += step
+                group = g
+            if self.layout == 'table' and label in self.varying:
+                value, changed = 'differs: see each plot', False
+            text(label, 0.8, y, color='dimgrey')
+            text(value, 14.0, y, fontweight='bold' if changed else 'normal')
+            y += step
+
+    def addPanelButton(self):
+        '''
+        A button at the window's top right that hides or shows the controls panel, as the i
+        key does: about 110 by 22 points, whatever the window's size.
+        '''
+        if self.panel is None:
+            return
+        from matplotlib.widgets import Button
+        w = min(0.25, 110 / (self.fig.get_figwidth() * 72))
+        h = min(0.08, 22 / (self.fig.get_figheight() * 72))
+        self.panel_button = Button(self.fig.add_axes([0.99 - w, 0.99 - h, w, h]),
+                                   'Hide controls', color='0.94', hovercolor='0.85')
+        self.panel_button.label.set_fontsize(9)
+        self.panel_button.on_clicked(lambda event: self.togglePanel())
+
+    def togglePanel(self):
+        '''The button or the i key: show or hide the controls panel, the plots taking its room.'''
+        if self.panel is None:
+            return
+        shown = not self.panel.get_visible()
+        self.panel.set_visible(shown)
+        if self.panel_button is not None:
+            self.panel_button.label.set_text('Hide controls' if shown else 'Show controls')
+        f = self.plots_width if shown else 1.0
+        self.fig.subplots_adjust(left=0.04 * f, right=0.97 * f)
+        if self.slider is not None:
+            self.slider.ax.set_position([0.25 * f, 0.025, 0.5 * f, 0.025])
+        self.fig.canvas.draw_idle()
                 
 
     def plotStereo(self):
@@ -595,15 +731,30 @@ class DifPlotter:
         if layout == 'table' and fit_rows:
             # each row as tall as a column is wide, plus room for the title
             height = DISPLAY_MULTIPLE_SIZE * n1 + 100
+        width = display_size + (PANEL_WIDTH if cShow else 0)
 
         self.fig, self.axes = plt.subplots(nrows=n1,
                                            ncols=n2,
-                                           figsize=(display_size/dpi,
+                                           figsize=(width/dpi,
                                                     height/dpi),
                                            squeeze=False) #setting image size in pixels
         for x in self.axes.ravel():
             x.axis("off")
             x.set_aspect('equal')
+
+        # the share of the figure's width the plots take; the controls panel has the rest
+        self.plots_width = display_size / width
+        self.panel, self.panel_emc, self.panel_texts = None, None, []
+        self.panel_button = None
+        if not hasattr(self, 'labels'):
+            self.labels, self.varying = [], []
+        if cShow:
+            f = self.plots_width
+            self.fig.subplots_adjust(left=0.04 * f, right=0.97 * f)
+            self.panel = self.fig.add_axes([f + 0.01, 0.06, 0.98 - f, 0.84])
+            self.panel.axis('off')
+            # its type is fitted to its size, so it's laid out again when the window changes
+            self.fig.canvas.mpl_connect('resize_event', lambda event: self.drawPanel())
 
         self.n1 = n1
         # the individual layout's images, as received, the one shown, how many will come, and
@@ -617,8 +768,10 @@ class DifPlotter:
         # the same size as the powder plot's title, in proportion to the labels (6 to 10)
         self.fig.suptitle(self.name, va='top', fontsize=14)
 
-    def __call__(self, pipe, type, name, bSave, n1, n2, cShow, bClose, layout, height, count):
+    def __call__(self, pipe, type, name, bSave, n1, n2, cShow, bClose, layout, height, count,
+                 labels, varying):
         self.pipe = pipe
+        self.labels, self.varying = labels, varying
 
         # The figure, as tall as a table's rows when that's wider than square, else square;
         # then its window sized and centred on the screen. The child process starts with
@@ -630,6 +783,8 @@ class DifPlotter:
         if hasDisplay:
             _fit_window(self.fig, height=height)
             self.spaceRows()
+            self.fig.canvas.mpl_connect('key_press_event', self.onKey)
+            self.addPanelButton()
 
         if type == 1:
             pyemaps_title = 'PYEMAPS - Kinematic Diffraction' 
@@ -656,7 +811,8 @@ class NBPlot:
     # Creating a non-bloch plot object with a pipe object sending diffraction data
     # to difPlotter
     # '''
-    def __init__(self, type = TY_DIF, n = 1, name='', bSave=False, cShow = True, bClose = False, layout='individual'):
+    def __init__(self, type = TY_DIF, n = 1, name='', bSave=False, cShow = True, bClose = False, layout='individual',
+                 labels=(), varying=()):
 
         if layout == 'table':
             n1, n2 = _getGridDims(n, 3)
@@ -677,7 +833,9 @@ class NBPlot:
                   bClose,
                   layout,
                   _window_height,
-                  n),
+                  n,
+                  list(labels),
+                  list(varying)),
             daemon=False)
 
         self.plot_process.start()
@@ -690,7 +848,7 @@ class NBPlot:
             send(data)
 
 
-def _show_inline(type, name, items, bSave, cShow, layout):
+def _show_inline(type, name, items, bSave, cShow, layout, labels=(), varying=()):
     '''
     Draw plots in this process, for a Jupyter notebook, where each figure appears in the
     notebook. The 'table' layout makes one figure; 'individual' makes one figure per item.
@@ -705,10 +863,13 @@ def _show_inline(type, name, items, bSave, cShow, layout):
     for k, group in enumerate(groups):
         n1, n2 = _getGridDims(len(group), 3) if layout == 'table' else (1, 1)
         plotter = DifPlotter()
+        plotter.labels, plotter.varying = list(labels), list(varying)
         plotter.setup(type, name, bSave, n1, n2, cShow, False, layout, NOTEBOOK_DPI,
                       fit_rows=True)
         for data in group:
             plotter.draw(copy.deepcopy(data))
+        if layout != 'table':
+            plotter.fig.suptitle(plotter.title(group[0][0]), va='top', fontsize=14)
         plotter.savePlot(suffix=f'-{k + 1}' if len(groups) > 1 else '')
         plt.show()
 
@@ -725,7 +886,10 @@ def showDif(dpl=None,
 
     :param dpl: the patterns, with their controls.
     :type dpl: :py:class:`DPList <pyemaps.kdiffs.Diffraction>`
-    :param cShow: write the non-default controls in the lower left corner of each plot.
+    :param cShow: show the controls: a panel beside the plots lists them all, with their
+        units, the ones changed from their defaults in bold (its button, or the i key, hides it),
+        and in a table, each plot's caption says what sets it apart in the run, such as its
+        thickness, zone axis or LACBED beam. One plot at a time says it in its title, always.
     :type cShow: bool, optional
     :param kShow: draw the Kikuchi lines.
     :type kShow: bool, optional
@@ -766,12 +930,14 @@ def showDif(dpl=None,
     #always save to file on linux as it may just the commandline
     n = len(dpl.diffList)
 
+    labels, varying = _run_labels([c for c, _ in dpl.diffList])
+
     if _in_notebook():
         items = [(i, c, dp, mode, kShow, iShow) for i, (c, dp) in enumerate(dpl.diffList)]
-        _show_inline(TY_DIF, name, items, bSave, cShow, layout)
+        _show_inline(TY_DIF, name, items, bSave, cShow, layout, labels, varying)
         return
 
-    pl = NBPlot(TY_DIF, n, name, bSave, cShow, bClose, layout)
+    pl = NBPlot(TY_DIF, n, name, bSave, cShow, bClose, layout, labels, varying)
     for i, cdp in enumerate(dpl.diffList):
         c, dp = cdp  
         d = (i, c, dp, mode, kShow, iShow)
@@ -793,7 +959,10 @@ def showBloch(bimgs,
 
     :param bimgs: the images, with their controls.
     :type bimgs: :py:class:`BImgList <pyemaps.ddiffs.BlochImgs>`
-    :param cShow: write the non-default controls in the lower left corner of each plot.
+    :param cShow: show the controls: a panel beside the plots lists them all, with their
+        units, the ones changed from their defaults in bold (its button, or the i key, hides it),
+        and in a table, each plot's caption says what sets it apart in the run, such as its
+        thickness, zone axis or LACBED beam. One plot at a time says it in its title, always.
     :type cShow: bool, optional
     :param bColor: use a color map instead of grayscale.
     :type bColor: bool, optional
@@ -828,12 +997,14 @@ def showBloch(bimgs,
 
     n = len(bimgs.blochList)
 
+    labels, varying = _run_labels([c for c, _ in bimgs.blochList], bimgs.beams)
+
     if _in_notebook():
         items = [(i, c, img, bColor) for i, (c, img) in enumerate(bimgs.blochList)]
-        _show_inline(TY_BLOCH, name, items, bSave, cShow, layout)
+        _show_inline(TY_BLOCH, name, items, bSave, cShow, layout, labels, varying)
         return
 
-    pl = NBPlot(TY_BLOCH, n, name, bSave, cShow, bClose, layout)
+    pl = NBPlot(TY_BLOCH, n, name, bSave, cShow, bClose, layout, labels, varying)
 
     for i, cimg in enumerate(bimgs.blochList):
         c, img = cimg  
@@ -863,7 +1034,10 @@ def showStereo(slist, name,
     :type slist: list of tuple
     :param name: the crystal name, used in the window title and in saved file names.
     :type name: str
-    :param cShow: write the non-default controls in the lower left corner of each plot.
+    :param cShow: show the controls: a panel beside the plots lists them all, with their
+        units, the ones changed from their defaults in bold (its button, or the i key, hides it),
+        and in a table, each plot's caption says what sets it apart in the run, such as its
+        thickness, zone axis or LACBED beam. One plot at a time says it in its title, always.
     :type cShow: bool, optional
     :param iShow: label the poles with their Miller indices.
     :type iShow: bool, optional
@@ -893,12 +1067,14 @@ def showStereo(slist, name,
     
     n = len(slist)
 
+    labels, varying = _run_labels([c for c, _ in slist])
+
     if _in_notebook():
         items = [(i, c, s, iShow, zLimit) for i, (c, s) in enumerate(slist)]
-        _show_inline(TY_STEREO, name, items, bSave, cShow, layout)
+        _show_inline(TY_STEREO, name, items, bSave, cShow, layout, labels, varying)
         return
     
-    pl = NBPlot(TY_STEREO, n, name, bSave, cShow, bClose, layout)
+    pl = NBPlot(TY_STEREO, n, name, bSave, cShow, bClose, layout, labels, varying)
     for i, ss in enumerate(slist):  
         c, s = ss
         d = (i, c, s, iShow, zLimit)

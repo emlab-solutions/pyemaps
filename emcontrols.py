@@ -459,6 +459,17 @@ class SIMControl:
         """Show the controls as ``print`` does: in the console, in Jupyter and in lists."""
         return str(self)
 
+    def _rows(self):
+        '''
+        The controls as the plot windows list them, labelled as ``print`` does: (label, value,
+        changed from its default) for each.
+        '''
+        rows = []
+        for k, (label, fmt) in SIMC_PRINT.items():
+            value = fmt(getattr(self, k))
+            rows.append((label, value, value != fmt(DEF_SIMC[k])))
+        return rows
+
     def plot_format(self):
         """
         Format the controls that aren't at their defaults, for the captions of the built-in
@@ -990,6 +1001,31 @@ class EMControl:
         return str(self)
 
     
+    def _rows(self):
+        '''
+        The controls as the plot windows list them, labelled as ``print`` does: (group, label,
+        value, changed from its default) for each, the group 'Microscope' or 'Simulation'.
+        '''
+        rows = []
+        for k in DEF_EMC:
+            if k in ('dsize', 'simc'):
+                continue
+            v = getattr(self, k)
+            if k == 'mode':
+                # the disk size applies only in CBED mode
+                modes = {1: 'Normal', 2: f'CBED, disk size {_num(self._dsize)}'}
+                value = modes.get(v, f'Unknown ({v})')
+                rows.append(('Microscope', 'Mode', value, value != modes[DEF_MODE]))
+            elif k == 'xaxis':
+                # (0, 0, 0) lets the simulation choose: not a change the person made
+                rows.append(('Microscope', 'Horizontal axis', f'({_indices(v)})', False))
+            else:
+                label, fmt = EMC_PRINT[k]
+                value = fmt(v)
+                rows.append(('Microscope', label, value, value != fmt(DEF_EMC[k]['defval'])))
+        rows += [('Simulation',) + row for row in self._simc._rows()]
+        return rows
+
     def _check_def(self, k) -> bool:
         '''internal - checking if the attribute k is at default value'''
         if k not in DEF_EMC or not hasattr(self, k):
