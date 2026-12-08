@@ -298,6 +298,15 @@ TITLE_WRAP_SIZE = 10
 TABLE_LABEL_FONTSIZE = 6
 LABEL_GAP = 1.5
 
+# Under a table whose plots leave indices out: a note saying so, and, in a plot window, that
+# pointing at a spot within HOVER_REACH points shows its index
+INDEX_NOTE = 'Some indices are left out where they would overlap or be cut off.'
+INDEX_HOVER = ' Point at a spot to see its index.'
+HOVER_REACH = 6
+
+# points between the image slider's ends and its label and number, clear of its knob
+SLIDER_GAP = 12
+
 
 def _run_labels(emcs, beams=None):
     '''
@@ -373,12 +382,18 @@ class DifPlotter:
         self.showItem(shown)
 
     def saveFigure(self, suffix=''):
-        '''Save the figure as it is, with *suffix* after its name, without the panel's button.'''
+        '''
+        Save the figure as it is, with *suffix* after its name, without the panel's button, and
+        without the note's hint to point at the spots.
+        '''
         if self.panel_button is not None:
             self.panel_button.ax.set_visible(False)
+        if self.index_note is not None:
+            self.index_note.set_text(INDEX_NOTE)
         try:
             self._saveFigure(suffix)
         finally:
+            self._showNote()
             if self.panel_button is not None:
                 self.panel_button.ax.set_visible(True)
                 self._fitTitle()        # clear of the button again
@@ -466,6 +481,14 @@ class DifPlotter:
         self.slider = Slider(self.fig.add_axes([0.25 * f, 0.025, 0.5 * f, 0.025]), 'image', 1,
                              self.count, valinit=1, valstep=1, valfmt='%d')
         self.slider.on_changed(lambda v: self.step(int(v) - 1))
+        # its label and number SLIDER_GAP points from its ends, where the knob stops, whatever
+        # the window's size
+        from matplotlib.transforms import offset_copy
+        ax = self.slider.ax
+        for text, x, gap in ((self.slider.label, 0.0, -SLIDER_GAP),
+                             (self.slider.valtext, 1.0, SLIDER_GAP)):
+            text.set_transform(offset_copy(ax.transAxes, fig=self.fig, x=gap, units='points'))
+            text.set_position((x, 0.5))
 
     def step(self, k):
         '''Show image *k* (from 0), if it has been received.'''
@@ -574,6 +597,7 @@ class DifPlotter:
             # the reflections nearest the centre first
             labels.sort(key=lambda t: np.hypot(*t.get_position()))
             _hide_crowded_labels(iax, labels)
+            self.noteHidden(iax, labels)
 
 
     def plotDDif(self):
@@ -734,6 +758,7 @@ class DifPlotter:
             self.slider.ax.set_position([0.25 * f, 0.025, 0.5 * f, 0.025])
         self.spaceRows()
         self._fitTitle()
+        self._showNote()
 
     def _relayout(self):
         '''The window's size changed, or the figure is saved at its design size.'''
@@ -741,6 +766,63 @@ class DifPlotter:
             self.drawPanel()
         else:
             self._fitTitle()
+
+    def noteHidden(self, ax, labels):
+        '''Record which of plot *ax*'s index *labels* are hidden, for the note and the tips.'''
+        self.hidden[ax] = [label for label in labels if not label.get_visible()]
+        self._showNote()
+
+    def _showNote(self):
+        '''
+        Under the plots, centred on them: a note that some indices are hidden, if any are, and,
+        in a plot window, that pointing at a spot shows its index (onHover).
+        '''
+        if not any(self.hidden.values()):
+            if self.index_note is not None:
+                self.index_note.remove()
+                self.index_note = None
+            return
+        words = INDEX_NOTE + (INDEX_HOVER if self.interactive else '')
+        shown = self.panel is not None and self.panel.get_visible()
+        x = (self.plots_width if shown else 1.0) / 2
+        y = 0.065 if self.slider is not None else 0.012
+        if self.index_note is None:
+            self.index_note = self.fig.text(x, y, words, ha='center', va='bottom',
+                                            fontsize=CAPTION_FONTSIZE, color='dimgrey')
+        else:
+            self.index_note.set_text(words)
+            self.index_note.set_position((x, y))
+
+    def onHover(self, event):
+        '''
+        The pointer moved: over a spot whose index is hidden, within HOVER_REACH points, show
+        the index above it, until the pointer leaves.
+        '''
+        found, ax = None, event.inaxes
+        if ax is not None and self.hidden.get(ax):
+            best = HOVER_REACH * self.fig.dpi / 72
+            for label in self.hidden[ax]:
+                x, y = ax.transData.transform(label.get_position())
+                d = np.hypot(x - event.x, y - event.y)
+                if d <= best:
+                    best, found = d, label
+        if found is self.tip_for:
+            return
+        if self.tip is not None:
+            try:
+                self.tip.remove()
+            except (ValueError, NotImplementedError):
+                pass        # its plot was cleared, and the tip with it
+            self.tip = None
+        self.tip_for = found
+        if found is not None:
+            self.tip = ax.annotate(found.get_text(), xy=found.get_position(),
+                                   xytext=(0, 4), textcoords='offset points',
+                                   ha='center', va='bottom', fontsize=9, color='red',
+                                   bbox=dict(boxstyle='round,pad=0.25', fc='white',
+                                             ec='0.6', alpha=0.95),
+                                   zorder=10, annotation_clip=False)
+        self.fig.canvas.draw_idle()
 
     def setTitle(self, title):
         '''The figure's title, fitted to the room above the plots (_fitTitle).'''
@@ -864,7 +946,9 @@ class DifPlotter:
         if in_table:
             # the lowest indices first, as {100}, {110} and {111}
             labels.sort(key=lambda pair: pair[0])
-            _hide_crowded_labels(iax, [label for _, label in labels])
+            labels = [label for _, label in labels]
+            _hide_crowded_labels(iax, labels)
+            self.noteHidden(iax, labels)
 
     def call_back(self):
         
@@ -960,6 +1044,10 @@ class DifPlotter:
         self.panel_button = None
         self.slider = None
         self.caption_lines = CAPTION_LINES
+        # each plot's hidden indices, the note under the table, and the tip shown on hover;
+        # interactive in a plot window, where pointing shows them
+        self.hidden, self.index_note, self.tip, self.tip_for = {}, None, None, None
+        self.interactive = False
         if not hasattr(self, 'labels'):
             self.labels, self.varying = [], []
         if cShow:
@@ -998,6 +1086,8 @@ class DifPlotter:
             fit_window(self.fig, height=height, keep_layout=False)
             self.spaceRows()
             self.fig.canvas.mpl_connect('key_press_event', self.onKey)
+            self.interactive = True
+            self.fig.canvas.mpl_connect('motion_notify_event', self.onHover)
             self.addPanelButton()
 
         if type == 1:
