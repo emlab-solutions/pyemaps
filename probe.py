@@ -1466,7 +1466,7 @@ class Probe:
         if new:
             fig, ax = plt.subplots(figsize=(6, 6))
             from .display import fit_window
-            fit_window(fig)
+            fit_window(fig, title='pyEMAPS - Probe and Images')
         cmap = {'ctf': 'RdBu_r', 'phase': 'twilight_shifted'}.get(kind, 'gray')
         opts = {'vmin': -1, 'vmax': 1} if kind == 'ctf' else {}
         if kind == 'phase':

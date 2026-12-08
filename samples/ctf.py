@@ -93,7 +93,8 @@ def main():
     ax.legend(fontsize=8)
 
     fig.tight_layout()
-    fit_window(fig)     # the window sized from the screen and centred on it
+    # the window sized from the screen and centred on it, with the pyEMAPS icon
+    fit_window(fig, title='pyEMAPS - Contrast Transfer Function')
     plt.show()
 
 

@@ -134,11 +134,38 @@ def set_window_size(height=DEFAULT_WINDOW_HEIGHT):
     _window_height = height
 
 
-def fit_window(fig, aspect=None, height=None):
+# The pyEMAPS icon for the plot windows, in place of matplotlib's: .ico on Windows, where it is
+# also the taskbar's, and .png elsewhere
+ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icons')
+
+
+def _brand_window(manager, window, title=None):
+    '''Give a Tk plot window the pyEMAPS icon and *title*, or "pyEMAPS" for "Figure 1".'''
+    import re
+    if title is None:
+        current = manager.get_window_title() if hasattr(manager, 'get_window_title') else ''
+        title = 'pyEMAPS' if re.fullmatch(r'Figure \d+', current or '') else None
+    if title:
+        manager.set_window_title(title)
+    try:
+        ico = os.path.join(ICON_DIR, 'pyemaps.ico')
+        png = os.path.join(ICON_DIR, 'pyemaps.png')
+        if sys.platform == 'win32' and os.path.isfile(ico):
+            window.iconbitmap(ico)
+        elif os.path.isfile(png):
+            import tkinter as tk
+            # kept with the window: Tk shows the image only while Python holds it
+            window._pyemaps_icon = tk.PhotoImage(master=window, file=png)
+            window.iconphoto(False, window._pyemaps_icon)
+    except Exception:
+        pass        # the window keeps matplotlib's icon
+
+
+def fit_window(fig, aspect=None, height=None, title=None):
     '''
     Open a matplotlib figure's window as pyEMAPS opens its own: sized from the screen,
-    :py:func:`set_window_size`'s share of its height (80% by default), and centred on it.
-    Call it on a figure you made yourself, before ``plt.show()``:
+    :py:func:`set_window_size`'s share of its height (80% by default), centred on it, with the
+    pyEMAPS icon and a title. Call it on a figure you made yourself, before ``plt.show()``:
 
     .. code-block:: python
 
@@ -147,7 +174,7 @@ def fit_window(fig, aspect=None, height=None):
 
         fig, axes = plt.subplots(2, 3, figsize=(15, 10))
         ...                     # draw in axes
-        fit_window(fig)
+        fit_window(fig, title='pyEMAPS - My Plots')
         plt.show()
 
     The figure keeps its contents, redrawn at the new size, and its shape unless *aspect* is
@@ -160,11 +187,15 @@ def fit_window(fig, aspect=None, height=None):
     :type aspect: float, optional
     :param height: the share of the screen's height. Defaults to :py:func:`set_window_size`'s.
     :type height: float, optional
+    :param title: the window's title. By default a title set already is kept, and matplotlib's
+        "Figure 1" becomes "pyEMAPS".
+    :type title: str, optional
     '''
     manager = fig.canvas.manager
     window = getattr(manager, 'window', None)
     if window is None or not hasattr(window, 'winfo_screenheight'):
         return
+    _brand_window(manager, window, title)
     height = _window_height if height is None else height
     if aspect is None:
         aspect = fig.get_figwidth() / fig.get_figheight()
@@ -806,13 +837,13 @@ class DifPlotter:
             self.addPanelButton()
 
         if type == 1:
-            pyemaps_title = 'PYEMAPS - Kinematic Diffraction' 
+            pyemaps_title = 'pyEMAPS - Kinematic Diffraction' 
 
         elif type == 2:
-            pyemaps_title = 'PYEMAPS - Dynamic Diffraction'
+            pyemaps_title = 'pyEMAPS - Dynamic Diffraction'
 
         else:
-            pyemaps_title = 'PYEMAPS -Stereodiagram'
+            pyemaps_title = 'pyEMAPS - Stereodiagram'
 
         if hasDisplay:
             # canvas.set_window_title was removed in matplotlib 3.6
@@ -1225,7 +1256,7 @@ def displayXImage(img,
         clrs = ["#2973A5", "cyan", "limegreen", "yellow", "red"]
         qedDPI = 600
         gclrs=plt.get_cmap('gray')
-        STEM4D_TITLE = 'pyEMAPS 4DSTEM'
+        STEM4D_TITLE = 'pyEMAPS - 4D-STEM'
 
         nr,nc = fsize
 

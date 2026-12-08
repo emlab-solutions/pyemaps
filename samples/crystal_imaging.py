@@ -99,7 +99,8 @@ def main():
 
     fig.suptitle('Silicon [110]: the dumbbells, 1.36 Å apart, 200 kV')
     fig.tight_layout()
-    fit_window(fig)     # the window sized from the screen and centred on it
+    # the window sized from the screen and centred on it, with the pyEMAPS icon
+    fit_window(fig, title='pyEMAPS - Crystal Imaging')
     plt.show()
 
 

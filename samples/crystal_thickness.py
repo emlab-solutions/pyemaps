@@ -81,7 +81,8 @@ def main():
 
     fig.suptitle('Silicon [110] at 200 kV, by the multislice method')
     fig.tight_layout()
-    fit_window(fig)     # the window sized from the screen and centred on it
+    # the window sized from the screen and centred on it, with the pyEMAPS icon
+    fit_window(fig, title='pyEMAPS - Multislice')
     plt.show()
 
 

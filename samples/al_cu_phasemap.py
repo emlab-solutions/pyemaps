@@ -139,7 +139,8 @@ def show(pm, truth):
         a.set_xticks([])
         a.set_yticks([])
     fig.tight_layout()
-    fit_window(fig)     # the window sized from the screen and centred on it
+    # the window sized from the screen and centred on it, with the pyEMAPS icon
+    fit_window(fig, title='pyEMAPS - Phase Map')
     plt.show()
     names = np.array(pm.names)
     decided = pm.decided()

@@ -181,7 +181,8 @@ def show(m, truth):
         else:
             a.axis('off')
     fig.tight_layout()
-    fit_window(fig)     # the window sized from the screen and centred on it
+    # the window sized from the screen and centred on it, with the pyEMAPS icon
+    fit_window(fig, title='pyEMAPS - Orientation Map')
     plt.show()
 
     ok = ~np.isnan(err)
