@@ -1,6 +1,39 @@
 Release Notes
 =============
 
+Version 2.14.0 Stable
+---------------------
+
+12-09-2026
+~~~~~~~~~~
+
+New
+~~~
+
+- Plot windows fit the screen. Every pyEMAPS window opens at 80% of the screen's height, keeping its shape, centred, with the pyEMAPS icon and a title that says what it shows, such as "pyEMAPS - Dynamic Diffraction". :py:func:`~pyemaps.display.set_window_size` changes the share. :py:func:`~pyemaps.display.fit_window` does the same for your own matplotlib figures; a figure larger than its window is shown smaller, as it's laid out, so its text doesn't overlap or get cut off.
+- One image at a time: :py:func:`~pyemaps.display.showDif`, :py:func:`~pyemaps.display.showBloch` and :py:func:`~pyemaps.display.showStereo` keep every image of a run in one window. The left and right arrow keys, or a slider under the plot, step through them. Before, the images played through once and only the last stayed on screen. With *bSave*, each image is saved as its own numbered file.
+- A controls panel beside the plots lists every microscope and simulation control, with its unit, and shows the ones changed from their defaults in bold. The **i** key, or the "Hide controls" button at the window's top right, hides or shows it. In a table, the panel shows the controls the plots share, and each plot's caption says what sets it apart; a table's title names what its plots vary, such as "Silicon · tilt (x, y) series".
+- Plot titles say what each image is, for example "Silicon · beam (2 0 0) (4 of 21)" for a LACBED image. LACBED images carry their beam's Miller indices in :py:attr:`~pyemaps.ddiffs.BlochImgs.beams`.
+- A window that closes by itself (*bClose*) says "Click to keep this window open". A click, an arrow key or the slider keeps it open, on the image chosen, until you close it. That includes :py:func:`~pyemaps.display.plot2Powder`.
+- In tables, Miller indices that would overlap or be cut off are left out, and a note says so. Point at a spot to see its index.
+- :py:func:`~pyemaps.fileutils.sample_data` finds the 4D-STEM sample's image, *adftest900.im3* (472 MB, on Zenodo), and asks before downloading it, once, into :py:func:`~pyemaps.fileutils.sample_data_folder`. The *adf.py* sample and the *adf.ipynb* notebook share that copy. Before, *adf.py* failed without saying how to get the image, and the notebook downloaded its own copy without asking.
+
+Changes
+~~~~~~~
+
+- **The samples are in a folder for each feature**: *kinematic*, *dynamic*, *stereo*, *crystal*, *imaging* and *stem4d*, each with the data files its samples read, and a *README.md* lists them. Their module paths change with them, so scripts and notebooks that import a sample need the new path, for example ``from pyemaps.samples.dynamic.si_bloch import generate_bloch_images`` instead of ``from pyemaps.samples.si_bloch import ...``. ``pyemaps -s`` is unchanged. See :doc:`examples`.
+- ``pyemaps -cp`` copies the samples into the same folders. It asks before replacing a file you have changed (yes by default), and says how to run a sample.
+- *si_dif.py* and *si_bloch.py* say what each window shows before it opens.
+- pyEMAPS' warnings have their own category, ``pyemaps.PyemapsWarning``, a kind of ``UserWarning``. They print as ``User Warning: <message>``, without the file name and source line inside pyEMAPS that Python added. Filters on ``UserWarning`` still catch them.
+- Without an NVIDIA driver, the GPU's status reads "no NVIDIA GPU and no GPU acceleration". The GPU samples say where each run ran, and why when it wasn't the GPU.
+
+Fixes
+~~~~~
+
+- With emaps 2.11.0, the time a Bloch run will take is estimated from a sampling point solved the way the images solve theirs: alone on one thread, and, when the decision depends on it, one copy on each thread at once. Before, one point solved on all threads was scaled by a fixed factor, which on a 24-thread desktop made the estimate 2 to 5 times too long. That decides when ``device='auto'`` uses the GPU and when the long-run warning appears; a warning the estimate already settles gives a range, such as "1 to 5 minutes". With an earlier emaps, the estimate keeps the fastest of up to three timings of the old kind.
+
+- Requires ``emaps >= 2.11.0``.
+
 Version 2.13.1 Stable
 ---------------------
 
