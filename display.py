@@ -1672,7 +1672,8 @@ def plot2Powder(pw1, pw2, bClose=True, titles=('', ''), ylabels=('Intensity', 'I
     :type pw1: numpy.ndarray
     :param pw2: the lower profile, in the same form.
     :type pw2: numpy.ndarray
-    :param bClose: close the plot after about 3 seconds. Otherwise the plot doesn't block, and
+    :param bClose: close the plot after about 3 seconds, unless it's clicked: a click or a key
+        in the window keeps it open until it's closed. Otherwise the plot doesn't block, and
         stays open until the program ends. In a Jupyter notebook, the plot is drawn in the
         notebook, and *bClose* doesn't apply.
     :type bClose: bool, optional
@@ -1716,5 +1717,24 @@ def plot2Powder(pw1, pw2, bClose=True, titles=('', ''), ylabels=('Intensity', 'I
 
     plt.show(block=False)
     if bClose:
-       plt.pause(3)
-       plt.close() 
+        # As the diffraction windows: a click or a key in the window keeps it open, until the
+        # person closes it; otherwise it closes after CLOSE_DELAY seconds. The hint is added
+        # after the figure is first shown, so a copy saved then leaves it out.
+        hint = fig.text(0.99, 0.012, HOLD_HINT, ha='right', va='bottom',
+                        fontsize=CAPTION_FONTSIZE, color='dimgrey')
+        held = []
+
+        def hold(event):
+            if not held:
+                held.append(True)
+                hint.set_text(HELD_HINT)
+                fig.canvas.draw_idle()
+
+        for name in ('button_press_event', 'key_press_event'):
+            fig.canvas.mpl_connect(name, hold)
+        fig.canvas.draw_idle()
+        plt.pause(CLOSE_DELAY)
+        if held:
+            plt.show()      # until the person closes it
+        else:
+            plt.close(fig)
