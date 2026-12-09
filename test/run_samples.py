@@ -27,7 +27,7 @@ def compare_samples_baseline(feature):
                 bdata = pickle.load(f)
         
     if feature == "diff":
-       from pyemaps.samples.si_dif import generate_kinematic_patterns, CONTROLS
+       from pyemaps.samples.kinematic.si_dif import generate_kinematic_patterns, CONTROLS
        for k in CONTROLS:
               dpl = generate_kinematic_patterns(k, mode=2)
               if not (k, dpl) in bdata:
@@ -37,7 +37,7 @@ def compare_samples_baseline(feature):
 
        
     if feature == 'bloch':
-       from pyemaps.samples.si_bloch import generate_bloch_images, CONTROLS
+       from pyemaps.samples.dynamic.si_bloch import generate_bloch_images, CONTROLS
     
        for k in CONTROLS:
             imgs = generate_bloch_images(k)
@@ -47,7 +47,7 @@ def compare_samples_baseline(feature):
        print(f'++++++Baseline match SUCCEEDED for dynamic diffraction sample test.')
 
     if feature == 'lacbed':
-        from pyemaps.samples.si_lacbed import generate_lacbed_images
+        from pyemaps.samples.dynamic.si_lacbed import generate_lacbed_images
         imgs = generate_lacbed_images()
         if imgs != bdata:
             report_failure(f'--------Baseline match FAILED  for LACBED sample test.')
@@ -55,7 +55,7 @@ def compare_samples_baseline(feature):
         print(f'++++++Baseline match SUCCEEDED for LACBED sample test.')
 
     if feature == 'stereo':
-        from pyemaps.samples.si_stereo import generate_stereodiagrams
+        from pyemaps.samples.stereo.si_stereo import generate_stereodiagrams
         stereo = generate_stereodiagrams('tilt')
         if stereo != bdata:
              report_failure(f'--------Baseline match FAILED for Stereogram sample test.')
@@ -63,7 +63,7 @@ def compare_samples_baseline(feature):
         print(f'++++++Baseline match SUCCEEDED for Stereogram sample test.')
 
     if feature == 'csf':
-        from pyemaps.samples.si_csf import generate_structure_factors
+        from pyemaps.samples.crystal.si_csf import generate_structure_factors
         csf = generate_structure_factors(verbose=False)[(4, 0)]
         if csf != bdata:
              report_failure(f'--------Baseline match FAILED for Crystal Structure Factor sample test.')
@@ -71,7 +71,7 @@ def compare_samples_baseline(feature):
         print(f'++++++Baseline match SUCCEEDED for Crystal Structure Factor sample test.')
 
     if feature == 'mxtal':
-        from pyemaps.samples.si_constructor import build_supercell
+        from pyemaps.samples.crystal.si_constructor import build_supercell
         mx = build_supercell(verbose=False, save=False)
         if mx != bdata:
              report_failure(f'--------Baseline match FAILED for Crystal Structure Calculation sample test.')
@@ -79,7 +79,7 @@ def compare_samples_baseline(feature):
         print(f'++++++Baseline match SUCCEEDED for Crystal Structure Calculation sample test.')
     
     if feature == 'scm':
-        from pyemaps.samples.si_scm import all_scattering_matrices
+        from pyemaps.samples.dynamic.si_scm import all_scattering_matrices
         SCM_TOLERANCE= 1.0e-04
         scm = all_scattering_matrices()
         failures_before = failure_count()
@@ -206,7 +206,7 @@ def compare_samples_baseline(feature):
             print(f'++++++Baseline match SUCCEEDED for Scattering matrix sample test.')
 
     if feature == 'powder':
-        from pyemaps.samples.powder import generate_powder_profiles
+        from pyemaps.samples.kinematic.powder import generate_powder_profiles
         
         dl = generate_powder_profiles(verbose=False)
         sil, dil = dl
@@ -218,7 +218,7 @@ def compare_samples_baseline(feature):
         print(f'++++++Baseline match SUCCEEDED for Powder diffraction sample test.')   
 
     # if feature == 'dpgen':    TODO later
-    #     from pyemaps.samples.al_dpgen import generate_database
+    #     from pyemaps.samples.stem4d.al_dpgen import generate_database
     #     import filecmp
 
     #     fn = generate_database()
@@ -240,46 +240,46 @@ def gen_samples_baseline(feature):
     dl=[]
     try:
         if feature == "diff":
-            from pyemaps.samples.si_dif import generate_kinematic_patterns, CONTROLS
+            from pyemaps.samples.kinematic.si_dif import generate_kinematic_patterns, CONTROLS
             
             for k in CONTROLS:
                 dpl = generate_kinematic_patterns(k, mode=2)
                 dl.append((k, dpl))
                 
         if feature == 'bloch':
-            from pyemaps.samples.si_bloch import generate_bloch_images, CONTROLS
+            from pyemaps.samples.dynamic.si_bloch import generate_bloch_images, CONTROLS
             
             for k in CONTROLS:
                 imgs = generate_bloch_images(k)
                 dl.append((k, imgs))
 
         if feature == 'lacbed':
-            from pyemaps.samples.si_lacbed import generate_lacbed_images
+            from pyemaps.samples.dynamic.si_lacbed import generate_lacbed_images
             imgs = generate_lacbed_images()
             dl=imgs
 
         if feature == 'stereo':
-            from pyemaps.samples.si_stereo import generate_stereodiagrams
+            from pyemaps.samples.stereo.si_stereo import generate_stereodiagrams
             dl = generate_stereodiagrams('tilt')
 
         if feature == 'csf':
-            from pyemaps.samples.si_csf import generate_structure_factors
+            from pyemaps.samples.crystal.si_csf import generate_structure_factors
             dl = generate_structure_factors(verbose=False)[(4, 0)]
 
         if feature == 'mxtal':
-            from pyemaps.samples.si_constructor import build_supercell
+            from pyemaps.samples.crystal.si_constructor import build_supercell
             dl = build_supercell(verbose=False, save=False)
         
         if feature == 'scm':
-            from pyemaps.samples.si_scm import all_scattering_matrices
+            from pyemaps.samples.dynamic.si_scm import all_scattering_matrices
             dl = all_scattering_matrices()
 
         if feature == 'powder':
-            from pyemaps.samples.powder import generate_powder_profiles
+            from pyemaps.samples.kinematic.powder import generate_powder_profiles
             dl = generate_powder_profiles(verbose=False)
 
         # if feature == 'dpgen':  -----TODO, later
-        #     from pyemaps.samples.al_dpgen import generate_database
+        #     from pyemaps.samples.stem4d.al_dpgen import generate_database
         #     fn = generate_database()
         #     if fn is None:
         #         print(f'++++++Failed to generate diffraction database.+++++')
@@ -299,17 +299,17 @@ def gen_samples_baseline(feature):
 
 def run_sample_gui(feature = "diff"):
     if feature == "diff":
-        import pyemaps.samples.si_dif as diff
+        import pyemaps.samples.kinematic.si_dif as diff
         diff.main()
             
     if feature == 'bloch':
-        import pyemaps.samples.si_bloch as bloch
+        import pyemaps.samples.dynamic.si_bloch as bloch
         bloch.main()
 
     if feature == 'lacbed':
         # Like si_lacbed.main(), but also save the images as PNGs: LACBED gives one
         # image per diffracted beam, each saved as its own numbered file.
-        from pyemaps.samples.si_lacbed import generate_lacbed_images
+        from pyemaps.samples.dynamic.si_lacbed import generate_lacbed_images
         imgs = generate_lacbed_images(save=True)
         if imgs:
             showBloch(imgs, bSave=True, bClose=True)
@@ -317,22 +317,22 @@ def run_sample_gui(feature = "diff"):
     if feature == 'stereo':
         # Like si_stereo.main(), but also save the stereodiagrams as PNGs.
         from pyemaps import showStereo
-        from pyemaps.samples.si_stereo import generate_stereodiagrams
+        from pyemaps.samples.stereo.si_stereo import generate_stereodiagrams
         showStereo(generate_stereodiagrams('tilt'), name='Silicon', layout='table',
                    iShow=True, bSave=True, bClose=True, zLimit=1)
         showStereo(generate_stereodiagrams('zone'), name='Silicon',
                    iShow=True, bSave=True, bClose=True, zLimit=1)
 
     if feature == 'csf':
-        import pyemaps.samples.si_csf as csf
+        import pyemaps.samples.crystal.si_csf as csf
         csf.main()
 
     if feature == 'mxtal':
-        import pyemaps.samples.si_constructor as mxtal
+        import pyemaps.samples.crystal.si_constructor as mxtal
         mxtal.main()
     
     if feature == 'scm':
-        import pyemaps.samples.si_scm as scm 
+        import pyemaps.samples.dynamic.si_scm as scm 
         scm.main()
 
     if feature == 'powder':
@@ -341,7 +341,7 @@ def run_sample_gui(feature = "diff"):
         # so save each figure once.
         import matplotlib.pyplot as plt
         from pyemaps.fileutils import compose_ofn
-        import pyemaps.samples.powder as powder
+        import pyemaps.samples.kinematic.powder as powder
         show = plt.show
         saved = set()
         def save_then_show(*args, **kwargs):

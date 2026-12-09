@@ -93,14 +93,14 @@ def gen_samples_baseline(feature):
 
     dl=[]
     if feature == "diff":
-        from pyemaps.samples.si_dif import generate_difs
+        from pyemaps.samples.kinematic.si_dif import generate_difs
         em_keys = ['tilt', 'zone', 'defl', 'vt', 'cl']
         for k in em_keys:
             dpl = generate_difs(ckey=k, mode=2)
             dl.append((k, dpl))
             
     if feature == 'bloch':
-        from pyemaps.samples.si_bloch import generate_bloch_images
+        from pyemaps.samples.dynamic.si_bloch import generate_bloch_images
         em_keys = ['tilt', 'zone']
     
         for k in em_keys:
@@ -108,32 +108,32 @@ def gen_samples_baseline(feature):
             dl.append((k, imgs))
 
     if feature == 'lacbed':
-        from pyemaps.samples.si_lacbed import generate_lacbed_images
+        from pyemaps.samples.dynamic.si_lacbed import generate_lacbed_images
         imgs = generate_lacbed_images()
         dl=imgs
 
     if feature == 'stereo':
-        from pyemaps.samples.si_stereo import generate_stereo
+        from pyemaps.samples.stereo.si_stereo import generate_stereo
         dl = generate_stereo(ckey='tilt')
 
     if feature == 'csf':
-        from pyemaps.samples.si_csf import runCSFTests
+        from pyemaps.samples.crystal.si_csf import runCSFTests
         dl = runCSFTests(bPrint=False)
 
     if feature == 'mxtal':
-        from pyemaps.samples.si_constructor import test_mxtal
+        from pyemaps.samples.crystal.si_constructor import test_mxtal
         dl = test_mxtal(bPrint=False, bSave=False)
     
     if feature == 'scm':
-        from pyemaps.samples.si_scm import runSCMFullTests
+        from pyemaps.samples.dynamic.si_scm import runSCMFullTests
         dl = runSCMFullTests()
 
     if feature == 'powder':
-        from pyemaps.samples.powder import runPowderTests
+        from pyemaps.samples.kinematic.powder import runPowderTests
         dl = runPowderTests(bPrint=False)
 
     # if feature == 'dpgen':  -----TODO, later
-    #     from pyemaps.samples.al_dpgen import al_dpdb
+    #     from pyemaps.samples.stem4d.al_dpgen import al_dpdb
     #     fn = al_dpdb()
     #     if fn is None:
     #         print(f'++++++Failed to generate diffraction database.+++++')

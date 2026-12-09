@@ -34,6 +34,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT_DIR = os.path.normpath(os.path.join(HERE, '..', 'source', '_static', 'images', 'cards'))
 IMAGES = os.path.normpath(os.path.join(HERE, '..', 'source', '_static', 'images'))
 SAMPLES = os.path.normpath(os.path.join(HERE, '..', '..', 'samples'))
+# the samples' folders: the GPU samples are in dynamic, the 4D-STEM ones in stem4d
+DYNAMIC = os.path.join(SAMPLES, 'dynamic')
+STEM4D = os.path.join(SAMPLES, 'stem4d')
+IMAGING = os.path.join(SAMPLES, 'imaging')
 
 SIZE = (560, 340)       # the cards' header shape, at twice its pixels
 DPI = 100
@@ -126,7 +130,7 @@ def _gpu_sample(module, index=0):
     """The *index*-th image of a GPU sample's Bloch run (sialona_gpu.py, paracetamol_gpu.py), made
     as the sample makes it: on the GPU if it can be used."""
     import importlib
-    sys.path.insert(0, SAMPLES)
+    sys.path.insert(0, DYNAMIC)
     images, _ = importlib.import_module(module).generate_bloch_images()
     return np.asarray(images.blochList[index][1])
 
@@ -248,7 +252,7 @@ def hrem(sizes):
 def multislice(sizes):
     """Silicon [110], 300 Å thick, by multislice: its CBED pattern."""
     from pyemaps import Crystal, Probe
-    si = Crystal.from_cif(os.path.join(SAMPLES, 'Si_COD_2102763.cif'))
+    si = Crystal.from_cif(os.path.join(IMAGING, 'Si_COD_2102763.cif'))
     a = float(si.cell.a)
     probe = Probe(kv=200, aperture=3.0, cs=1.2, defocus=0.0, size=24 * a, sampling=1024)
     pattern = probe.crystal_ronchigram(si, zone=(1, 1, 0), thickness=300, fit=True)
@@ -260,7 +264,7 @@ def multislice(sizes):
 def al_ediom(sizes):
     """The sample image al.img: an experimental Aluminium diffraction pattern."""
     from pyemaps import read_image
-    image = np.asarray(read_image(os.path.join(SAMPLES, 'al.img')).data, dtype=float)
+    image = np.asarray(read_image(os.path.join(STEM4D, 'al.img')).data, dtype=float)
     image = image.reshape(image.shape[-2:]) if image.ndim > 2 else image
     image = np.log1p(image - image.min())
     for size, name in sizes:
@@ -271,7 +275,7 @@ def al_ediom(sizes):
 def _quiet_sample(module):
     """Import a 4D-STEM sample with its plot turned off."""
     import importlib
-    sys.path.insert(0, SAMPLES)
+    sys.path.insert(0, STEM4D)
     mod = importlib.import_module(module)
     mod.show = lambda *a, **k: None
     return mod

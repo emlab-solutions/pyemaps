@@ -24,7 +24,7 @@ What it checks:
   (pyemaps.tiffreader, in the file's data type) and read_image (int16 or float32).
 - Files to refuse (RGB, palette, 1-bit, JPEG, Zstandard, complex, mixed sizes), a truncated
   file and a file that isn't a TIFF: each a ValueError that says what's wrong.
-- pyEMAPS' small-header files (.im3, .img) and samples/al.img read back exactly.
+- pyEMAPS' small-header files (.im3, .img) and samples/stem4d/al.img read back exactly.
 - binning, scan_roi (only those pages are read), scan_shape, and the files are closed after
   reading.
 - DigitalMicrograph files in dmdata/ (see dmdata/make_fixtures.py): DM3 and DM4, 8 data
@@ -261,10 +261,10 @@ def c_im3(tmp):
     assert img.scan_shape == () and img.npatterns == 1 and np.array_equal(img.data[0], single)
 
 
-@check('samples/al.img reads as the backend file layout, and like al.tif')
+@check('samples/stem4d/al.img reads as the backend file layout, and like al.tif')
 def c_alimg():
     from pyemaps import read_image
-    al = HERE.parent / 'samples' / 'al.img'
+    al = HERE.parent / 'samples' / 'stem4d' / 'al.img'
     img = read_image(al)
     ref = np.fromfile(al, dtype='<f4', offset=8).reshape(200, 200)
     assert img.pattern_shape == (200, 200) and np.array_equal(img.data[0], ref)

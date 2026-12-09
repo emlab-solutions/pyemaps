@@ -72,7 +72,7 @@ CASES = {
     # few beams, thick: the CPU solves it by the eigen solution
     'Silicon': dict(builtin='Silicon', omega=10, sampling=10, dsize=0.16,
                     sth=(1000, 10000, 1000)),
-    # LACBED, as samples/si_lacbed.py: one image per beam
+    # LACBED, as samples/dynamic/si_lacbed.py: one image per beam
     'Silicon LACBED': dict(builtin='Silicon', omega=10, sampling=10, dsize=0.5,
                            sth=(1000, 1000, 100), lacbed=True),
     # the Bloch stress test's run (stress/bloch/zone.py): about 700 strong beams

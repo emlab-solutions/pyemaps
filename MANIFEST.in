@@ -14,6 +14,11 @@ include cdata/*.xtl
 include icons/pyemaps.ico
 include icons/pyemaps.png
 include samples/*.py
-include samples/*.cif
-include samples/*.xtl
+include samples/*.md
+recursive-include samples/kinematic *.py
+recursive-include samples/dynamic *.py *.cif *.xtl
+recursive-include samples/stereo *.py
+recursive-include samples/crystal *.py
+recursive-include samples/stem4d *.py *.cif *.img mask.im3
+recursive-include samples/imaging *.py *.cif
 include notebooks/*.ipynb

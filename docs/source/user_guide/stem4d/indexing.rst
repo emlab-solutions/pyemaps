@@ -40,8 +40,9 @@ one, the outer reflections are missing from the database and tilted orientations
 
 Then load the experimental image and index it against the database. *indexImage* loads the
 database itself. *al.img* is a sample experimental image that ships with pyEMAPS:
-``pyemaps -cp samples`` copies it, with the sample scripts, into a *pyemaps_samples* folder in the
-current directory (see :doc:`../../examples`). Run the example from that folder. To read patterns
+``pyemaps -cp samples`` copies it, with the sample scripts, into the *stem4d* folder of a
+*pyemaps_samples* folder in the current directory (see :doc:`../../examples`). Run the example
+from that folder. To read patterns
 from TIFF, DigitalMicrograph, MRC, EMD and other files, see :doc:`data`.
 
 .. code-block:: python

@@ -61,28 +61,30 @@ extras_require = {
     'gpu': ['emaps[gpu] >= 2.9.0'],
 }
 
+# The samples' folders, by feature; si_pyemaps.py (pyemaps -s) and README.md are at the top
+SAMPLE_FOLDERS = ('', 'kinematic', 'dynamic', 'stereo', 'crystal', 'stem4d', 'imaging')
+
 def get_samples(sdn = 'samples'):
     '''
-    input: sdn = sample directory name under pyemaps
+    The samples to install, as data_files entries, one for each folder of SAMPLE_FOLDERS: its
+    scripts and the files they read, the crystal structures (.cif from the Crystallography Open
+    Database, .xtl in pyEMAPS' own format) and the images (.img, and mask.im3). Other .im3
+    files, such as the 472 MB adftest900.im3 that adf.py downloads, aren't installed.
     '''
 
     import os, glob
-    base_dir = os.path.realpath(__file__)
-    samples_base_dir = os.path.join(os.path.dirname(base_dir), sdn)
-    sbase_files = os.path.join(samples_base_dir, '*.py')
-    sfile_list = glob.glob(sbase_files)
-    # for full package only
-    # sfile_list.append('al_db.bin')
-    sfile_list.append('al.img')
-    sfile_list.append('mask.im3')
-    sfile_list.append('raw.img')
-    # crystal structures from the Crystallography Open Database, for the samples
-    sfile_list += glob.glob(os.path.join(samples_base_dir, '*.cif'))
-    # and crystal structures in pyEMAPS' own format (SiAlONa, for the GPU sample)
-    sfile_list += glob.glob(os.path.join(samples_base_dir, '*.xtl'))
-
-
-    return [os.path.join(sdn, os.path.basename(name)) for name in sfile_list]
+    here = os.path.dirname(os.path.realpath(__file__))
+    entries = []
+    for folder in SAMPLE_FOLDERS:
+        src = os.path.join(here, sdn, folder)
+        files = []
+        for pattern in ('*.py', '*.md', '*.cif', '*.xtl', '*.img', 'mask.im3'):
+            files += glob.glob(os.path.join(src, pattern))
+        rel = [os.path.join(sdn, folder, os.path.basename(f)) if folder else
+               os.path.join(sdn, os.path.basename(f)) for f in sorted(files)]
+        if rel:
+            entries.append(('/'.join(p for p in ('pyemaps', sdn, folder) if p), rel))
+    return entries
 
 def get_notebooks(sdn='notebooks'):
     '''
@@ -223,7 +225,7 @@ setup(name                              ="pyemaps",
                                             'COPYING',
                                             'license.txt',
                                             'license-exception.txt']),
-                                            ('pyemaps/samples', get_samples()),
+                                            *get_samples(),
                                             ('pyemaps/notebooks', get_notebooks()),
                                             ('pyemaps/cdata', get_cdata()),
                                             # the plot windows' icon (display.py)
