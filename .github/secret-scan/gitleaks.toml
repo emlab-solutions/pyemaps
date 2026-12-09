@@ -1,0 +1,8 @@
+# gitleaks configuration for the secret scan (.github/workflows/secret-scan.yml) and the
+# release scan (.github/secret-scan/scan_dist.py): gitleaks' own rules, unchanged. Known, dead
+# findings in old commits are listed in gitleaksignore, each with its reason, rather than
+# allowed here.
+title = "EMLab secret scan"
+
+[extend]
+useDefault = true

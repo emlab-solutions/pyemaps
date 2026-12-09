@@ -1,0 +1,9 @@
+# Known findings in old commits, for the secret scan (.github/workflows/secret-scan.yml).
+# Each is a credential that no longer works, listed by fingerprint (commit:file:rule:line),
+# never by value, under the reason it's dead. Only a manual full-history run reaches these
+# commits; pull requests and pushes scan only the commits they add. A new finding is never
+# added here unless the credential is first revoked or deleted at its provider.
+
+# LicenseSpring API key and shared key of a retired product, archived in LicenseSpring on 2026-12-09 (an archived product refuses every request).
+0f9d6da9ce687aadd897464acfdbdcfbc6e7fe37:__main__.py:generic-api-key:95
+0f9d6da9ce687aadd897464acfdbdcfbc6e7fe37:__main__.py:generic-api-key:96
