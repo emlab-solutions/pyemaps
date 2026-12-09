@@ -91,6 +91,24 @@ jobs:
             "| $($f.Name) | $($f.Length) | ``$h`` |" >> $env:GITHUB_STEP_SUMMARY
           }
 
+      # Every file in the wheel and sdist, before they're saved for publishing: gitleaks (MIT
+      # license, checked against its release's published SHA-256) in the text files, and file
+      # names that mark a secret, such as a license file. The log never shows a value.
+      - name: Scan the wheel and sdist for secrets
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'gitleaks.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'gitleaks'
+          Invoke-WebRequest -UseBasicParsing -OutFile $zip "https://github.com/gitleaks/gitleaks/releases/download/v$env:GITLEAKS_VERSION/gitleaks_$($env:GITLEAKS_VERSION)_windows_x64.zip"
+          if ((Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower() -ne $env:GITLEAKS_SHA256) {
+            Write-Error "the gitleaks download doesn't match its published SHA-256"; exit 1
+          }
+          Expand-Archive -Force $zip $dir
+          python .github\secret-scan\scan_dist.py --gitleaks (Join-Path $dir 'gitleaks.exe') --config .github\secret-scan\gitleaks.toml (Get-ChildItem dist).FullName
+          if ($LASTEXITCODE -ne 0) { Write-Error "the wheel or sdist holds secrets (see above)"; exit 1 }
+
       - uses: actions/upload-artifact@v7
         with:
           name: pyemaps-dist
