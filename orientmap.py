@@ -382,7 +382,7 @@ class OrientationMap:
                              ha='center', fontsize=9)
             kax.set_aspect('equal')
             kax.axis('off')
-            kax.set_title('Colour key')
+            kax.set_title('Colour key', pad=14)     # above the corner labels
         else:
             values = {'rindex': self.rindex, 'correlation': self.correlation,
                       'nindexed': self.nindexed, 'npeaks': self.npeaks, 'status': self.status}
@@ -394,6 +394,9 @@ class OrientationMap:
             ax.set_title(title or kind)
         ax.set_xlabel('scan column')
         ax.set_ylabel('scan row')
+        if show:
+            from .display import fit_window
+            fit_window(fig, title='pyEMAPS - Orientation Map')
         fig.tight_layout()
         if show:
             plt.show()

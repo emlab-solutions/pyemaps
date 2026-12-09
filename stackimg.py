@@ -34,7 +34,7 @@ import os
 import numpy as np
 
 
-from .errors import XDPImageError
+from .errors import XDPImageError, PyemapsWarning
 
 from .display import normalizeImage, displayXImage
 
@@ -89,7 +89,7 @@ def _warn_not_diffraction(img, path, reader):
         hint = ' The file holds no diffraction patterns.'
     msg = (f'{os.path.basename(path)}: the image read{label} is {what}, not diffraction '
            f'patterns, which indexing and orientation mapping need.{hint}')
-    warnings.warn(msg, UserWarning, stacklevel=3)
+    warnings.warn(msg, PyemapsWarning, stacklevel=3)
     return msg
 
 
@@ -221,7 +221,7 @@ def _check_reach(dpdbfn, cc, img_center, dim, rmax):
            f'constant {cc:g}). Peaks further out can\'t be indexed, so tilted orientations index '
            f'worse. Generate the database with gmax {need:.1f} or more: '
            f'Crystal.generateDPDB(emc=EMC(simc=SIMC(gmax=...))).')
-    warnings.warn(msg, UserWarning, stacklevel=3)
+    warnings.warn(msg, PyemapsWarning, stacklevel=3)
     return msg
 
 
@@ -731,6 +731,11 @@ class StackImage():
                     print(f'Python ----Failed to get diffraction patterns for the experimental image')
                     return ret
                 
+            if not title:
+                # the image's file, as its title, and whether its peaks are drawn
+                fname = getattr(self, '_fname', None)
+                name = os.path.basename(fname) if fname else 'Experimental image'
+                title = f'{name}, indexed peaks' if peakDP else name
             displayXImage(yi,
                           fsize=(xnr, xnc),  
                           iShow = iShow, 
@@ -790,7 +795,7 @@ class StackImage():
             print(f'Python ----Failed to get fit image')
             return ret
             
-        displayXImage(fimg.reshape(nr, nc), fsize=(nr, nc))
+        displayXImage(fimg.reshape(nr, nc), fsize=(nr, nc), suptitle='Peak Search Fit')
         return 0 
     
     @staticmethod

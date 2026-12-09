@@ -88,9 +88,10 @@ def main():
         sys.exit(1)
 
     where = f'the GPU ({images.gpu_name})' if images.device == 'gpu' else 'the CPU'
-    print(f'Paracetamol form II [001]: made on {where} in {seconds:.1f} s.')
-    if images.device_note:
-        print(images.device_note)
+    print(f'Paracetamol form II [001]: run on {where} in {seconds:.1f} s.')
+    note = images.device_note       # why the CPU ran them, if it did
+    if note:
+        print(note[0].upper() + note[1:] + '.')
 
     showBloch(images, bClose=True)
 

@@ -30,7 +30,7 @@ Run it with:
 import matplotlib.pyplot as plt
 import numpy as np
 
-from pyemaps import Probe
+from pyemaps import Probe, fit_window
 
 # A 200 A map of 1024 x 1024 pixels: the CTF reaches 2.56 1/A from its center in steps of
 # 0.005 1/A, fine enough for the uncorrected lens's fast oscillations at high frequencies.
@@ -93,6 +93,8 @@ def main():
     ax.legend(fontsize=8)
 
     fig.tight_layout()
+    # the window sized from the screen and centred on it, with the pyEMAPS icon
+    fit_window(fig, title='pyEMAPS - Contrast Transfer Function')
     plt.show()
 
 

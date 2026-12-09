@@ -38,7 +38,7 @@ import os
 import matplotlib.pyplot as plt
 import numpy as np
 
-from pyemaps import Crystal, Probe
+from pyemaps import Crystal, Probe, fit_window
 
 # silicon from the Crystallography Open Database (https://www.crystallography.net, public
 # domain): COD 2102763, a = 5.42712 A, Uiso = 0.0072 A^2
@@ -81,6 +81,8 @@ def main():
 
     fig.suptitle('Silicon [110] at 200 kV, by the multislice method')
     fig.tight_layout()
+    # the window sized from the screen and centred on it, with the pyEMAPS icon
+    fit_window(fig, title='pyEMAPS - Multislice')
     plt.show()
 
 

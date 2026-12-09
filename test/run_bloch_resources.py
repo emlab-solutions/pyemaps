@@ -95,6 +95,10 @@ def c_formats():
     assert R.duration(1.2) == 'about 1 second'
     assert R.duration(30) == 'about 30 seconds' and R.duration(200) == 'about 3 minutes'
     assert R.duration(7200) == 'about 2.0 hours'
+    assert R.duration_range(20, 80) == '20 to 80 seconds', R.duration_range(20, 80)
+    assert R.duration_range(75, 300) == '1 to 5 minutes', R.duration_range(75, 300)
+    assert R.duration_range(1800, 7200) == '0.5 to 2.0 hours', R.duration_range(1800, 7200)
+    assert R.duration_range(0.01, 0.04) == 'about 1 second', R.duration_range(0.01, 0.04)
     assert R.beam_matrix_bytes(23219) == 8 * 23219 ** 2
     return 'sizes and durations, the beam matrix 8 bytes per pair of beams'
 

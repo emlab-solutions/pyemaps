@@ -185,6 +185,10 @@ class PhaseMap:
             ax.set_ylabel('scan row')
             fig.tight_layout()
         if show:
+            from .display import fit_window
+            fit_window(fig, title='pyEMAPS - Phase Map')
+            if kind not in _SCORES:
+                fig.tight_layout()    # again, at the window's size
             plt.show()
         return fig
 

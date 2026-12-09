@@ -40,7 +40,7 @@ import tempfile
 import numpy as np
 
 from pyemaps import (EMC, Crystal, StackImage, XDPImageError, write_im3,
-                     OrientationMap, OM_INDEXED)
+                     OrientationMap, OM_INDEXED, fit_window)
 
 # Aluminium from the Crystallography Open Database (https://www.crystallography.net, public
 # domain): COD 4004108, Didier et al. (2020), a = 4.0494 Å, B = 0.8 Å²
@@ -155,7 +155,8 @@ def show(m, truth):
         if m.status[r, c] == OM_INDEXED:
             err[r, c] = misorientation(m.orientation[r, c], truth[r, c])
 
-    fig, ax = plt.subplots(1, 5, figsize=(17, 3.8),
+    # constrained layout keeps the titles and the colour bars in the figure, at any size
+    fig, ax = plt.subplots(1, 5, figsize=(17, 3.8), layout='constrained',
                            gridspec_kw={'width_ratios': [3, 3, 1.6, 3.6, 3.6]})
     ax[0].imshow(truth_map(m, truth).ipf_colors(), interpolation='nearest')
     ax[0].set_title('True orientations')
@@ -167,7 +168,7 @@ def show(m, truth):
         ax[2].annotate(text, (x, y), textcoords='offset points', xytext=(0, 5),
                        ha='center', fontsize=8)
     ax[2].set_aspect('equal')
-    ax[2].set_title('Beam direction')
+    ax[2].set_title('Beam direction', pad=14)     # above the corner labels
     im = ax[3].imshow(err, interpolation='nearest', cmap='magma', vmin=0, vmax=2)
     fig.colorbar(im, ax=ax[3], label='degrees')
     ax[3].set_title('Mapped vs true')
@@ -180,7 +181,8 @@ def show(m, truth):
             a.set_yticks([])
         else:
             a.axis('off')
-    fig.tight_layout()
+    # the window sized from the screen and centred on it, with the pyEMAPS icon
+    fit_window(fig, title='pyEMAPS - Orientation Map')
     plt.show()
 
     ok = ~np.isnan(err)

@@ -128,6 +128,155 @@ def find_pyemaps_datahome(home_type='crystals'):
     else: 
         return pyemaps_home
 
+# Sample data too large for the package, kept on Zenodo: the file's name, then its URL, size in
+# bytes and MD5 checksum, as the Zenodo record gives them
+SAMPLE_DATA = {
+    'adftest900.im3': ('https://zenodo.org/records/14028793/files/adftest900.im3?download=1',
+                       471859208, '81d8f8cad15f7fb51c2845505e7209a7'),
+}
+
+
+def sample_data_folder():
+    """
+    Return the folder that pyEMAPS downloads sample data into (:py:func:`sample_data`): the
+    same folder wherever a sample or notebook runs from, and kept when pyEMAPS is upgraded.
+    It's the ``sample_data`` folder of the pyEMAPS data folder when ``PYEMAPS_DATA`` (or the
+    older ``PYEMAPS_CRYSTALS``) is set, and otherwise of your own pyEMAPS folder:
+    ``%LOCALAPPDATA%\\EMLabSolutionsInc\\pyEMAPS`` on Windows, ``~/.local/share/pyemaps``
+    elsewhere. The folder isn't created until something is downloaded into it.
+
+    :return: the folder's path.
+    :rtype: str
+    """
+    import sys
+
+    if os.environ.get('PYEMAPS_DATA') or os.environ.get('PYEMAPS_CRYSTALS'):
+        return os.path.join(find_datahome(), 'sample_data')
+    if sys.platform == 'win32' and os.environ.get('LOCALAPPDATA'):
+        base = os.path.join(os.environ['LOCALAPPDATA'], 'EMLabSolutionsInc', 'pyEMAPS')
+    else:
+        base = os.path.join(os.path.expanduser('~'), '.local', 'share', 'pyemaps')
+    return os.path.join(base, 'sample_data')
+
+
+def _interactive():
+    """Whether a question can be asked: in a terminal, or in a Jupyter notebook."""
+    import sys
+    if 'ipykernel' in sys.modules:
+        return True
+    return sys.stdin is not None and sys.stdin.isatty()
+
+
+def sample_data(name, download=None):
+    """
+    Return the path of a sample data file too large for the pyEMAPS package, which is kept on
+    Zenodo instead, such as ``adftest900.im3``, the 4D-STEM image of the ``adf.py`` sample and
+    the ``adf.ipynb`` notebook (472 MB). It is looked for among the samples, then in
+    :py:func:`sample_data_folder`, and then where earlier pyEMAPS versions saved it: the
+    pyEMAPS data folder and its ``sample_data`` folder. If it is in none of them, it can be
+    downloaded into :py:func:`sample_data_folder`, its size and checksum checked against the
+    Zenodo record, so that every sample and notebook finds it there afterwards.
+
+    .. code-block:: python
+
+        from pyemaps.fileutils import sample_data
+
+        path = sample_data('adftest900.im3', download=True)
+
+    :param name: the file's name.
+    :type name: str
+    :param download: ``True`` to download a missing file, ``False`` not to. By default, in a
+        terminal or a Jupyter notebook, it asks first; otherwise it doesn't download.
+    :type download: bool, optional
+    :return: the file's path.
+    :rtype: str
+    :raise ValueError: if *name* isn't one of the sample data files.
+    :raise FileNotFoundError: if the file is missing and isn't downloaded, or the download fails;
+        the message says where to download it from and where to save it.
+    """
+    import sys
+
+    if name not in SAMPLE_DATA:
+        raise ValueError(f'{name} is not a pyEMAPS sample data file; they are: '
+                         f'{", ".join(sorted(SAMPLE_DATA))}')
+    url, size, md5 = SAMPLE_DATA[name]
+    samples = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'samples')
+    folder = sample_data_folder()
+    # the samples' folders, whether the samples are in one folder or in a folder for each
+    # feature; then the download folder; then where earlier versions saved it (the adf.ipynb
+    # notebook in the data folder, adf.py in its sample_data folder)
+    data = find_datahome()
+    places = ([root for root, _, _ in os.walk(samples)] +
+              [folder, data, os.path.join(data, 'sample_data')])
+    for d in places:
+        path = os.path.join(d, name)
+        if os.path.isfile(path) and os.path.getsize(path) == size:
+            return path
+
+    target = os.path.join(folder, name)
+    mb = round(size / 1e6)
+    how = (f'{name} ({mb} MB) is not on this computer. Download it from Zenodo:\n'
+           f'    {url}\n'
+           f'and save it as\n'
+           f'    {target}\n'
+           f'or let pyEMAPS download it there:\n'
+           f'    python -c "from pyemaps.fileutils import sample_data; '
+           f'sample_data({name!r}, download=True)"')
+    if download is None:
+        download = False
+        if _interactive():
+            try:
+                answer = input(f'{name} ({mb} MB) is not on this computer. Download it from '
+                               f'Zenodo into {folder}? [y/N] ')
+            except Exception:
+                # nothing to read: Windows' NUL counts as a terminal, and a notebook run by
+                # nbclient (run_notebooks.py) has no stdin. No answer means no.
+                answer = ''
+                print()
+            download = answer.strip().lower() in ('y', 'yes')
+    if not download:
+        raise FileNotFoundError(how)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        _download(url, target, size, md5)
+    except Exception as e:
+        raise FileNotFoundError(f'The download failed: {e}\n\n{how}') from e
+    print(f'Saved {name} as {target}; the pyEMAPS samples and notebooks find it there.')
+    return target
+
+
+def _download(url, target, size, md5):
+    """Download *url* into *target*, showing progress, and check its *size* and *md5*."""
+    import hashlib
+    import urllib.request
+
+    part = target + '.part'
+    digest = hashlib.md5()
+    done, shown = 0, -1
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response, open(part, 'wb') as out:
+            while True:
+                chunk = response.read(1 << 20)
+                if not chunk:
+                    break
+                out.write(chunk)
+                digest.update(chunk)
+                done += len(chunk)
+                percent = 100 * done // size
+                if percent // 5 != shown:
+                    shown = percent // 5
+                    print(f'\rDownloading {os.path.basename(target)}: {percent}% '
+                          f'of {round(size / 1e6)} MB', end='', flush=True)
+        print()
+        if done != size or digest.hexdigest() != md5:
+            raise OSError(f'the file downloaded is not the one on Zenodo ({done:,} bytes, '
+                          f'checksum {digest.hexdigest()})')
+        os.replace(part, target)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+
+
 def compose_ofn(fn, name, ty='diffraction'):
     """
     Return the path of an output file.

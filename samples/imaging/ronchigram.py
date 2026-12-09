@@ -31,7 +31,7 @@ Run it with:
 """
 import matplotlib.pyplot as plt
 
-from pyemaps import Probe
+from pyemaps import Probe, fit_window
 
 # Residual aberrations, (amplitude, angle in degrees): a1, a2, b2 in nm; a3, a4, b4, d4, s3 in
 # um; a5 in mm.
@@ -76,6 +76,8 @@ def main():
         print(f'{name}: {probe}')
     fig.suptitle('Ronchigrams and aberration phase maps, 200 kV, 25 mrad aperture (yellow)')
     fig.tight_layout()
+    # the window sized from the screen and centred on it, with the pyEMAPS icon
+    fit_window(fig, title='pyEMAPS - Ronchigrams')
     plt.show()
 
 

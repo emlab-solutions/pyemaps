@@ -38,7 +38,7 @@ import tempfile
 
 import numpy as np
 
-from pyemaps import EMC, Crystal, StackImage, XDPImageError, write_im3
+from pyemaps import EMC, Crystal, StackImage, XDPImageError, fit_window, write_im3
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The phases' crystal structures, with their thermal factors: refined structures from the
@@ -123,7 +123,8 @@ def show(pm, truth):
     from matplotlib.colors import ListedColormap
     from pyemaps.phasemap import _PHASE_COLOURS
 
-    fig, ax = plt.subplots(1, 4, figsize=(17, 4.2))
+    # constrained layout keeps the titles and the colour bar in the figure, at any size
+    fig, ax = plt.subplots(1, 4, figsize=(17, 4.2), layout='constrained')
     ax[0].imshow(truth, cmap=ListedColormap(_PHASE_COLOURS[:len(PHASES)]),
                  interpolation='nearest')
     ax[0].set_title('True phases')
@@ -138,7 +139,8 @@ def show(pm, truth):
     for a in ax:
         a.set_xticks([])
         a.set_yticks([])
-    fig.tight_layout()
+    # the window sized from the screen and centred on it, with the pyEMAPS icon
+    fit_window(fig, title='pyEMAPS - Phase Map')
     plt.show()
     names = np.array(pm.names)
     decided = pm.decided()

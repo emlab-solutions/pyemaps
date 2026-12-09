@@ -21,6 +21,9 @@ shape, from a mask. This feature requires :ref:`License Activation`.
 The examples use *adftest900.im3*, a 4D-STEM test scan of 30 x 30 positions with 512 x 512
 pixel patterns, published by EMLab Solutions on
 `Zenodo <https://zenodo.org/records/14028793/files/adftest900.im3?download=1>`_ (472 MB).
+:py:func:`~pyemaps.fileutils.sample_data` finds it, or asks to download it once into
+:py:func:`~pyemaps.fileutils.sample_data_folder`, where the *adf.py* sample and the *adf.ipynb*
+notebook find it too, and returns its path.
 
 Find the direct beam
 --------------------

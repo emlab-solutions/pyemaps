@@ -307,13 +307,12 @@ def run_sample_gui(feature = "diff"):
         bloch.main()
 
     if feature == 'lacbed':
-        # Like si_lacbed.main(), but also save the images as a PNG. LACBED gives one
-        # image per diffracted beam, and the individual layout saves only the last
-        # one, so use the table layout to save all the beams in one image.
+        # Like si_lacbed.main(), but also save the images as PNGs: LACBED gives one
+        # image per diffracted beam, each saved as its own numbered file.
         from pyemaps.samples.dynamic.si_lacbed import generate_lacbed_images
         imgs = generate_lacbed_images(save=True)
         if imgs:
-            showBloch(imgs, layout='table', bSave=True, bClose=True)
+            showBloch(imgs, bSave=True, bClose=True)
 
     if feature == 'stereo':
         # Like si_stereo.main(), but also save the stereodiagrams as PNGs.

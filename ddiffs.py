@@ -104,9 +104,19 @@ class BlochImgs:
                 raise BlochListError('invalid data found in bloch imgage list')
 
         self._blochList = bl
+        self._beams = [None] * len(bl)
+
+    @property
+    def beams(self):
+        """
+        The Miller indices ``(h, k, l)`` of the diffracted beam each LACBED image shows, in the
+        order of :py:attr:`blochList`; ``None`` for an image that isn't one beam's, such as a
+        CBED image.
+        """
+        return list(self._beams)
 
     # Adding new diffraction patterns
-    def add(self, emc, b):
+    def add(self, emc, b, beam=None):
         """
         Add an image, with the controls it was simulated with.
 
@@ -114,6 +124,8 @@ class BlochImgs:
         :type emc: :py:class:`~pyemaps.emcontrols.EMControl`, required
         :param b: the image.
         :type b: 2-D numpy.ndarray, required
+        :param beam: for a LACBED image, the Miller indices of its diffracted beam.
+        :type beam: tuple of 3 int, optional
         :raise ~pyemaps.errors.BlochListError: if *emc* isn't an EMControl or *b* isn't a 2-D array.
         """
         if not isinstance(emc, EMC) or \
@@ -122,13 +134,17 @@ class BlochImgs:
             raise BlochListError('failed to add Bloch image object')
 
         self._blochList.append((emc, b))
+        self._beams.append(None if beam is None else tuple(int(i) for i in beam))
     
     def sort(self):
 
         """
         Sort the images by their controls.
         """
-        self._blochList.sort(key=lambda x: x[0])
+        # stable, as before; each image keeps its beam
+        order = sorted(range(len(self._blochList)), key=lambda i: self._blochList[i][0])
+        self._blochList = [self._blochList[i] for i in order]
+        self._beams = [self._beams[i] for i in order]
                 
     def __getitem__(self, key):
 
