@@ -1,6 +1,6 @@
-# The license check and its policy change only with the owner's approval: main's branch
-# protection requires a code owner's review, so a pull request that changes these files can't
-# be merged without it (admins excepted).
+# The license check, the secret scan and their policies change only with the owner's
+# approval: main's branch protection requires a code owner's review, so a pull request that
+# changes these files can't be merged without it (admins excepted).
 /.github/CODEOWNERS                   @sharonz2006
 /.github/license-check/               @sharonz2006
 /.github/workflows/license-check.yml  @sharonz2006
@@ -8,3 +8,5 @@
 /license.txt                          @sharonz2006
 /license-exception.txt                @sharonz2006
 /COPYING                              @sharonz2006
+/.github/secret-scan/                 @sharonz2006
+/.github/workflows/secret-scan.yml    @sharonz2006
