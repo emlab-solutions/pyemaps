@@ -26,6 +26,8 @@ from pyemaps import DEF_CBED_DSIZE, EMC, SIMC, BImgList, Crystal, showBloch
 
 # The microscope controls this sample varies: tilt and zone axis.
 CONTROLS = ('tilt', 'zone')
+# what each series varies, for the line printed before its window
+SERIES = {'tilt': 'tilt', 'zone': 'zone axis'}
 
 MAX_WORKERS = 4    # number of parallel processes
 
@@ -88,11 +90,15 @@ def generate_bloch_images(control='tilt', name='Silicon', disk_size=DEF_CBED_DSI
 
 
 def main():
+    print('Each window closes by itself a few seconds after its last image: '
+          'click in it to keep it open.')
+
     # The tilt and zone axis series, as tables, also saved as images.
     for control in CONTROLS:
         images = generate_bloch_images(control)
         if images is None:
             sys.exit(1)
+        print(f'Bloch images by {SERIES[control]}, as a table, also saved as an image')
         showBloch(images, layout='table', bSave=True, bClose=True)
 
     # The same series with randomized simulation controls, one image at a time.
@@ -100,6 +106,8 @@ def main():
         images = generate_bloch_images(control, random_sim=True)
         if images is None:
             sys.exit(1)
+        print(f'Bloch images by {SERIES[control]} again, one at a time, '
+              'with randomized simulation controls')
         showBloch(images, bClose=True)
 
 

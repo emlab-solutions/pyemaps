@@ -382,7 +382,7 @@ class OrientationMap:
                              ha='center', fontsize=9)
             kax.set_aspect('equal')
             kax.axis('off')
-            kax.set_title('Colour key')
+            kax.set_title('Colour key', pad=14)     # above the corner labels
         else:
             values = {'rindex': self.rindex, 'correlation': self.correlation,
                       'nindexed': self.nindexed, 'npeaks': self.npeaks, 'status': self.status}

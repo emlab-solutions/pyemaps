@@ -28,6 +28,9 @@ from pyemaps import (DEF_CBED_DSIZE, DEF_MODE, EMC, SIMC, Crystal, DPError, DPLi
 # The microscope controls this sample varies, by their EMC attribute names:
 # tilt, zone axis, deflection, high voltage and camera length.
 CONTROLS = ('tilt', 'zone', 'defl', 'vt', 'cl')
+# what each series varies, for the line printed before its window
+SERIES = {'tilt': 'tilt', 'zone': 'zone axis', 'defl': 'shift', 'vt': 'high voltage',
+          'cl': 'camera length'}
 
 MAX_WORKERS = 4    # number of parallel processes
 
@@ -94,17 +97,25 @@ def generate_kinematic_patterns(control='tilt', mode=DEF_MODE, name='Silicon',
 
 
 def main():
+    print('Each window closes by itself a few seconds after its last pattern: '
+          'click in it to keep it open.')
+
     # CBED patterns, without Kikuchi lines or Miller indices. The tilt and zone axis series
     # are shown as tables, and the zone axis table is also saved as an image.
     for control in CONTROLS:
         patterns = generate_kinematic_patterns(control, mode=2)
         layout = 'table' if control in ('tilt', 'zone') else 'individual'
+        print(f'CBED patterns by {SERIES[control]}, '
+              + ('as a table' if layout == 'table' else 'one at a time')
+              + (', also saved as an image' if control == 'zone' else ''))
         showDif(patterns, layout=layout, kShow=False, iShow=False,
                 bSave=(control == 'zone'), bClose=True)
 
     # Normal-mode patterns with randomized simulation controls.
     for control in CONTROLS:
         patterns = generate_kinematic_patterns(control, random_sim=True)
+        print(f'Normal-mode patterns by {SERIES[control]}, one at a time, '
+              'with randomized simulation controls')
         showDif(patterns, bClose=True)
 
 
