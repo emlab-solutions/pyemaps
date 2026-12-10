@@ -13,9 +13,10 @@ pyEMAPS measures the normalized variance of each pattern's intensity in rings ab
 
 the means taken over the pixels of the ring from radius *k* to *k* + *width*. The method is
 described in M. M. J. Treacy and J. M. Gibson, "Variable coherence microscopy: a rich source of
-structural information from disordered materials", Acta Crystallographica A 52 (1996) 212, and
-in P. M. Voyles and D. A. Muller, "Fluctuation microscopy in the STEM", Ultramicroscopy 93
-(2002) 147.
+structural information from disordered materials", Acta Crystallographica A 52 (1996) 212-220,
+`doi:10.1107/S0108767395012876 <https://doi.org/10.1107/S0108767395012876>`_, and in
+P. M. Voyles and D. A. Muller, "Fluctuation microscopy in the STEM", Ultramicroscopy 93 (2002)
+147-159, `doi:10.1016/S0304-3991(02)00155-9 <https://doi.org/10.1016/S0304-3991(02)00155-9>`_.
 
 The fluctuation spectrum
 ------------------------
