@@ -1,7 +1,7 @@
 Cepstral STEM
 =============
 
-Cepstral STEM is J. M. Zuo's 4D-STEM method for imaging lattice distortions and the fluctuating
+Cepstral STEM is a 4D-STEM method for imaging lattice distortions and the fluctuating
 part of the scattering potential, from the electron diffuse scattering in nanodiffraction
 patterns. It takes the cepstrum of every pattern of a scan: the Fourier transform of the
 pattern's logarithm, whose peaks sit at interatomic distances. Virtual detectors on the cepstra
