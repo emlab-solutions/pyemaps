@@ -226,7 +226,7 @@ Version 2.8.0 Stable
 New
 ~~~
 
-- :py:class:`~pyemaps.probe.Probe`: electron probes, Ronchigrams, contrast transfer functions and HREM images of a lens with aberrations, from J. M. Zuo's probe program, now part of emaps 2.5.0. Free, with no license needed. A probe holds the microscope settings: the high voltage, the aperture, the defocus, Cs, C5 and Cc, and the residual aberrations a corrector measures (a1 to a5, b2, b4, d4, s3). Its methods return NumPy arrays:
+- :py:class:`~pyemaps.probe.Probe`: electron probes, Ronchigrams, contrast transfer functions and HREM images of a lens with aberrations, computed in emaps 2.5.0. Free, with no license needed. A probe holds the microscope settings: the high voltage, the aperture, the defocus, Cs, C5 and Cc, and the residual aberrations a corrector measures (a1 to a5, b2, b4, d4, s3). Its methods return NumPy arrays:
 
   - :py:meth:`~pyemaps.probe.Probe.ronchigram`: the shadow image of the probe through a thin sample, which corrector alignment is done on;
   - :py:meth:`~pyemaps.probe.Probe.probe` and :py:meth:`~pyemaps.probe.Probe.diameter`: the probe's intensity and the diameter holding a given share of it;

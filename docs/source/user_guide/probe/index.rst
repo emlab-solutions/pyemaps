@@ -57,7 +57,7 @@ an advanced feature you can try free (see :doc:`../../free_and_licensed`).
 The notebook :doc:`probe.ipynb <../../notebooks/probe>`, the step-by-step guide to this section,
 explains the physics and runs each of these in turn, shown here with its plots and output.
 
-The calculations come from the probe program by J. M. Zuo, now part of emaps.
+The calculations are done in emaps.
 
 .. toctree::
    :hidden:
