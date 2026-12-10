@@ -937,6 +937,255 @@ def case_cepstrumlicense(tmp):
             print(f'RESULT FAIL the error does not mention the license: {e}')
 
 
+def centering_scan(rows=5, cols=6, h=128, w=136):
+    """A synthetic scan whose central beam drifts by a known sub-pixel amount: (patterns, true
+    beam (column, row) per pattern)."""
+    import numpy as np
+    rng = np.random.default_rng(7)
+    n = rows * cols
+    yy, xx = np.mgrid[0:h, 0:w]
+    true = np.column_stack([68 + rng.uniform(-4, 4, n), 64 + rng.uniform(-4, 4, n)])
+
+    def disk(c, r, rad, amp):
+        return amp * np.clip(rad + 0.5 - np.hypot(xx - c, yy - r), 0, 1)
+
+    pats = np.empty((n, h, w), np.float32)
+    for p in range(n):
+        c, r = true[p]
+        img = disk(c, r, 6, 1000) + 30 * np.exp(-((xx - c) ** 2 + (yy - r) ** 2) / 900)
+        for gc, gr in ((25, 0), (-25, 0), (0, 25), (0, -25), (25, 25)):
+            img += disk(c + gc, r + gr, 5, 200)
+        pats[p] = img + rng.normal(0, 3, img.shape)
+    return pats, true
+
+
+def numpy_beam_centers(pats, ccol, crow, rad, t, relative, rmax):
+    """The beam centers in numpy, step for step as emaps finds them."""
+    import numpy as np
+    out = np.full((len(pats), 2), np.nan)
+    cc, cr = np.meshgrid(np.arange(int(np.floor(ccol - rad)), int(np.ceil(ccol + rad)) + 1),
+                         np.arange(int(np.floor(crow - rad)), int(np.ceil(crow + rad)) + 1))
+    inside = (cc - ccol) ** 2 + (cr - crow) ** 2 < rad * rad
+    cc, cr = cc[inside], cr[inside]
+    for p, img in enumerate(pats):
+        v = img[cr, cc]
+        on = v > (t * v.max() if relative else t)
+        if not on.any():
+            continue
+
+        def centroid(x, y, near):
+            k = on & ((cc - x) ** 2 + (cr - y) ** 2 < rmax * rmax) if near else on
+            return (cc[k].mean(), cr[k].mean()) if k.any() else None
+
+        if rmax <= 0:
+            out[p] = centroid(0, 0, False)
+            continue
+        x, y, settled, found = ccol, crow, False, False
+        for _ in range(10):
+            nxt = centroid(x, y, True)
+            if nxt is None:
+                break
+            found = True
+            moved = abs(nxt[0] - x) + abs(nxt[1] - y)
+            x, y = nxt
+            if moved < 0.05:
+                settled = True
+                break
+        if settled:
+            out[p] = (x, y)
+        elif found:
+            out[p] = centroid(ccol, crow, True)
+    return out
+
+
+def numpy_shift(pats, shifts, subpixel):
+    """Each pattern moved by its (column, row) shift, wrapping around the edges."""
+    import numpy as np
+    out = np.empty(pats.shape, np.float64)
+    for p, img in enumerate(pats.astype(np.float64)):
+        sc, sr = shifts[p]
+        if np.isnan(sc):
+            out[p] = img
+        elif not subpixel:
+            # rounded half away from 0, as C's lround
+            ic, ir = (int(np.sign(v) * np.floor(abs(v) + 0.5)) for v in (sc, sr))
+            out[p] = np.roll(img, (ir, ic), (0, 1))
+        else:
+            ic, ir = int(np.floor(sc)), int(np.floor(sr))
+            fc, fr = sc - ic, sr - ir
+            out[p] = ((1 - fr) * ((1 - fc) * np.roll(img, (ir, ic), (0, 1))
+                                  + fc * np.roll(img, (ir, ic + 1), (0, 1)))
+                      + fr * ((1 - fc) * np.roll(img, (ir + 1, ic), (0, 1))
+                              + fc * np.roll(img, (ir + 1, ic + 1), (0, 1))))
+    return out
+
+
+def numpy_align_shifts(pats, ref, mask, m):
+    """The shifts that line each pattern up with ref over the mask: the best whole-pixel shift
+    by correlation, refined by a parabola along each axis."""
+    import numpy as np
+    idx = np.flatnonzero(mask > 0.5)
+    mr, mc = np.divmod(idx, pats.shape[2])
+    z = ref.ravel()[idx].astype(np.float64)
+    z = (z - z.mean()) / np.linalg.norm(z - z.mean())
+    out = np.full((len(pats), 2), np.nan)
+
+    def vertex(cm, c0, cp):
+        den = cm - 2 * c0 + cp
+        return 0.0 if den >= 0 else float(np.clip(0.5 * (cm - cp) / den, -0.5, 0.5))
+
+    for p, img in enumerate(pats):
+        corr = np.full((2 * m + 1, 2 * m + 1), -2.0)
+        for dr in range(-m, m + 1):
+            for dc in range(-m, m + 1):
+                v = img[(mr + dr) % pats.shape[1], (mc + dc) % pats.shape[2]].astype(np.float64)
+                n = np.linalg.norm(v - v.mean())
+                if n > 0:
+                    corr[dr + m, dc + m] = z @ (v - v.mean()) / n
+        bi, bj = np.unravel_index(np.argmax(corr), corr.shape)
+        fc = vertex(*corr[bi, bj - 1:bj + 2]) if 0 < bj < 2 * m else 0.0
+        fr = vertex(*corr[bi - 1:bi + 2, bj]) if 0 < bi < 2 * m else 0.0
+        out[p] = (-((bj - m) + fc), -((bi - m) + fr))
+    return out
+
+
+def numpy_neighbor_average(pats, rows, cols, size):
+    import numpy as np
+    h = size // 2
+    a = pats.reshape(rows, cols, *pats.shape[1:]).astype(np.float64)
+    return np.stack([a[max(0, i - h):i + h + 1, max(0, j - h):j + h + 1].mean((0, 1))
+                     for i in range(rows) for j in range(cols)])
+
+
+def case_centering(tmp, out_file=None):
+    """findBeamCenters, findShifts, shiftPatterns, centerPatterns and averageNeighbors against
+    numpy transcriptions, and against the known drift of a synthetic scan."""
+    import numpy as np
+    from pyemaps import StackImage
+    from pyemaps.expimage import read_image
+
+    def patterns(img):
+        return np.asarray(read_image(img.fname).data, dtype=np.float64).reshape(pats.shape)
+
+    pats, true = centering_scan()
+    n, h, w = pats.shape
+    si = StackImage.from_array(pats, scan_shape=(5, 6))
+    fails, notes, saved = [], [], {}
+    peak = float(pats.max())
+
+    # beam centers: the three ways of thresholding and refining
+    for kw in ({'threshold': 500.0}, {'fraction': 0.5}, {'fraction': 0.5, 'rmax': 8.0}):
+        got = si.findBeamCenters((68, 64), 14, **kw)
+        ref = numpy_beam_centers(pats, 68, 64, 14, kw.get('threshold', kw.get('fraction')),
+                                 'threshold' not in kw, kw.get('rmax', 0.0))
+        d, off = np.max(np.abs(got - ref)), np.max(np.abs(got - true))
+        if not (d < 1e-4 and off < 0.3):
+            fails.append(f'findBeamCenters {kw}: {d:.1e} px from numpy, {off:.2f} from the truth')
+        saved['centers_' + '_'.join(kw)] = got
+    one = si.findBeamCenters((68, 64), 14, pattern=7)
+    if not np.array_equal(one, si.findBeamCenters((68, 64), 14)[7]):
+        fails.append('findBeamCenters(pattern=7) differs from its row of all of them')
+    if not np.all(np.isnan(si.findBeamCenters((68, 64), 14, threshold=1e6))):
+        fails.append('a threshold above every pixel did not give NaN')
+
+    # shifts: rounded and sub-pixel, with a NaN pattern and a half-pixel one
+    shifts = np.array((68.0, 64.0)) - true
+    shifts[3] = np.nan
+    shifts[4] = (2.5, -1.5)
+    for sub in (False, True):
+        moved = si.shiftPatterns(shifts.reshape(5, 6, 2), subpixel=sub)
+        got = patterns(moved)
+        d = np.max(np.abs(got - numpy_shift(pats, shifts, sub)))
+        if not d < 1e-5 * peak:
+            fails.append(f'shiftPatterns(subpixel={sub}): {d:.2g} from numpy')
+        if moved.scan_shape != (5, 6):
+            fails.append(f'shiftPatterns lost the scan shape: {moved.scan_shape}')
+        saved[f'shifted_{sub}'] = got.astype(np.float32)
+
+    # lining up with a reference over three disks
+    yy, xx = np.mgrid[0:h, 0:w]
+    mask = ((np.hypot(xx - 93, yy - 64) < 9) | (np.hypot(xx - 43, yy - 64) < 9)
+            | (np.hypot(xx - 68, yy - 89) < 9)).astype(np.float32)
+    got = si.findShifts(mask=mask, max_shift=10)
+    d = np.max(np.abs(got - numpy_align_shifts(pats, pats[0], mask, 10)))
+    off = np.max(np.abs(got - (true[0] - true)))
+    if not (d < 1e-4 and off < 0.2):
+        fails.append(f'findShifts: {d:.1e} px from numpy, {off:.2f} from the truth')
+    if not np.array_equal(got, si.findShifts(reference=pats[0], mask=mask, max_shift=10)):
+        fails.append('findShifts: the default reference is not the first pattern')
+    saved['align'] = got
+
+    # centering, then averaging neighbors
+    centered, centers = si.centerPatterns((68, 64), 14, rmax=8.0)
+    spread = np.ptp(centered.findBeamCenters((68, 64), 14, rmax=8.0), axis=0).max()
+    if not spread < 1.0:
+        fails.append(f'centerPatterns left the beams spread over {spread:.2f} pixels')
+    for size in (3, 5):
+        avg = si.averageNeighbors(size)
+        got = patterns(avg)
+        d = np.max(np.abs(got - numpy_neighbor_average(pats, 5, 6, size)))
+        if not d < 1e-5 * peak:
+            fails.append(f'averageNeighbors({size}): {d:.2g} from numpy')
+        if avg.scan_shape != (5, 6):
+            fails.append(f'averageNeighbors lost the scan shape: {avg.scan_shape}')
+        saved[f'neighbors_{size}'] = got.astype(np.float32)
+
+    refusals = [
+        ('circle outside', lambda: si.findBeamCenters((10, 64), 14)),
+        ('fraction 1', lambda: si.findBeamCenters((68, 64), 14, fraction=1.0)),
+        ('rmax 0', lambda: si.findBeamCenters((68, 64), 14, rmax=0)),
+        ('pattern out of range', lambda: si.findBeamCenters((68, 64), 14, pattern=n)),
+        ('max_shift 0', lambda: si.findShifts(max_shift=0)),
+        ('max_shift too large', lambda: si.findShifts(max_shift=40)),
+        ('flat reference', lambda: si.findShifts(reference=np.ones((h, w)))),
+        ('shifts too few', lambda: si.shiftPatterns(np.zeros((n - 1, 2)))),
+        ('shift too large', lambda: si.shiftPatterns(np.full((n, 2), 1e4))),
+        ('size 4', lambda: si.averageNeighbors(4)),
+        ('size 17', lambda: si.averageNeighbors(17)),
+        ('no scan shape', lambda: StackImage.from_array(pats).averageNeighbors()),
+    ]
+    for name, call in refusals:
+        try:
+            call()
+            fails.append(f'not refused: {name}')
+        except ValueError:
+            pass
+    if out_file:
+        np.savez(out_file, **saved)
+    if fails:
+        print('RESULT FAIL ' + '; '.join(fails))
+    else:
+        print(f'RESULT PASS {n} patterns: beam centers (3 ways) and shifts to align match numpy '
+              f'and the known drift; whole-pixel and sub-pixel shifts and 3 x 3 and 5 x 5 '
+              f'neighbor averages match numpy; centering leaves {spread:.2f} px of drift; '
+              f'{len(refusals)} refusals')
+
+
+def case_centeringlicense(tmp):
+    """Without a license, centering and neighbor averages are refused with a license message."""
+    import numpy as np
+    from pyemaps import StackImage, XDPImageError
+    calls = {'findBeamCenters': lambda s: s.findBeamCenters((64, 64), 10),
+             'findShifts': lambda s: s.findShifts(),
+             'shiftPatterns': lambda s: s.shiftPatterns(np.zeros((4, 2))),
+             'centerPatterns': lambda s: s.centerPatterns((64, 64), 10),
+             'averageNeighbors': lambda s: s.averageNeighbors()}
+    bad = []
+    for name, call in calls.items():
+        si = StackImage.from_array(np.ones((4, 128, 128), dtype=np.float32), scan_shape=(2, 2))
+        try:
+            call(si)
+            bad.append(f'{name} ran')
+        except XDPImageError as e:
+            if 'license' not in str(e).lower():
+                bad.append(f'{name}: {e}')
+    if bad:
+        print('RESULT FAIL without a license: ' + '; '.join(bad))
+    else:
+        print(f'RESULT PASS without a license, all {len(calls)} methods raise XDPImageError '
+              f'with a license message')
+
+
 def run_child(*args):
     p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case', *args],
                        capture_output=True, text=True, cwd=HERE)
@@ -1561,6 +1810,51 @@ def check_cepstrum():
     return results
 
 
+def check_centering():
+    import tempfile
+    import numpy as np
+    results = []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('centering', tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('centering', ok, line[7:] if line else child_failure(code, err)))
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        empty = os.path.join(tmp, 'nolicense')
+        os.makedirs(empty)
+        env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                            'centeringlicense', tmp], capture_output=True, text=True, cwd=HERE,
+                           env=env)
+    line = next((l for l in p.stdout.splitlines() if l.startswith('RESULT')), None)
+    ok = p.returncode == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('centering without a license', ok,
+                    line[7:] if line else child_failure(p.returncode, p.stderr)))
+
+    # the results mustn't depend on the number of threads
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        saved, ok = {}, False
+        for n in ('1', '4'):
+            out_file = os.path.join(tmp, f'center{n}.npz')
+            p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                                'centering', tmp, out_file], capture_output=True, text=True,
+                               cwd=HERE, env=dict(os.environ, OMP_NUM_THREADS=n))
+            if p.returncode != 0 or not os.path.exists(out_file):
+                msg = f'{n} threads: {child_failure(p.returncode, p.stderr)}'
+                break
+            with np.load(out_file) as z:
+                saved[n] = {k: z[k] for k in z.files}
+        else:
+            differ = [k for k in saved['1']
+                      if not np.array_equal(saved['1'][k], saved['4'][k], equal_nan=True)]
+            ok = not differ
+            msg = (f'{len(saved["1"])} results identical with OMP_NUM_THREADS 1 and 4' if ok
+                   else f'1 and 4 threads differ in {differ}')
+    results.append(('centering: thread count', ok, msg))
+    return results
+
+
 def summary_line(lines, key):
     return next((l.strip() for l in lines if key in l), '')
 
@@ -1590,6 +1884,7 @@ def main():
         results += check_peak_snr()
         results += check_scananalysis()
         results += check_cepstrum()
+        results += check_centering()
     else:
         ref = None
 
@@ -1668,5 +1963,9 @@ if __name__ == '__main__':
             case_cepstrum(*rest)
         elif kind == 'cepstrumlicense':
             case_cepstrumlicense(*rest)
+        elif kind == 'centering':
+            case_centering(*rest)
+        elif kind == 'centeringlicense':
+            case_centeringlicense(*rest)
         sys.exit(0)
     sys.exit(main())

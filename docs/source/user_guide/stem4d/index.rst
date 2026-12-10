@@ -49,6 +49,13 @@ data files needs no license.
       Cepstra of every pattern, whose peaks sit at interatomic distances, and images of lattice
       distortions made from them.
 
+   .. grid-item-card:: Centering patterns and averaging neighbors
+      :link: centering
+      :link-type: doc
+
+      Undoing the descan, the drift of the central beam across a scan, and averaging each
+      pattern with its neighbors for less noise.
+
    .. grid-item-card:: Average patterns and polar transforms
       :link: averages
       :link-type: doc
@@ -71,5 +78,6 @@ data files needs no license.
    imaging
    similar
    cepstral
+   centering
    averages
    data

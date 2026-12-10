@@ -263,6 +263,11 @@ def _need_scan_routines(what):
         raise XDPImageError(f'{what} needs a newer emaps: pip install --upgrade emaps')
 
 
+def _need_routine(name, what):
+    if not hasattr(stem4d, name):
+        raise XDPImageError(f'{what} needs a newer emaps: pip install --upgrade emaps')
+
+
 def _pattern_like(a, shape, name):
     """*a* as a flat float32 array, checked to be one pattern of *shape* (rows, columns)."""
     a = np.asarray(a)
@@ -2053,8 +2058,7 @@ class StackImage():
         kinds = {'power': 0, 'differential': 1, 'patterson': 2}
         if kind not in kinds:
             raise ValueError(f"kind must be 'power', 'differential' or 'patterson', not {kind!r}")
-        if not hasattr(stem4d, 'stackCepstrum'):
-            raise XDPImageError('cepstrum needs a newer emaps: pip install --upgrade emaps')
+        _need_routine('stackCepstrum', 'cepstrum')
         npat, _, shape = self._scan_for('cepstrum')
         size, fft_size = int(size), int(fft_size)
         if size < 2 or size % 2 or size > fft_size:
@@ -2084,6 +2088,252 @@ class StackImage():
         out = out.reshape(count, size, size)
         return out if pattern is None else out[0]
 
+
+    def _known_scan_shape(self, npat):
+        """The scan's shape if it is known and holds *npat* patterns, else None."""
+        s = self._scan_shape
+        if s is not None and len(s) == 2 and s[0] * s[1] == npat:
+            return tuple(int(n) for n in s)
+        return None
+
+    def _one_pattern(self, p, npat, shape):
+        """Pattern *p* of the loaded scan, as float32."""
+        labels = np.full(npat, -1, dtype=np.int32)
+        labels[p] = 0
+        ret, out = stem4d.stackLabelAverage(labels, shape[0] * shape[1])
+        _check_scan_call(ret, 'Reading a pattern')
+        return out.reshape(shape)
+
+    def findBeamCenters(self, center, radius, threshold=None, fraction=0.5, rmax=None,
+                        pattern=None):
+        """
+        Where the central beam is in each pattern: the first step in undoing the descan, the
+        drift of the beam across a 4D-STEM scan, with :py:meth:`centerPatterns` or
+        :py:meth:`shiftPatterns`. The beam is the pixels inside a circle about *center* that
+        are brighter than a threshold, and its position is their centroid. This is a licensed
+        feature, computed in emaps.
+
+        With *rmax*, the centroid is refined: it is taken again over the beam's pixels within
+        *rmax* of the last one, until it moves less than 0.05 pixels. That leaves out bright
+        pixels in the circle away from the beam, such as the edge of a diffracted disk.
+
+        :param center: the circle's center, ``(column, row)`` in pixels: where the beam is on
+            average, for example in :py:meth:`averagePattern`.
+        :type center: tuple of float
+        :param radius: the circle's radius, in pixels: large enough to hold the beam wherever it
+            drifts to, and small enough to leave out the diffracted disks. The circle must lie
+            inside the patterns.
+        :type radius: float
+        :param threshold: the beam's least intensity, in the patterns' units. By default
+            *fraction* of the brightest pixel in the circle, pattern by pattern.
+        :type threshold: float, optional
+        :param fraction: the threshold as a fraction of the brightest pixel in the circle, more
+            than 0 and less than 1, when *threshold* isn't given.
+        :type fraction: float, optional
+        :param rmax: the radius, in pixels, to refine the centroid within; by default it isn't.
+        :type rmax: float, optional
+        :param pattern: one pattern's index, from 0, or ``None`` for all of them.
+        :type pattern: int, optional
+        :return: ``(patterns, 2)``: each beam's ``(column, row)`` in pixels, or ``(2,)`` for one
+            pattern. NaN for a pattern with no pixel above the threshold in the circle.
+        :rtype: numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackBeamCenters', 'findBeamCenters')
+        npat, _, shape = self._scan_for('findBeamCenters')
+        ccol, crow = _polar_center(center)
+        radius = float(radius)
+        if not (radius >= 1 and ccol - radius >= 0 and crow - radius >= 0
+                and ccol + radius <= shape[1] - 1 and crow + radius <= shape[0] - 1):
+            raise ValueError(f'The circle of radius {radius:g} about {center} must lie inside '
+                             f'the {shape[1]} x {shape[0]} patterns, with a radius of 1 or more')
+        if threshold is None:
+            relative, t = 1, float(fraction)
+            if not 0 < t < 1:
+                raise ValueError(f'fraction must be more than 0 and less than 1, not {fraction}')
+        else:
+            relative, t = 0, float(threshold)
+            if not np.isfinite(t):
+                raise ValueError(f'threshold must be a number, not {threshold}')
+        rm = 0.0 if rmax is None else float(rmax)
+        if rmax is not None and not (np.isfinite(rm) and rm > 0):
+            raise ValueError(f'rmax must be more than 0, not {rmax}')
+        if pattern is not None and not 0 <= int(pattern) < npat:
+            raise ValueError(f'pattern must be 0 to {npat - 1}, not {pattern}')
+        page = -1 if pattern is None else int(pattern)
+        count = npat if pattern is None else 1
+        ret, out = stem4d.stackBeamCenters(ccol, crow, radius, t, relative, rm, page, 2 * count)
+        _check_scan_call(ret, 'Finding the beam centers')
+        out = out.reshape(count, 2)
+        return out if pattern is None else out[0]
+
+    def findShifts(self, reference=None, mask=None, max_shift=10, pattern=None):
+        """
+        The shift that lines each pattern up with a reference: for centring the patterns by
+        their diffracted disks, for example when the central beam is saturated. Each shift is the
+        whole-pixel one, up to *max_shift* each way, at which the shifted pattern correlates
+        best with the reference over the mask's pixels, refined to a fraction of a pixel by a
+        parabola through it and its neighbours. Pass the shifts to :py:meth:`shiftPatterns`.
+        This is a licensed feature, computed in emaps.
+
+        :param reference: the pattern to line up with, ``(rows, columns)``; by default the
+            scan's first.
+        :type reference: numpy.ndarray, optional
+        :param mask: the pixels to compare: those above 0.5, or ``True``, such as circles over a
+            few disks. By default all of them.
+        :type mask: numpy.ndarray, optional
+        :param max_shift: the largest shift tried each way, in pixels: 1 to a quarter of the
+            patterns' smaller side. The time grows with its square.
+        :type max_shift: int, optional
+        :param pattern: one pattern's index, from 0, or ``None`` for all of them.
+        :type pattern: int, optional
+        :return: ``(patterns, 2)``: each pattern's ``(column, row)`` shift in pixels, which moves
+            it onto the reference, or ``(2,)`` for one pattern. NaN for a pattern flat inside the
+            mask.
+        :rtype: numpy.ndarray
+        :raise ValueError: if a parameter is out of range, or the reference is flat inside the
+            mask.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackAlignShifts', 'findShifts')
+        npat, _, shape = self._scan_for('findShifts')
+        limit = min(shape) // 4
+        max_shift = int(max_shift)
+        if not 1 <= max_shift <= limit:
+            raise ValueError(f'max_shift must be 1 to {limit}, a quarter of the patterns, not '
+                             f'{max_shift}')
+        if pattern is not None and not 0 <= int(pattern) < npat:
+            raise ValueError(f'pattern must be 0 to {npat - 1}, not {pattern}')
+        if reference is None:
+            reference = self._one_pattern(0, npat, shape)
+        ref = _pattern_like(reference, shape, 'The reference')
+        m = _mask_like(mask, shape)
+        keep = m > 0.5
+        if np.ptp(ref[keep]) == 0:
+            raise ValueError('The reference is flat inside the mask')
+        page = -1 if pattern is None else int(pattern)
+        count = npat if pattern is None else 1
+        ret, out = stem4d.stackAlignShifts(ref, m, max_shift, page, 2 * count)
+        _check_scan_call(ret, 'Finding the shifts')
+        out = out.reshape(count, 2)
+        return out if pattern is None else out[0]
+
+    def shiftPatterns(self, shifts, subpixel=True):
+        """
+        A new image with each pattern moved by its own shift: for undoing the descan with the
+        shifts :py:meth:`findShifts` gives, or ones from :py:meth:`findBeamCenters`, perhaps
+        smoothed first. Pixels moved off one edge come back on the opposite one. This is a
+        licensed feature, computed in emaps.
+
+        The new image holds every pattern as 32-bit floats, in a temporary file, as
+        :py:meth:`from_array` makes it, with the scan's shape if it is known.
+
+        :param shifts: each pattern's ``(column, row)`` shift in pixels, ``(patterns, 2)`` or in
+            the scan's shape, ``(scan rows, scan columns, 2)``. A pattern with a NaN shift is
+            left where it is.
+        :type shifts: numpy.ndarray
+        :param subpixel: ``True`` to shift by fractions of a pixel, by bilinear interpolation,
+            which smooths the patterns slightly; ``False`` to round each shift to whole pixels,
+            which keeps the pixel values.
+        :type subpixel: bool, optional
+        :return: the shifted patterns, ready for the analysis methods.
+        :rtype: StackImage
+        :raise ValueError: if there isn't a shift for each pattern, or one is larger than the
+            patterns.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackShiftPatterns', 'shiftPatterns')
+        npat, _, shape = self._scan_for('shiftPatterns')
+        s = np.asarray(shifts, dtype=np.float64)
+        if s.ndim < 2 or s.shape[-1] != 2 or s.size != 2 * npat:
+            raise ValueError(f'shifts must hold a (column, row) shift for each of the {npat} '
+                             f'patterns, not {"x".join(str(n) for n in s.shape) or "a scalar"}')
+        s = s.reshape(npat, 2)
+        big = 4 * max(shape)
+        if np.any(np.isinf(s)) or np.any(np.abs(s[np.isfinite(s)]) > big):
+            raise ValueError(f'The shifts must be at most {big} pixels')
+        ret, out = stem4d.stackShiftPatterns(np.ascontiguousarray(s, dtype=np.float32).ravel(),
+                                             int(bool(subpixel)), npat * shape[0] * shape[1])
+        _check_scan_call(ret, 'Shifting the patterns')
+        return StackImage.from_array(out.reshape(npat, *shape),
+                                     scan_shape=self._known_scan_shape(npat))
+
+    def centerPatterns(self, center, radius, threshold=None, fraction=0.5, rmax=None,
+                       subpixel=True):
+        """
+        A new image with the central beam moved to *center* in every pattern, undoing the
+        descan: :py:meth:`findBeamCenters` finds each beam, and :py:meth:`shiftPatterns` moves
+        it. This is a licensed feature, computed in emaps.
+
+        Patterns whose beam isn't found are left where they are, with a warning. To look at
+        the beam's drift, or smooth it, before shifting, call the two methods yourself.
+
+        :param center: the circle's center, ``(column, row)`` in pixels, as in
+            :py:meth:`findBeamCenters`, and where every beam is moved to.
+        :type center: tuple of float
+        :param radius: the circle's radius, in pixels, as in :py:meth:`findBeamCenters`.
+        :type radius: float
+        :param threshold: as in :py:meth:`findBeamCenters`.
+        :type threshold: float, optional
+        :param fraction: as in :py:meth:`findBeamCenters`.
+        :type fraction: float, optional
+        :param rmax: as in :py:meth:`findBeamCenters`.
+        :type rmax: float, optional
+        :param subpixel: as in :py:meth:`shiftPatterns`.
+        :type subpixel: bool, optional
+        :return: ``(centered, centers)``: the centered patterns, ready for the analysis
+            methods, and the beam centers found, ``(patterns, 2)``.
+        :rtype: tuple
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        centers = self.findBeamCenters(center, radius, threshold=threshold, fraction=fraction,
+                                       rmax=rmax)
+        missing = int(np.count_nonzero(np.isnan(centers[:, 0])))
+        if missing:
+            import warnings
+            from .errors import PyemapsWarning
+            warnings.warn(f'No beam was found in {missing} of the {len(centers)} patterns; they '
+                          f'are left where they are', PyemapsWarning, stacklevel=2)
+        shifts = np.asarray(_polar_center(center), dtype=np.float64) - centers
+        return self.shiftPatterns(shifts, subpixel=subpixel), centers
+
+    def averageNeighbors(self, size=3, scan_shape=None):
+        """
+        A new image with each pattern replaced by the mean of the patterns around it in the
+        scan, in a *size* x *size* square: less noise, for a little less resolution in the
+        scan. On the scan's edges the square holds fewer patterns. This is a licensed feature,
+        computed in emaps.
+
+        The new image holds every pattern as 32-bit floats, in a temporary file, as
+        :py:meth:`from_array` makes it, with the scan's shape.
+
+        :param size: the square's side, in patterns: odd, 3 to 15.
+        :type size: int, optional
+        :param scan_shape: ``(rows, columns)`` of the scan; by default the shape the scan was
+            read with.
+        :type scan_shape: tuple of int, optional
+        :return: the averaged patterns, ready for the analysis methods.
+        :rtype: StackImage
+        :raise ValueError: if *size* is out of range, or the scan's shape isn't known.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackNeighborAverage', 'averageNeighbors')
+        size = int(size)
+        if size < 3 or size > 15 or size % 2 == 0:
+            raise ValueError(f'size must be odd, 3 to 15, not {size}')
+        npat, scan_shape, shape = self._scan_for('averageNeighbors', scan_shape)
+        if scan_shape[0] == 1 and self._known_scan_shape(npat) is None:
+            raise ValueError("averageNeighbors needs the scan's shape: pass scan_shape")
+        ret, out = stem4d.stackNeighborAverage(scan_shape[1], size, npat * shape[0] * shape[1])
+        _check_scan_call(ret, 'Averaging the neighbors')
+        return StackImage.from_array(out.reshape(npat, *shape), scan_shape=scan_shape)
 
     @staticmethod
     def convertImage(
