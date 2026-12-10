@@ -1692,7 +1692,7 @@ class StackImage():
 
     # ------------------------------------------------------------------ scan analysis
     # Averages, correlations, similar-pattern groups, classification and polar transforms of a
-    # scan: ports of the DigitalMicrograph plug-in's 4D-STEM functions, computed in emaps.
+    # scan, computed in emaps.
 
     def _scan_for(self, what, scan_shape=None):
         """Load every pattern for *what*: (number of patterns, scan shape, pattern shape)."""
