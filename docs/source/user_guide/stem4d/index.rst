@@ -33,7 +33,8 @@ data files needs no license.
       :link: imaging
       :link-type: doc
 
-      Bright field, dark field and annular dark field images, and detectors of any shape.
+      Bright field, dark field and annular dark field images, detectors of any shape, and
+      where in the patterns an image's contrast comes from.
 
    .. grid-item-card:: Grain maps from similar patterns
       :link: similar
@@ -70,6 +71,13 @@ data files needs no license.
       Find diffracted disks in every pattern, and map the vector g between two of them, for
       strain and lattice rotation.
 
+   .. grid-item-card:: Ring fits and distortion correction
+      :link: rings
+      :link-type: doc
+
+      Fit a pattern's rings to find their center and the lenses' elliptical distortion, and
+      radial profiles corrected for it.
+
    .. grid-item-card:: Average patterns and polar transforms
       :link: averages
       :link-type: doc
@@ -95,5 +103,6 @@ data files needs no license.
    centering
    fem
    strain
+   rings
    averages
    data

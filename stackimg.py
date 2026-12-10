@@ -344,6 +344,202 @@ def polar_transform(image, center, dtheta=1.0):
     return out.reshape(nr, nt)
 
 
+RF_NANGLE = 360     # the rays fit_rings searches along, a degree apart
+
+
+class RingFit:
+    """
+    The rings of a diffraction pattern fitted by :py:func:`fit_rings`: their common center,
+    each ring's radius, and its distortion. Each ring's fitted radius at angle *a* is
+
+    ``R + a2 cos 2a + b2 sin 2a + a3 cos 3a + b3 sin 3a``,
+
+    *a* counterclockwise from the pattern's +column direction as it is displayed (rows running
+    down). The 2-fold terms are a lens's elliptical distortion and the 3-fold terms its
+    3-fold distortion. The center is where the rings have no 1-fold term.
+
+    :ivar center: the rings' center, ``(column, row)`` in pixels.
+    :ivar radii: each ring's mean radius *R*, in pixels.
+    :ivar ellipticity: each ring's 2-fold amplitude over its radius: the ellipse's semi-axes
+        are about ``R (1 ± ellipticity)``.
+    :ivar ellipse_angle: the direction of each ellipse's long axis, degrees from -90 to 90.
+    :ivar trefoil: each ring's 3-fold amplitude over its radius.
+    :ivar trefoil_angle: the direction of a 3-fold maximum, degrees from -60 to 60.
+    :ivar terms: ``(rings, 5)``: each ring's *R*, *a2*, *b2*, *a3* and *b3* in pixels, the
+        distortion :py:func:`radial_profile` corrects.
+    :ivar npeaks: the number of rays, of 360, along which each ring was found.
+    :ivar rms: the root mean square distance of each ring's peaks from the fitted ring, pixels.
+    :ivar peaks: ``(rings, 360, 2)``: the peak found along each ray, ``(column, row)``, one ray
+        per degree counterclockwise from +column; NaN where none was found.
+    """
+
+    def __init__(self, out, nring):
+        out = np.asarray(out, dtype=np.float64)
+        self.center = (float(out[0]), float(out[1]))
+        rows = out[2:2 + 7 * nring].reshape(nring, 7)
+        self.terms = rows[:, :5].copy()
+        R, a2, b2, a3, b3 = (rows[:, j] for j in range(5))
+        self.radii = R.copy()
+        self.ellipticity = np.hypot(a2, b2) / R
+        self.ellipse_angle = np.degrees(np.arctan2(b2, a2) / 2)
+        self.trefoil = np.hypot(a3, b3) / R
+        self.trefoil_angle = np.degrees(np.arctan2(b3, a3) / 3)
+        self.npeaks = rows[:, 5].astype(int)
+        self.rms = rows[:, 6].copy()
+        self.peaks = out[2 + 7 * nring:].reshape(nring, RF_NANGLE, 2)
+
+    def ring(self, k, angles=None):
+        """
+        Ring *k*'s fitted curve, for drawing over the pattern.
+
+        :param k: the ring, from 0.
+        :type k: int
+        :param angles: the angles, degrees counterclockwise from +column; by default 0 to 360.
+        :type angles: numpy.ndarray, optional
+        :return: ``(points, 2)``: ``(column, row)`` in pixels.
+        :rtype: numpy.ndarray
+        """
+        a = np.radians(np.arange(0.0, 361.0) if angles is None else np.asarray(angles, float))
+        R, a2, b2, a3, b3 = self.terms[k]
+        r = R + a2 * np.cos(2 * a) + b2 * np.sin(2 * a) + a3 * np.cos(3 * a) + b3 * np.sin(3 * a)
+        return np.stack([self.center[0] + r * np.cos(a), self.center[1] - r * np.sin(a)], axis=-1)
+
+    def __repr__(self):
+        e = ', '.join(f'{v:.4f}' for v in self.ellipticity)
+        r = ', '.join(f'{v:.2f}' for v in self.radii)
+        return (f'RingFit(center=({self.center[0]:.3f}, {self.center[1]:.3f}), radii=[{r}], '
+                f'ellipticity=[{e}])')
+
+
+def _image_2d(image):
+    a = np.asarray(image)
+    if a.ndim != 2 or min(a.shape) < 2:
+        raise ValueError(f'image must be a 2-D pattern, not an array of shape {a.shape}')
+    a = np.ascontiguousarray(a, dtype=np.float32)
+    if not np.all(np.isfinite(a)):
+        raise ValueError('image must be finite')
+    return a
+
+
+def _inside(center, shape):
+    ccol, crow = _polar_center(center)
+    if not (0 <= ccol <= shape[1] - 1 and 0 <= crow <= shape[0] - 1):
+        raise ValueError(f'center {center} must lie inside the {shape[1]} x {shape[0]} patterns')
+    return ccol, crow
+
+
+def fit_rings(image, center, rings, threshold=None):
+    """
+    Fits the rings of a diffraction pattern, such as a polycrystalline standard's or an
+    amorphous film's, to find their center and the distortion of the microscope's lenses: the
+    ellipticity that projector lenses add, and its 3-fold counterpart. Each ring is found along
+    360 rays from the center, a degree apart, as the centroid of the intensity above the
+    background in a window about its radius; then all the rings are fitted together, by least
+    squares, with one center and each ring's radius and 2- and 3-fold terms (see
+    :py:class:`RingFit`). The peaks are found and fitted again from the fitted center.
+    :py:func:`radial_profile` corrects the distortion. This is a licensed feature, computed in
+    emaps.
+
+    :param image: the pattern, ``(rows, columns)``.
+    :type image: numpy.ndarray
+    :param center: the center to start from, ``(column, row)`` in pixels.
+    :type center: tuple of float
+    :param rings: 1 to 16 rings: each a radius in pixels, or ``(radius, width)``, the window
+        reaching *width* pixels either side of the radius (5 by default). The window must hold
+        the ring wherever it is, given how far *center* and the distortion are off, and should
+        hold no other ring.
+    :type rings: list
+    :param threshold: the background, in the image's units; by default a straight line across
+        each ray's window, which suits rings on a sloping background.
+    :type threshold: float, optional
+    :return: the fit.
+    :rtype: RingFit
+    :raise ValueError: if a parameter is out of range, or a ring is found along fewer than 12
+        rays or the fit fails (the reason is printed).
+    :raise ~pyemaps.errors.XDPImageError: if emaps is too old, or without a valid license.
+    """
+    _need_routine('ringFit', 'fit_rings')
+    a = _image_2d(image)
+    ccol, crow = _inside(center, a.shape)
+    spec = []
+    try:
+        for r in rings:
+            rad, w = (r, 5.0) if np.ndim(r) == 0 else r
+            spec.append((float(rad), float(w)))
+    except (TypeError, ValueError):
+        raise ValueError('rings must be a list of radii, or of (radius, width)') from None
+    if not 1 <= len(spec) <= 16:
+        raise ValueError(f'Give 1 to 16 rings, not {len(spec)}')
+    for k, (rad, w) in enumerate(spec):
+        if not (w >= 1 and rad > w and rad <= a.shape[0] + a.shape[1]):
+            raise ValueError(f'Ring {k} needs a width of 1 pixel or more and a radius larger than '
+                             f'its width, not ({rad:g}, {w:g})')
+    thr = np.nan if threshold is None else float(threshold)
+    if threshold is not None and not np.isfinite(thr):
+        raise ValueError(f'threshold must be finite, or None, not {threshold}')
+    nr = len(spec)
+    flat = np.ascontiguousarray(np.array(spec, dtype=np.float32).ravel())
+    ret, out = stem4d.ringFit(a, ccol, crow, flat, thr, 2 + 7 * nr + 2 * RF_NANGLE * nr)
+    if ret == -1:
+        raise ValueError('The ring fit failed; the reason is printed above')
+    _check_scan_call(ret, 'The ring fit')
+    return RingFit(out, nr)
+
+
+def _profile_args(center, fit, shape, rmax, mask):
+    """The radial profile's center, distortion terms, mask and number of radii."""
+    if center is None and fit is None:
+        raise ValueError('Give a center, or a fit from fit_rings')
+    if fit is not None and not isinstance(fit, RingFit):
+        raise ValueError('fit must be a RingFit, from fit_rings or StackImage.fitRings')
+    ccol, crow = _inside(fit.center if center is None else center, shape)
+    dist = (np.zeros(0, dtype=np.float32) if fit is None
+            else np.ascontiguousarray(np.asarray(fit.terms, dtype=np.float32).ravel()))
+    if rmax is None:
+        rmax = np.floor(min(ccol, crow, shape[1] - 1 - ccol, shape[0] - 1 - crow))
+    rmax = float(rmax)
+    if not 0 <= rmax < shape[0] + shape[1]:
+        raise ValueError(f'rmax must be 0 to less than {shape[0] + shape[1]}, not {rmax:g}')
+    m = (np.zeros(0, dtype=np.float32) if mask is None
+         else _pattern_like(mask, shape, 'The mask'))
+    return ccol, crow, dist, m, int(np.floor(rmax)) + 1
+
+
+def radial_profile(image, center=None, fit=None, rmax=None, mask=None):
+    """
+    The radial profile of a diffraction pattern: the mean of its pixels at each whole-pixel
+    radius from the center, each pixel in the radius nearest its own. With a *fit* from
+    :py:func:`fit_rings`, each pixel's radius is first corrected for the lenses' distortion,
+    so the rings come out sharp: it is divided by ``1 + e(a)``, *e(a)* the fitted 2- and 3-fold
+    terms over the ring's radius at the pixel's angle *a*, interpolated between the fitted
+    rings' radii and constant beyond them. This is a licensed feature, computed in emaps.
+    For the patterns of a scan, see :py:meth:`StackImage.radialProfiles`.
+
+    :param image: the pattern, ``(rows, columns)``.
+    :type image: numpy.ndarray
+    :param center: the center, ``(column, row)`` in pixels; by default the fit's.
+    :type center: tuple of float, optional
+    :param fit: the distortion to correct; by default none.
+    :type fit: RingFit, optional
+    :param rmax: the last radius, pixels; by default the pattern's nearest edge.
+    :type rmax: float, optional
+    :param mask: the pixels to use, a pattern of values above 0.5 (or ``True``), for example
+        to leave out a beam stop; by default all of them.
+    :type mask: numpy.ndarray, optional
+    :return: ``(radii, profile)``: the radii 0 to *rmax* in whole pixels, and the mean
+        intensity at each; NaN at a radius with no pixels.
+    :rtype: tuple of numpy.ndarray
+    :raise ValueError: if a parameter is out of range.
+    :raise ~pyemaps.errors.XDPImageError: if emaps is too old, or without a valid license.
+    """
+    _need_routine('radialProfile', 'radial_profile')
+    a = _image_2d(image)
+    ccol, crow, dist, m, nbin = _profile_args(center, fit, a.shape, rmax, mask)
+    ret, out = stem4d.radialProfile(a, ccol, crow, dist, m, nbin, nbin)
+    _check_scan_call(ret, 'The radial profile')
+    return np.arange(nbin), out
+
+
 class StackImage():
     """
     An experimental diffraction image, or a stack of them, for 4D-STEM analysis with the
@@ -2596,6 +2792,110 @@ class StackImage():
         length = np.hypot(g[..., 0], g[..., 1])
         angle = np.degrees(np.arctan2(-g[..., 1], g[..., 0]))
         return g, length, angle
+
+    def fitRings(self, center, rings, threshold=None):
+        """
+        Fits the rings of the scan's mean pattern, :py:meth:`averagePattern`, to find their
+        center and the lenses' distortion, as :py:func:`fit_rings` does for one pattern.
+        :py:meth:`radialProfiles` corrects the distortion. This is a licensed feature,
+        computed in emaps.
+
+        :param center: the center to start from, ``(column, row)`` in pixels.
+        :type center: tuple of float
+        :param rings: 1 to 16 rings: each a radius in pixels, or ``(radius, width)``, the window
+            reaching *width* pixels either side of the radius (5 by default).
+        :type rings: list
+        :param threshold: the background; by default a straight line across each ray's window.
+        :type threshold: float, optional
+        :return: the fit.
+        :rtype: RingFit
+        :raise ValueError: if a parameter is out of range, or the fit fails.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('ringFit', 'fitRings')
+        return fit_rings(self.averagePattern(), center, rings, threshold)
+
+    def radialProfiles(self, center=None, fit=None, rmax=None, mask=None, pattern=None):
+        """
+        The radial profile of each pattern: the mean of its pixels at each whole-pixel radius
+        from the center, corrected for the lenses' distortion if a *fit* is given, as
+        :py:func:`radial_profile` makes it for one pattern. Profiles across a scan show where
+        the rings of a polycrystalline or amorphous material change. This is a licensed
+        feature, computed in emaps.
+
+        :param center: the patterns' center, ``(column, row)`` in pixels; by default the fit's.
+        :type center: tuple of float, optional
+        :param fit: the distortion to correct, from :py:meth:`fitRings` or
+            :py:func:`fit_rings`; by default none.
+        :type fit: RingFit, optional
+        :param rmax: the last radius, pixels; by default the patterns' nearest edge.
+        :type rmax: float, optional
+        :param mask: the pixels to use, a pattern of values above 0.5 (or ``True``); by default
+            all of them.
+        :type mask: numpy.ndarray, optional
+        :param pattern: one pattern's index, from 0, or ``None`` for all of them.
+        :type pattern: int, optional
+        :return: ``(radii, profiles)``: the radii 0 to *rmax* in whole pixels, and the mean
+            intensity at each, ``(patterns, radii)``, or ``(radii,)`` for one pattern; NaN at a
+            radius with no pixels.
+        :rtype: tuple of numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackRadialProfile', 'radialProfiles')
+        npat, _, shape = self._scan_for('radialProfiles')
+        ccol, crow, dist, m, nbin = _profile_args(center, fit, shape, rmax, mask)
+        if pattern is not None and not 0 <= int(pattern) < npat:
+            raise ValueError(f'pattern must be 0 to {npat - 1}, not {pattern}')
+        page = -1 if pattern is None else int(pattern)
+        count = npat if pattern is None else 1
+        ret, out = stem4d.stackRadialProfile(ccol, crow, dist, m, nbin, page, nbin * count)
+        _check_scan_call(ret, 'The radial profiles')
+        out = out.reshape(count, nbin)
+        return np.arange(nbin), (out if pattern is None else out[0])
+
+    def pixelCorrelation(self, image, scan_shape=None):
+        """
+        Where in the patterns an image of the scan's contrast comes from: the correlation
+        coefficient, from -1 to 1, between *image* and each detector pixel's intensity across
+        the scan, as a map in the patterns' shape. Given a dark-field or fluctuation image, or a
+        map of grains, the map lights up the reflections or rings that make it bright, and
+        shows dark where they make it dark. This is a licensed feature, computed in emaps.
+
+        :param image: one value per scan point, in the scan's shape or flat, such as an image
+            from :py:meth:`generateBDF` or :py:meth:`fluctuationImage`. Scan points where it is
+            NaN are left out.
+        :type image: numpy.ndarray
+        :param scan_shape: ``(rows, columns)`` of the scan; by default the shape the scan was
+            read with, or one row.
+        :type scan_shape: tuple of int, optional
+        :return: the map, ``(rows, columns)`` like a pattern. A pixel whose intensity doesn't
+            change over the scan points kept scores 0.
+        :rtype: numpy.ndarray
+        :raise ValueError: if *image* doesn't hold one value per pattern, keeps fewer than two,
+            or is flat.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackPixelCorrelation', 'pixelCorrelation')
+        npat, _, shape = self._scan_for('pixelCorrelation', scan_shape)
+        y = np.asarray(image, dtype=np.float64)
+        if y.size != npat:
+            raise ValueError(f'image has {y.size} values for {npat} patterns')
+        y = y.ravel()
+        keep = ~np.isnan(y)
+        if not np.all(np.isfinite(y[keep])):
+            raise ValueError('image must be finite, or NaN at the scan points to leave out')
+        if np.count_nonzero(keep) < 2:
+            raise ValueError('image must keep at least two scan points')
+        if np.ptp(y[keep]) == 0:
+            raise ValueError('image is flat over the scan points kept: it correlates with nothing')
+        ret, out = stem4d.stackPixelCorrelation(np.ascontiguousarray(y, dtype=np.float32),
+                                                shape[0] * shape[1])
+        _check_scan_call(ret, 'The pixel correlation')
+        return out.reshape(shape)
 
     @staticmethod
     def convertImage(

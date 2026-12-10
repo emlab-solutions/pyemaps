@@ -124,5 +124,29 @@ path:
 
    ret, data = StackImage('adftest900.im3', ndtype=EM_INT).generateMaskedImage(mask_file, 30)
 
+Where an image's contrast comes from
+------------------------------------
+
+:py:meth:`StackImage.pixelCorrelation <pyemaps.stackimg.StackImage.pixelCorrelation>` works the
+other way round: given an image of the scan, it finds the detector pixels that make it. For
+each pixel of the patterns it gives the correlation coefficient, from -1 to 1, between the
+image and that pixel's intensity across the scan. The result is a map in the patterns' shape.
+Given a dark field image, or a fluctuation image from :doc:`fem`, the map lights up the
+reflections or rings that make it bright, and shows dark the ones that dim as it brightens:
+
+.. code-block:: python
+
+   import matplotlib.pyplot as plt
+
+   ret, df = scan.generateBDF(center=(128.0, 128.0), rads=(40.0, 60.0))
+   cmap = scan.pixelCorrelation(np.array(df))           # (pattern rows, pattern columns)
+
+   plt.imshow(cmap, cmap='RdBu_r', vmin=-1, vmax=1)
+   plt.show()
+
+The image can be any map of the scan, such as a grain map or a mask drawn by hand. Scan points
+where it is NaN are left out, so the correlation can be limited to one region. A detector pixel
+whose intensity doesn't change over the scan scores 0.
+
 The sample *adf.py* makes the annular dark field, dark field and masked images of this page, and
 *convert_image.py* converts a raw image file; see :doc:`../../examples`.

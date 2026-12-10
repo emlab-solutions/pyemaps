@@ -228,6 +228,7 @@ if PKG_TYPE != TYPE_FREE:
         # python not allowing numeric starting letter for variables such as 4dstem  
         from emaps.stem4d import send, ediom
         try:
-            from .stackimg import StackImage, polar_transform
+            from .stackimg import (StackImage, polar_transform, fit_rings, radial_profile,
+                                   RingFit)
         except ImportError as e:
             print(f'Error importing image module: {e}. The 4D STEM module not available')
