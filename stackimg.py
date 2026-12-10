@@ -2228,8 +2228,9 @@ class StackImage():
         smoothed first. Pixels moved off one edge come back on the opposite one. This is a
         licensed feature, computed in emaps.
 
-        The new image holds every pattern as 32-bit floats, in a temporary file, as
-        :py:meth:`from_array` makes it, with the scan's shape if it is known.
+        The new image holds every pattern as 32-bit floats, in a temporary ``.im3`` file in
+        the system's temporary folder, as :py:meth:`from_array` makes it, with the scan's
+        shape if it is known.
 
         :param shifts: each pattern's ``(column, row)`` shift in pixels, ``(patterns, 2)`` or in
             the scan's shape, ``(scan rows, scan columns, 2)``. A pattern with a NaN shift is
@@ -2310,8 +2311,9 @@ class StackImage():
         scan. On the scan's edges the square holds fewer patterns. This is a licensed feature,
         computed in emaps.
 
-        The new image holds every pattern as 32-bit floats, in a temporary file, as
-        :py:meth:`from_array` makes it, with the scan's shape.
+        The new image holds every pattern as 32-bit floats, in a temporary ``.im3`` file in
+        the system's temporary folder, as :py:meth:`from_array` makes it, with the scan's
+        shape.
 
         :param size: the square's side, in patterns: odd, 3 to 15.
         :type size: int, optional
