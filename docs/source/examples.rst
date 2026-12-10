@@ -182,5 +182,9 @@ More samples
   it runs, it asks to download it, into a folder that the *adf.ipynb* notebook uses too
   (:py:func:`~pyemaps.fileutils.sample_data_folder`). See :doc:`user_guide/stem4d/imaging`.
   :bdg-info:`Free trial`
+* *stem4d/cepstral_stem.py*: Cepstral STEM: the mean power cepstrum of the experimental image
+  *adftest900.im3*, a scan of nanocrystalline gold, and a Cepstral annular dark field image of
+  its differential cepstra, in which the grain boundaries show. It uses the same 472 MB file as
+  *adf.py*. See :doc:`user_guide/stem4d/cepstral`. :bdg-info:`Free trial`
 * *stem4d/dm_diff.py*: draws kinematic diffraction patterns in DigitalMicrograph; run it inside DM.
   See :doc:`user_guide/third_party`.

@@ -52,6 +52,8 @@ of the pyEMAPS documentation.
   (*licensed*).
 - `adf.py`: bright field, dark field and masked images from an experimental 4D-STEM image,
   `adftest900.im3` (472 MB, from Zenodo) (*licensed*).
+- `cepstral_stem.py`: Cepstral STEM images (the power and differential cepstra of every
+  pattern, and a Cepstral annular dark field image) from `adftest900.im3` (*licensed*).
 - `convert_image.py`: converting a raw image into pyEMAPS' small-header image format
   (*licensed*).
 - `dm_diff.py`: pyEMAPS diffraction in DigitalMicrograph; run it inside DigitalMicrograph.
