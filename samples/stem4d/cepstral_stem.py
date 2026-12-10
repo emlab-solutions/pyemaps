@@ -11,7 +11,7 @@
 
 """Cepstral STEM images from an experimental 4D-STEM scan.
 
-Cepstral STEM, J. M. Zuo's method, takes the cepstrum of every diffraction pattern of a scan:
+Cepstral STEM, a 4D-STEM method, takes the cepstrum of every diffraction pattern of a scan:
 the Fourier transform of the pattern's logarithm, whose peaks sit at interatomic distances.
 The differential cepstrum, against the scan's average pattern, keeps what differs from the
 average structure, such as lattice distortions. Virtual detectors on the cepstra then make

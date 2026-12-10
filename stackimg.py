@@ -2016,9 +2016,8 @@ class StackImage():
         center is the origin, and its pixels are ``1 / fft_size`` of the reciprocal pixel. With
         the camera constant *cc*, in pixels per 1/Å, a cepstral pixel is ``cc / fft_size`` Å.
 
-        The method is J. M. Zuo's, and is described in
-        Y.-T. Shao et al., "Cepstral scanning transmission electron microscopy imaging of
-        severe lattice distortions", Ultramicroscopy (2021) 113252.
+        The method is described in Y.-T. Shao et al., "Cepstral scanning transmission electron
+        microscopy imaging of severe lattice distortions", Ultramicroscopy (2021) 113252.
 
         For Cepstral STEM images, make a :py:class:`StackImage` of the cepstra with
         :py:meth:`from_array` and use its virtual detectors, such as
