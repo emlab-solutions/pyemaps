@@ -33,6 +33,4 @@ into memory and return NumPy arrays. This feature requires :ref:`License Activat
 Every pattern's transform together can be large, patterns x radii x angles floats, so pass
 *pattern* for one.
 
-These are ports of functions from the DigitalMicrograph plug-in that pyEMAPS' 4D-STEM module
-grew from, computed in emaps. As ported, the polar transforms reach the nearest edge in every
-direction.
+These are computed in emaps. The polar transforms reach the nearest edge in every direction.
