@@ -2337,6 +2337,266 @@ class StackImage():
         _check_scan_call(ret, 'Averaging the neighbors')
         return StackImage.from_array(out.reshape(npat, *shape), scan_shape=scan_shape)
 
+    def _fluctuation(self, what, center, rmin, nk, width, angle, band, mask, page, count,
+                     shape):
+        """stackFluctuation's (variances, means), each ``(count, nk)``, after the checks."""
+        ccol, crow = _polar_center(center)
+        if not (0 <= ccol <= shape[1] - 1 and 0 <= crow <= shape[0] - 1):
+            raise ValueError(f'center {center} must lie inside the {shape[1]} x {shape[0]} '
+                             f'patterns')
+        if rmin + nk - 1 + width > shape[0] + shape[1]:
+            raise ValueError(f'The rings must end within {shape[0] + shape[1]} pixels of the '
+                             f'center')
+        angle, band = float(angle), float(band)
+        if not 0 <= angle < 45:
+            raise ValueError(f'angle must be 0 to less than 45 degrees, not {angle:g}')
+        if not (np.isfinite(band) and band >= 0):
+            raise ValueError(f'band must be 0 or more, not {band:g}')
+        m = (np.zeros(0, dtype=np.float32) if mask is None
+             else _pattern_like(mask, shape, 'The mask'))
+        ret, out = stem4d.stackFluctuation(ccol, crow, int(rmin), int(nk), int(width), angle,
+                                           band, m, page, 2 * nk * count)
+        _check_scan_call(ret, what)
+        out = out.reshape(count, 2, nk)
+        return out[:, 0], out[:, 1]
+
+    @staticmethod
+    def _rings(center, shape, width, rmin, rmax):
+        """The rings' inner radii, rmin to rmax: by default to the pattern's nearest edge."""
+        width = int(width)
+        if width < 1:
+            raise ValueError(f'width must be 1 or more, not {width}')
+        rmin = int(rmin)
+        if rmin < 0:
+            raise ValueError(f'rmin must be 0 or more, not {rmin}')
+        if rmax is None:
+            ccol, crow = _polar_center(center)
+            edge = min(ccol, crow, shape[1] - 1 - ccol, shape[0] - 1 - crow)
+            rmax = int(np.floor(edge)) - width
+        rmax = int(rmax)
+        if rmax < rmin:
+            raise ValueError(f'No rings of width {width} from rmin {rmin} to rmax {rmax}: the '
+                             f'last ring must start at or after the first')
+        return width, rmin, rmax - rmin + 1
+
+    def fluctuationSpectra(self, center, width=1, rmin=0, rmax=None, angle=0.0, band=0.0,
+                           mask=None, pattern=None):
+        r"""
+        The fluctuation spectrum of each pattern, for fluctuation electron microscopy (FEM):
+        the normalized variance of the intensity in rings about *center*,
+
+        .. math:: V(k) = \frac{\langle I^2 \rangle}{\langle I \rangle^2} - 1,
+
+        with the means over the pixels of the ring ``k <= r < k + width``, and the mean
+        intensity :math:`\langle I \rangle` there. The variance measures medium-range order:
+        it peaks where many small ordered regions diffract strongly into the ring. This is a
+        licensed feature, computed in emaps.
+
+        :py:meth:`fluctuationSpectrum` averages the spectra over the scan, or part of it, and
+        :py:meth:`fluctuationImage` maps one ring's variance.
+
+        :param center: the patterns' center, ``(column, row)`` in pixels.
+        :type center: tuple of float
+        :param width: each ring's width, in whole pixels.
+        :type width: int, optional
+        :param rmin: the first ring's inner radius, in pixels.
+        :type rmin: int, optional
+        :param rmax: the last ring's inner radius; by default the last ring ends at the
+            pattern's nearest edge.
+        :type rmax: int, optional
+        :param angle: leaves out the pixels within *angle* degrees of the axes through the
+            center (0, 90, 180 and 270 degrees), such as streaks along them; 0 keeps them.
+        :type angle: float, optional
+        :param band: leaves out the pixels within *band* pixels of the center's row or column;
+            0 keeps them.
+        :type band: float, optional
+        :param mask: the pixels to use, a pattern of values above 0.5 (or ``True``), for
+            example to leave out a beam stop; by default all of them.
+        :type mask: numpy.ndarray, optional
+        :param pattern: one pattern's index, from 0, or ``None`` for all of them.
+        :type pattern: int, optional
+        :return: ``(radii, variances, means)``: the rings' inner radii, ``(rings,)``, and the
+            variances and mean intensities, ``(patterns, rings)``, or ``(rings,)`` for one
+            pattern. NaN where a ring has no pixels, or its mean is 0.
+        :rtype: tuple of numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackFluctuation', 'fluctuationSpectra')
+        npat, _, shape = self._scan_for('fluctuationSpectra')
+        width, rmin, nk = self._rings(center, shape, width, rmin, rmax)
+        if pattern is not None and not 0 <= int(pattern) < npat:
+            raise ValueError(f'pattern must be 0 to {npat - 1}, not {pattern}')
+        page = -1 if pattern is None else int(pattern)
+        count = npat if pattern is None else 1
+        var, mean = self._fluctuation('The fluctuation spectra', center, rmin, nk, width, angle,
+                                      band, mask, page, count, shape)
+        radii = np.arange(rmin, rmin + nk)
+        return (radii, var, mean) if pattern is None else (radii, var[0], mean[0])
+
+    def fluctuationSpectrum(self, center, width=1, rmin=0, rmax=None, angle=0.0, band=0.0,
+                            mask=None, scan_mask=None):
+        """
+        The fluctuation spectrum of the scan: :py:meth:`fluctuationSpectra`'s variances and
+        mean intensities averaged over the scan's patterns, or over those *scan_mask* picks,
+        such as the points on one phase. This is a licensed feature, computed in emaps.
+
+        The parameters are :py:meth:`fluctuationSpectra`'s, with *scan_mask* for *pattern*.
+
+        :param scan_mask: the patterns to average, values above 0.5 (or ``True``), with the
+            scan's shape or one value for each pattern; by default all of them.
+        :type scan_mask: numpy.ndarray, optional
+        :return: ``(radii, variance, mean)``, each ``(rings,)``. A pattern whose ring has no
+            pixels, or a mean of 0, is left out of that ring's average; NaN where none is left.
+        :rtype: tuple of numpy.ndarray
+        :raise ValueError: if a parameter is out of range, or *scan_mask* picks no pattern.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackFluctuation', 'fluctuationSpectrum')
+        npat, _, shape = self._scan_for('fluctuationSpectrum')
+        if scan_mask is None:
+            pick = np.ones(npat, dtype=bool)
+        else:
+            sm = np.asarray(scan_mask, dtype=np.float64)
+            if sm.size != npat:
+                raise ValueError(f'scan_mask must have one value for each of the {npat} '
+                                 f'patterns, not {sm.size}')
+            pick = sm.ravel() > 0.5
+            if not pick.any():
+                raise ValueError('scan_mask picks no pattern')
+        width, rmin, nk = self._rings(center, shape, width, rmin, rmax)
+        var, mean = self._fluctuation('The fluctuation spectrum', center, rmin, nk, width,
+                                      angle, band, mask, -1, npat, shape)
+        radii = np.arange(rmin, rmin + nk)
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)   # rings with no value: NaN
+            return radii, np.nanmean(var[pick], axis=0), np.nanmean(mean[pick], axis=0)
+
+    def fluctuationImage(self, center, inner, outer, angle=0.0, band=0.0, mask=None,
+                         scan_shape=None):
+        """
+        A map of the fluctuation in one ring: at each scan point, the normalized variance of
+        its pattern's intensity over the ring ``inner <= r < outer`` about *center*, as
+        :py:meth:`fluctuationSpectra` defines it. Regions with more medium-range order of the
+        spacing the ring picks are brighter. This is a licensed feature, computed in emaps.
+
+        :param center: the patterns' center, ``(column, row)`` in pixels.
+        :type center: tuple of float
+        :param inner: the ring's inner radius, in whole pixels.
+        :type inner: int
+        :param outer: the ring's outer radius, in whole pixels, more than *inner*.
+        :type outer: int
+        :param angle: as for :py:meth:`fluctuationSpectra`.
+        :type angle: float, optional
+        :param band: as for :py:meth:`fluctuationSpectra`.
+        :type band: float, optional
+        :param mask: as for :py:meth:`fluctuationSpectra`.
+        :type mask: numpy.ndarray, optional
+        :param scan_shape: ``(rows, columns)`` of the scan; by default the shape the scan was
+            read with.
+        :type scan_shape: tuple of int, optional
+        :return: the variance at each scan point, ``(scan rows, scan columns)``; NaN where the
+            ring has no pixels, or its mean is 0.
+        :rtype: numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackFluctuation', 'fluctuationImage')
+        npat, scan_shape, shape = self._scan_for('fluctuationImage', scan_shape)
+        inner, outer = int(inner), int(outer)
+        if not 0 <= inner < outer:
+            raise ValueError(f'The ring needs 0 <= inner < outer, not {inner} and {outer}')
+        var, _ = self._fluctuation('The fluctuation image', center, inner, 1, outer - inner,
+                                   angle, band, mask, -1, npat, shape)
+        return var[:, 0].reshape(scan_shape)
+
+    def findDiskPositions(self, disks, pattern=None):
+        """
+        Where each of a few diffracted disks is in each pattern, for nanobeam strain mapping
+        with :py:meth:`gVectorMaps`. A disk's position is the centroid of a square box about
+        it, each pixel weighted by how far it rises above the mean of the box's border, so a
+        flat background drops out. This is a licensed feature, computed in emaps.
+
+        :param disks: each disk's ``((column, row), radius)`` in pixels: where it is on average,
+            for example in :py:meth:`averagePattern`, and a radius large enough to hold it
+            wherever it moves. Its box is the square of side twice the radius, rounded to whole
+            pixels, and must lie inside the patterns. 1 to 64 disks.
+        :type disks: list
+        :param pattern: one pattern's index, from 0, or ``None`` for all of them.
+        :type pattern: int, optional
+        :return: ``(patterns, disks, 2)``: each disk's ``(column, row)`` in pixels, or
+            ``(disks, 2)`` for one pattern. NaN where no pixel in the box rises above its
+            border.
+        :rtype: numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackDiskPositions', 'findDiskPositions')
+        npat, _, shape = self._scan_for('findDiskPositions')
+        try:
+            spec = [(*_polar_center(c), float(r)) for c, r in disks]
+        except (TypeError, ValueError):
+            raise ValueError('disks must be a list of ((column, row), radius)') from None
+        if not 1 <= len(spec) <= 64:
+            raise ValueError(f'Give 1 to 64 disks, not {len(spec)}')
+        for k, (c, r, rad) in enumerate(spec):
+            R = int(np.floor(rad + 0.5)) if np.isfinite(rad) else 0
+            c0, r0 = int(np.floor(c + 0.5)) - R, int(np.floor(r + 0.5)) - R
+            if not (rad >= 1 and c0 >= 0 and r0 >= 0 and c0 + 2 * R <= shape[1]
+                    and r0 + 2 * R <= shape[0]):
+                raise ValueError(f'Disk {k}\'s box, radius {rad:g} about ({c:g}, {r:g}), must '
+                                 f'lie inside the {shape[1]} x {shape[0]} patterns, with a '
+                                 f'radius of 1 or more')
+        if pattern is not None and not 0 <= int(pattern) < npat:
+            raise ValueError(f'pattern must be 0 to {npat - 1}, not {pattern}')
+        page = -1 if pattern is None else int(pattern)
+        count = npat if pattern is None else 1
+        flat = np.ascontiguousarray(np.array(spec, dtype=np.float32).ravel())
+        ret, out = stem4d.stackDiskPositions(flat, page, 2 * len(spec) * count)
+        _check_scan_call(ret, 'Finding the disks')
+        out = out.reshape(count, len(spec), 2)
+        return out if pattern is None else out[0]
+
+    def gVectorMaps(self, disk, origin, scan_shape=None):
+        """
+        Maps of the diffraction vector *g* between two disks at each scan point, for nanobeam
+        strain mapping: *g* is *disk*'s position less *origin*'s, usually the central beam's,
+        as :py:meth:`findDiskPositions` finds them. A lattice spacing along *g* is
+        ``1 / |g|``, so its strain against a reference region is ``|g_ref| / |g| - 1``. This is
+        a licensed feature, computed in emaps.
+
+        :param disk: the diffracted disk's ``((column, row), radius)``, as for
+            :py:meth:`findDiskPositions`.
+        :type disk: tuple
+        :param origin: the reference disk's ``((column, row), radius)``, usually the central
+            beam.
+        :type origin: tuple
+        :param scan_shape: ``(rows, columns)`` of the scan; by default the shape the scan was
+            read with.
+        :type scan_shape: tuple of int, optional
+        :return: ``(g, length, angle)``: *g*'s ``(column, row)`` components in pixels,
+            ``(scan rows, scan columns, 2)``; its length in pixels and its angle in degrees,
+            -180 to 180 counterclockwise from the +column direction as the pattern is displayed
+            (rows running down), each ``(scan rows, scan columns)``. NaN where a disk isn't
+            found.
+        :rtype: tuple of numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackDiskPositions', 'gVectorMaps')
+        npat, scan_shape, _ = self._scan_for('gVectorMaps', scan_shape)
+        pos = self.findDiskPositions([disk, origin])
+        g = (pos[:, 0] - pos[:, 1]).reshape(*scan_shape, 2)
+        length = np.hypot(g[..., 0], g[..., 1])
+        angle = np.degrees(np.arctan2(-g[..., 1], g[..., 0]))
+        return g, length, angle
+
     @staticmethod
     def convertImage(
                 imgfn,

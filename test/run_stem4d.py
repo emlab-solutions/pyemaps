@@ -1185,6 +1185,262 @@ def case_centeringlicense(tmp):
         print(f'RESULT PASS without a license, all {len(calls)} methods raise XDPImageError '
               f'with a license message')
 
+def fem_scan(rows=4, cols=5, h=128, w=136, center=(68.3, 63.7)):
+    """A synthetic scan for FEM: speckle under a smooth halo, with a speckled ring at radius 30
+    in the first half of the scan's patterns, as if ordered there, and a constant ring at radius
+    45 in every pattern."""
+    import numpy as np
+    rng = np.random.default_rng(11)
+    n = rows * cols
+    yy, xx = np.mgrid[0:h, 0:w]
+    r = np.hypot(xx - center[0], yy - center[1])
+    halo = 200 * np.exp(-r / 40) + 20
+    pats = np.empty((n, h, w), np.float32)
+    for p in range(n):
+        img = halo * rng.exponential(1.0, (h, w)) ** 0.3
+        if p < n // 2:
+            ring = (r >= 28) & (r < 33)
+            img[ring] *= rng.exponential(1.0, ring.sum()) * 2
+        img[(r >= 45) & (r < 47)] = 500.0
+        pats[p] = img
+    return pats
+
+
+def numpy_fluctuation(pats, ccol, crow, rmin, nk, width, angle=0.0, band=0.0, mask=None):
+    """stackFluctuation in numpy, ring by ring: (variances, means), each (patterns, rings)."""
+    import numpy as np
+    n, h, w = pats.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    dc, dr = xx - ccol, yy - crow
+    r = np.hypot(dc, dr)
+    keep = np.ones((h, w), bool)
+    if mask is not None:
+        keep &= mask > 0.5
+    if band > 0:
+        keep &= (np.abs(dr) > band) & (np.abs(dc) > band)
+    if angle > 0:
+        th = np.where(r > 0, np.degrees(np.arctan2(-dr, dc)), 0.0) % 360
+        d = th % 90
+        keep &= np.minimum(d, 90 - d) > angle
+    b = np.floor(r).astype(int)
+    a = pats.reshape(n, -1).astype(np.float64)
+    var = np.full((n, nk), np.nan)
+    mean = np.full((n, nk), np.nan)
+    for k in range(nk):
+        sel = (keep & (b >= rmin + k) & (b < rmin + k + width)).ravel()
+        m = sel.sum()
+        if m == 0:
+            continue
+        s1, s2 = a[:, sel].sum(1), (a[:, sel] ** 2).sum(1)
+        ok = s1 != 0
+        var[ok, k] = s2[ok] * m / s1[ok] ** 2 - 1
+        mean[:, k] = s1 / m
+    return var, mean
+
+
+def disk_scan(rows=4, cols=5, h=128, w=136):
+    """A synthetic scan for g vectors: a central beam and two diffracted disks that drift with
+    it, the first at a known, varying spacing: (patterns, true beam (column, row), true g of
+    the first disk (column, row))."""
+    import numpy as np
+    rng = np.random.default_rng(13)
+    n = rows * cols
+    yy, xx = np.mgrid[0:h, 0:w]
+    beam = np.column_stack([68 + rng.uniform(-2, 2, n), 64 + rng.uniform(-2, 2, n)])
+    strain = np.linspace(-0.02, 0.02, n)
+    g1 = np.column_stack([30 * (1 + strain), -12 * (1 + strain)])   # up and to the right
+
+    def disk(c, r, rad, amp):
+        return amp * np.clip(rad + 0.5 - np.hypot(xx - c, yy - r), 0, 1)
+
+    pats = np.empty((n, h, w), np.float32)
+    for p in range(n):
+        c, r = beam[p]
+        img = (disk(c, r, 6, 1000) + disk(c + g1[p, 0], r + g1[p, 1], 5, 300)
+               + disk(c - 25, r + 20, 5, 300) + 40)
+        pats[p] = img + rng.normal(0, 2, img.shape)
+    return pats, beam, g1
+
+
+def numpy_disk_positions(pats, disks):
+    """stackDiskPositions in numpy: (patterns, disks, 2)."""
+    import numpy as np
+    out = np.full((len(pats), len(disks), 2), np.nan)
+    for d, ((c, r), rad) in enumerate(disks):
+        R = int(np.floor(rad + 0.5))
+        c0, r0 = int(np.floor(c + 0.5)) - R, int(np.floor(r + 0.5)) - R
+        s = 2 * R
+        for p, img in enumerate(pats):
+            box = img[r0:r0 + s, c0:c0 + s].astype(np.float64)
+            border = np.concatenate([box[0], box[-1], box[1:-1, 0], box[1:-1, -1]])
+            y = box - border.mean()
+            y[y <= 0] = 0
+            if y.sum() > 0:
+                ii, jj = np.mgrid[0:s, 0:s]
+                out[p, d] = (c0 + (jj * y).sum() / y.sum(), r0 + (ii * y).sum() / y.sum())
+    return out
+
+
+def case_fem(tmp, out_file=None):
+    """fluctuationSpectra, fluctuationSpectrum, fluctuationImage, findDiskPositions and
+    gVectorMaps against numpy transcriptions, and the g vectors against a known strain."""
+    import numpy as np
+    from pyemaps import StackImage
+
+    pats = fem_scan()
+    n, h, w = pats.shape
+    c = (68.3, 63.7)
+    si = StackImage.from_array(pats, scan_shape=(4, 5))
+    fails, saved = [], {}
+
+    def close(a, b, rel=2e-5):
+        same_nan = np.array_equal(np.isnan(a), np.isnan(b))
+        d = np.nanmax(np.abs(a - b) / np.maximum(np.abs(b), 1e-3)) if np.any(~np.isnan(b)) else 0
+        return same_nan and d < rel, d
+
+    # spectra: default rings, then with each cut-off and a mask, and wider rings
+    yy, xx = np.mgrid[0:h, 0:w]
+    stop = (np.abs(xx - 100) > 6) | (np.abs(yy - 63) > 6)       # a beam stop to leave out
+    settings = [dict(), dict(angle=10.0), dict(band=3.0), dict(mask=stop),
+                dict(width=4, rmin=5, rmax=50, angle=5.0, band=2.0)]
+    for kw in settings:
+        radii, var, mean = si.fluctuationSpectra(c, **kw)
+        width = kw.get('width', 1)
+        rv, rm = numpy_fluctuation(pats, *c, int(radii[0]), len(radii), width,
+                                   kw.get('angle', 0.0), kw.get('band', 0.0), kw.get('mask'))
+        okv, dv = close(var, rv)
+        okm, dm = close(mean, rm)
+        name = ', '.join(k for k in kw) or 'defaults'
+        if not (okv and okm):
+            fails.append(f'fluctuationSpectra({name}): variance {dv:.1e}, mean {dm:.1e} from '
+                         f'numpy')
+        saved['spectra_' + name.replace(', ', '_')] = var
+    radii, var, mean = si.fluctuationSpectra(c)
+    if radii[0] != 0 or radii[-1] + 1 > min(c[0], c[1], w - 1 - c[0], h - 1 - c[1]):
+        fails.append(f'default rings {radii[0]} to {radii[-1]} do not end at the nearest edge')
+    # the constant ring has no fluctuation; the ordered half fluctuates more at radius 30
+    if not np.all(np.abs(var[:, 45]) < 1e-6):
+        fails.append(f'the constant ring at 45 has variance {np.abs(var[:, 45]).max():.1e}')
+    if not var[:n // 2, 30].min() > 2 * var[n // 2:, 30].max():
+        fails.append('the ordered half does not stand out at radius 30')
+    one = si.fluctuationSpectra(c, pattern=7)
+    if not (np.array_equal(one[1], var[7], equal_nan=True)
+            and np.array_equal(one[2], mean[7], equal_nan=True)):
+        fails.append('fluctuationSpectra(pattern=7) differs from its row of all of them')
+    masked = np.zeros(h * w, bool).reshape(h, w)
+    nv = si.fluctuationSpectra(c, mask=masked, pattern=0)[1]
+    if not np.all(np.isnan(nv)):
+        fails.append('a mask leaving out every pixel did not give NaN')
+
+    # the scan's spectrum: the mean over the patterns scan_mask picks
+    pick = np.zeros((4, 5), bool)
+    pick[:2] = True
+    r2, v2, m2 = si.fluctuationSpectrum(c, scan_mask=pick)
+    if not (np.allclose(v2, np.nanmean(var[:n // 2], 0), rtol=1e-6, equal_nan=True)
+            and np.allclose(m2, np.nanmean(mean[:n // 2], 0), rtol=1e-6, equal_nan=True)):
+        fails.append('fluctuationSpectrum(scan_mask) is not the mean of the picked spectra')
+    rall = si.fluctuationSpectrum(c)[1]
+    if not np.allclose(rall, np.nanmean(var, 0), rtol=1e-6, equal_nan=True):
+        fails.append('fluctuationSpectrum is not the mean of all the spectra')
+    saved['spectrum'] = v2
+
+    # one ring's map
+    img = si.fluctuationImage(c, 28, 33, angle=4.0)
+    ref = numpy_fluctuation(pats, *c, 28, 1, 5, 4.0)[0][:, 0].reshape(4, 5)
+    ok, d = close(img, ref)
+    if not ok or img.shape != (4, 5):
+        fails.append(f'fluctuationImage: {d:.1e} from numpy, shape {img.shape}')
+    saved['image'] = img
+
+    # disks and g vectors
+    dpats, beam, g1 = disk_scan()
+    ds = StackImage.from_array(dpats, scan_shape=(4, 5))
+    disks = [((98, 52), 11), ((68, 64), 10), ((43, 84), 11)]
+    pos = ds.findDiskPositions(disks)
+    d = np.max(np.abs(pos - numpy_disk_positions(dpats, disks)))
+    off = np.max(np.abs(pos[:, 1] - beam))
+    if not (d < 1e-3 and off < 0.3):
+        fails.append(f'findDiskPositions: {d:.1e} px from numpy, beam {off:.2f} from the truth')
+    if not np.array_equal(ds.findDiskPositions(disks, pattern=5), pos[5]):
+        fails.append('findDiskPositions(pattern=5) differs from its row of all of them')
+    g, length, angle = ds.gVectorMaps(disks[0], disks[1])
+    gerr = np.max(np.abs(g.reshape(-1, 2) - g1))
+    true_len = np.hypot(g1[:, 0], g1[:, 1]).reshape(4, 5)
+    strain = length[0, 0] / length - 1           # against the first scan point
+    true_strain = true_len[0, 0] / true_len - 1
+    serr = np.max(np.abs(strain - true_strain))
+    aerr = np.max(np.abs(angle - np.degrees(np.arctan2(12, 30))))
+    if not (gerr < 0.3 and serr < 0.005 and aerr < 0.5 and g.shape == (4, 5, 2)):
+        fails.append(f'gVectorMaps: g {gerr:.2f} px, strain {serr:.4f}, angle {aerr:.2f} deg '
+                     f'from the truth')
+    # the opposite disk, down and to the left: the angle's quadrant
+    a3 = ds.gVectorMaps(disks[2], disks[1])[2]
+    if not np.max(np.abs(a3 - np.degrees(np.arctan2(-20, -25)))) < 0.5:
+        fails.append(f'gVectorMaps: the angle {a3.mean():.1f} is not in the third quadrant')
+    flat = StackImage.from_array(np.full((4, 128, 128), 5.0, np.float32), scan_shape=(2, 2))
+    if not np.all(np.isnan(flat.findDiskPositions([((64, 64), 8)]))):
+        fails.append('a flat box did not give NaN')
+    saved['positions'] = pos
+
+    refusals = [
+        ('center outside', lambda: si.fluctuationSpectra((w + 5, 10))),
+        ('width 0', lambda: si.fluctuationSpectra(c, width=0)),
+        ('rmin negative', lambda: si.fluctuationSpectra(c, rmin=-1)),
+        ('rmax below rmin', lambda: si.fluctuationSpectra(c, rmin=20, rmax=10)),
+        ('rings too far', lambda: si.fluctuationSpectra(c, rmax=1000)),
+        ('angle 45', lambda: si.fluctuationSpectra(c, angle=45.0)),
+        ('band negative', lambda: si.fluctuationSpectra(c, band=-1)),
+        ('mask wrong size', lambda: si.fluctuationSpectra(c, mask=np.ones((5, 5)))),
+        ('pattern out of range', lambda: si.fluctuationSpectra(c, pattern=n)),
+        ('scan_mask wrong size', lambda: si.fluctuationSpectrum(c, scan_mask=np.ones(3))),
+        ('scan_mask picks none', lambda: si.fluctuationSpectrum(c, scan_mask=np.zeros(n))),
+        ('ring inner >= outer', lambda: si.fluctuationImage(c, 30, 30)),
+        ('no disks', lambda: ds.findDiskPositions([])),
+        ('disk box outside', lambda: ds.findDiskPositions([((5, 64), 9)])),
+        ('disk radius 0.4', lambda: ds.findDiskPositions([((64, 64), 0.4)])),
+        ('disk not a pair', lambda: ds.findDiskPositions([(64, 64, 9)])),
+    ]
+    for name, call in refusals:
+        try:
+            call()
+            fails.append(f'not refused: {name}')
+        except ValueError:
+            pass
+    if out_file:
+        np.savez(out_file, **saved)
+    if fails:
+        print('RESULT FAIL ' + '; '.join(fails))
+    else:
+        print(f'RESULT PASS {n} patterns: fluctuation spectra ({len(settings)} settings), the '
+              f'scan spectrum and a ring map match numpy; disk positions match numpy and the '
+              f'drifting beam; g vectors recover a 2% strain within {serr:.4f} and the angle '
+              f'within {aerr:.2f} deg; {len(refusals)} refusals')
+
+
+def case_femlicense(tmp):
+    """Without a license, the FEM and g-vector methods are refused with a license message."""
+    import numpy as np
+    from pyemaps import StackImage, XDPImageError
+    calls = {'fluctuationSpectra': lambda s: s.fluctuationSpectra((64, 64)),
+             'fluctuationSpectrum': lambda s: s.fluctuationSpectrum((64, 64)),
+             'fluctuationImage': lambda s: s.fluctuationImage((64, 64), 10, 20),
+             'findDiskPositions': lambda s: s.findDiskPositions([((64, 64), 8)]),
+             'gVectorMaps': lambda s: s.gVectorMaps(((80, 64), 8), ((64, 64), 8))}
+    bad = []
+    for name, call in calls.items():
+        si = StackImage.from_array(np.ones((4, 128, 128), dtype=np.float32), scan_shape=(2, 2))
+        try:
+            call(si)
+            bad.append(f'{name} ran')
+        except XDPImageError as e:
+            if 'license' not in str(e).lower():
+                bad.append(f'{name}: {e}')
+    if bad:
+        print('RESULT FAIL without a license: ' + '; '.join(bad))
+    else:
+        print(f'RESULT PASS without a license, all {len(calls)} methods raise XDPImageError '
+              f'with a license message')
+
 
 def run_child(*args):
     p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case', *args],
@@ -1855,6 +2111,51 @@ def check_centering():
     return results
 
 
+def check_fem():
+    import tempfile
+    import numpy as np
+    results = []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('fem', tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('FEM and g vectors', ok, line[7:] if line else child_failure(code, err)))
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        empty = os.path.join(tmp, 'nolicense')
+        os.makedirs(empty)
+        env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                            'femlicense', tmp], capture_output=True, text=True, cwd=HERE,
+                           env=env)
+    line = next((l for l in p.stdout.splitlines() if l.startswith('RESULT')), None)
+    ok = p.returncode == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('FEM and g vectors without a license', ok,
+                    line[7:] if line else child_failure(p.returncode, p.stderr)))
+
+    # the results mustn't depend on the number of threads
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        saved, ok = {}, False
+        for n in ('1', '4'):
+            out_file = os.path.join(tmp, f'fem{n}.npz')
+            p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                                'fem', tmp, out_file], capture_output=True, text=True,
+                               cwd=HERE, env=dict(os.environ, OMP_NUM_THREADS=n))
+            if p.returncode != 0 or not os.path.exists(out_file):
+                msg = f'{n} threads: {child_failure(p.returncode, p.stderr)}'
+                break
+            with np.load(out_file) as z:
+                saved[n] = {k: z[k] for k in z.files}
+        else:
+            differ = [k for k in saved['1']
+                      if not np.array_equal(saved['1'][k], saved['4'][k], equal_nan=True)]
+            ok = not differ
+            msg = (f'{len(saved["1"])} results identical with OMP_NUM_THREADS 1 and 4' if ok
+                   else f'1 and 4 threads differ in {differ}')
+    results.append(('FEM and g vectors: thread count', ok, msg))
+    return results
+
+
 def summary_line(lines, key):
     return next((l.strip() for l in lines if key in l), '')
 
@@ -1885,6 +2186,7 @@ def main():
         results += check_scananalysis()
         results += check_cepstrum()
         results += check_centering()
+        results += check_fem()
     else:
         ref = None
 
@@ -1967,5 +2269,9 @@ if __name__ == '__main__':
             case_centering(*rest)
         elif kind == 'centeringlicense':
             case_centeringlicense(*rest)
+        elif kind == 'fem':
+            case_fem(*rest)
+        elif kind == 'femlicense':
+            case_femlicense(*rest)
         sys.exit(0)
     sys.exit(main())

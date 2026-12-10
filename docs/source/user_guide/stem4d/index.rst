@@ -56,6 +56,20 @@ data files needs no license.
       Undoing the descan, the drift of the central beam across a scan, and averaging each
       pattern with its neighbors for less noise.
 
+   .. grid-item-card:: Fluctuation electron microscopy
+      :link: fem
+      :link-type: doc
+
+      The variance of the intensity in rings of the patterns, for medium-range order: the
+      scan's spectrum, each pattern's, and maps of one ring.
+
+   .. grid-item-card:: Strain maps from diffracted disks
+      :link: strain
+      :link-type: doc
+
+      Find diffracted disks in every pattern, and map the vector g between two of them, for
+      strain and lattice rotation.
+
    .. grid-item-card:: Average patterns and polar transforms
       :link: averages
       :link-type: doc
@@ -79,5 +93,7 @@ data files needs no license.
    similar
    cepstral
    centering
+   fem
+   strain
    averages
    data
