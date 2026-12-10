@@ -563,7 +563,8 @@ class StackImage():
         ``pip install "pyemaps[emd]"``); and pyEMAPS' own ``.im3``.
 
         A single pattern is analysed as a numpy image (``E_NPY``). A stack, such as a 4D-STEM
-        scan, is copied to a temporary small-header file, removed when the image is deleted;
+        scan, is copied to a temporary ``.im3`` file in the system's temporary folder
+        (``tempfile.gettempdir()``), removed when the image is deleted;
         :py:attr:`~pyemaps.stackimg.StackImage.scan_shape` keeps the scan's shape, so
         :py:meth:`~pyemaps.stackimg.StackImage.generateBDF` and
         :py:meth:`~pyemaps.stackimg.StackImage.generateMaskedImage` know the scan width.
@@ -641,8 +642,9 @@ class StackImage():
         :py:meth:`cepstrum` returns, so the analysis methods work on it: for example
         :py:meth:`generateBDF` on cepstra makes Cepstral STEM images.
 
-        The stack is copied to a temporary small-header file, removed when the image is
-        deleted, as :py:meth:`from_file` does.
+        The stack is copied to a temporary ``.im3`` file in the system's temporary folder
+        (``tempfile.gettempdir()``), removed when the image is deleted, as
+        :py:meth:`from_file` does.
 
         :param data: the patterns, ``(patterns, rows, columns)``, or a 4D scan
             ``(scan rows, scan columns, rows, columns)``. 16-bit integers are kept as such;
