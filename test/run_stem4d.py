@@ -2035,7 +2035,7 @@ def case_scanmemory(tmp):
     """Scans held in memory against the same scans in temporary files, emaps' loaded scan
     reused only while it is the right one, and the fallback to a file."""
     import numpy as np
-    from pyemaps import StackImage, EL_ONE, stackimg
+    from pyemaps import StackImage, EL_ONE, stackimg, stem4d
     from pyemaps.expimage import write_im3
     pats = fem_scan()
     n, h, w = pats.shape
@@ -2045,8 +2045,9 @@ def case_scanmemory(tmp):
     fil = StackImage.from_array(pats, sh, in_memory=False)
     if mem.fname is not None or mem._stack is None:
         fails.append('in_memory=True made a file')
-    if not (fil.fname and os.path.exists(fil.fname) and fil._stack is None):
-        fails.append('in_memory=False made no file')
+    if not (isinstance(fil._stack, np.memmap) and fil._stack_file
+            and os.path.exists(fil._stack_file)):
+        fails.append('in_memory=False made no memory-mapped file')
     c = (68.3, 63.7)
     shifts = np.tile([1.25, -0.5], (n, 1))
     calls = {
@@ -2119,7 +2120,7 @@ def case_scanmemory(tmp):
     # from_file, in memory and not
     r_mem = StackImage.from_file(path, scan_shape=sh, in_memory=True)
     r_fil = StackImage.from_file(path, scan_shape=sh, in_memory=False)
-    if r_mem._stack is None or r_fil._stack is not None:
+    if isinstance(r_mem._stack, np.memmap) or not isinstance(r_fil._stack, np.memmap):
         fails.append('from_file ignored in_memory')
     elif not np.array_equal(r_mem.averagePattern(), r_fil.averagePattern()):
         fails.append('from_file: in memory and in a file differ')
@@ -2139,12 +2140,55 @@ def case_scanmemory(tmp):
         fails.append('with an older emaps, the scan stayed in memory')
     elif not np.array_equal(old.averagePattern(), base):
         fails.append('the older-emaps file\'s average differs')
-    if low._stack is not None or not low.fname:
+    if not isinstance(low._stack, np.memmap):
         fails.append('with no memory to spare, the scan stayed in memory')
     elif not np.array_equal(low.averagePattern(), base):
         fails.append('the file fallback\'s average differs')
-    if unknown._stack is None:
+    if unknown._stack is None or isinstance(unknown._stack, np.memmap):
         fails.append('with the memory unknown, the scan went to a file')
+    # the mapped file goes with its image
+    mapped = low._stack_file
+    del low
+    import gc
+    gc.collect()
+    if os.path.exists(mapped):
+        fails.append('a memory-mapped scan\'s file outlived its image')
+
+    # results larger than one emaps call returns, or than a part of a new scan, come in parts:
+    # the same results with tiny limits
+    parts = {
+        'shiftPatterns': lambda s: s.shiftPatterns(shifts, subpixel=True)._stack,
+        'averageNeighbors': lambda s: s.averageNeighbors(3)._stack,
+        'polarTransform': lambda s: s.polarTransform(c),
+        'cepstrum': lambda s: s.cepstrum(size=32, fft_size=256),
+    }
+    whole = {k: np.array(f(mem)) for k, f in parts.items()}
+    lim = stackimg._MAX_CALL_VALUES, stackimg._SCAN_PART_VALUES
+    try:
+        stackimg._MAX_CALL_VALUES = 5000                # less than one pattern
+        stackimg._SCAN_PART_VALUES = 3 * h * w          # three patterns a part
+        for k, f in parts.items():
+            if not np.array_equal(np.array(f(mem)), whole[k]):
+                fails.append(f'{k}: in parts differs')
+    finally:
+        stackimg._MAX_CALL_VALUES, stackimg._SCAN_PART_VALUES = lim
+
+    # the small-header file: patterns past 32767 (its 16 bits are unsigned), at most 65535
+    from pyemaps.expimage import _sh_layout
+    big = os.path.join(tmp, 'n40000.im3')
+    with open(big, 'wb') as f:
+        f.write(np.array([1, 1, 40000, 11], '<u2').tobytes())
+        f.write(np.zeros(40000, '<i2').tobytes())
+    lay = _sh_layout(big)
+    if lay is None or lay[:3] != (1, 1, 40000):
+        fails.append(f'a small-header file of 40000 patterns reads as {lay}')
+    try:
+        write_im3(os.path.join(tmp, 'too_many.im3'), np.broadcast_to(np.int16(0), (65536, 100, 100)))
+        fails.append('not refused: an .im3 file of 65536 patterns')
+    except ValueError:
+        pass
+    if stem4d.MAX_IMAGESTACK < 65536:
+        fails.append(f'emaps takes only {stem4d.MAX_IMAGESTACK} patterns')
     if real() is None or real() <= 0:
         fails.append(f'the memory available is {real()}')
     refusals = [('a 2-D array', lambda: StackImage.from_array(pats[0])),
@@ -2161,7 +2205,8 @@ def case_scanmemory(tmp):
         print(f'RESULT PASS {len(calls)} methods give identical results in memory and from a '
               f'file; the loaded scan is reused only while it is the right one (after another '
               f'scan, generateBDF, a deleted image and a one-pattern load); copies, int16, a '
-              f'changed file, from_file and the fallback to a file all check out')
+              f'changed file, from_file, the fallback to a memory-mapped file, results in '
+              f'parts and the 16-bit file header all check out')
 
 
 def run_child(*args):
