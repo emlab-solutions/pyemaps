@@ -9,6 +9,11 @@ the rings of a pattern, such as a polycrystalline standard's or an amorphous fil
 the distortion and the rings' center, and corrects the distortion in radial profiles. This
 feature requires :ref:`License Activation`.
 
+.. seealso::
+
+   Steps 4 and 5 of the notebook :doc:`stem4d_analysis.ipynb <../../notebooks/stem4d_analysis>`
+   fit the rings of a real scan and correct its profiles, shown here with its plots and output.
+
 Fitting the rings
 -----------------
 
@@ -56,6 +61,15 @@ radius for every ring, so similar ellipticities on all the rings are a sign of a
 Choose windows wide enough to hold each ring wherever it is, given how far the starting center
 is off, and narrow enough to hold no other ring. A ring found along fewer than 12 rays isn't
 fitted: the call fails, and says which ring.
+
+On *adftest900.im3*, the 4D-STEM test scan, the two inner rings give an ellipticity of about 2%,
+with the long axis near 20 degrees; the outer ring is spottier, and its fit less certain. The
+sample *ring_fit.py* makes this figure: the fitted rings over the average pattern, each ring's
+radius against the angle, the average pattern's profile with and without the correction, and
+every pattern's corrected profile.
+
+.. image:: ../../_static/images/ring_fit.png
+   :width: 100%
 
 Corrected radial profiles
 -------------------------

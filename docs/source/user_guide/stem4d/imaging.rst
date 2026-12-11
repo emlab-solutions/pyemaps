@@ -146,7 +146,9 @@ reflections or rings that make it bright, and shows dark the ones that dim as it
 
 The image can be any map of the scan, such as a grain map or a mask drawn by hand. Scan points
 where it is NaN are left out, so the correlation can be limited to one region. A detector pixel
-whose intensity doesn't change over the scan scores 0.
+whose intensity doesn't change over the scan scores 0. The sample *fem.py*, and Step 7 of the
+notebook :doc:`stem4d_analysis.ipynb <../../notebooks/stem4d_analysis>`, find the reflections
+behind a fluctuation image this way.
 
 The sample *adf.py* makes the annular dark field, dark field and masked images of this page, and
 *convert_image.py* converts a raw image file; see :doc:`../../examples`.

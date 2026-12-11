@@ -8,6 +8,17 @@ pattern so the beams line up. It can also
 average each pattern with its neighbors in the scan, for less noise. These features require
 :ref:`License Activation`.
 
+.. seealso::
+
+   The notebook :doc:`stem4d_analysis.ipynb <../../notebooks/stem4d_analysis>` takes a real scan from centering
+   through ring fits, fluctuation electron microscopy and Cepstral STEM, step by step, shown here
+   with its plots and output. Its Step 3 centers the scan as below.
+
+.. toctree::
+   :hidden:
+
+   ../../notebooks/stem4d_analysis
+
 Each of these methods returns a new :py:class:`~pyemaps.stackimg.StackImage`, with the scan's
 shape, ready for every analysis method. It holds the patterns as 32-bit floats in a temporary
 ``.im3`` file in the system's temporary folder, as
@@ -65,10 +76,16 @@ by the plane, corrects the descan without them:
 
    centered = scan.shiftPatterns(np.array([263.0, 263.0]) - plane)
 
-On *adftest900.im3*, the 30 x 30 scan of a nanocrystalline gold film that the samples use, the
+On *adftest900.im3*, the 30 x 30 scan of a nanocrystalline film that the samples use, the
 beam stays within about a pixel of its average in most patterns, and the larger offsets follow
 the grain boundaries. Finding the 900 beams takes under half a second; the centered scan, a few
-seconds, mostly to write it.
+seconds, mostly to write it. The sample *centering.py* makes this figure: the beam's column and
+row across the scan, its distance from the fitted plane, the shift the plane gives each pattern
+(under a pixel: this scan has little descan), and a pattern alone and averaged with its
+neighbors.
+
+.. image:: ../../_static/images/centering.png
+   :width: 100%
 
 Lining up by the diffracted disks
 ---------------------------------

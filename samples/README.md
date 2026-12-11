@@ -54,6 +54,14 @@ of the pyEMAPS documentation.
   `adftest900.im3` (472 MB, from Zenodo) (*licensed*).
 - `cepstral_stem.py`: Cepstral STEM images (the power and differential cepstra of every
   pattern, and a Cepstral annular dark field image) from `adftest900.im3` (*licensed*).
+- `centering.py`: the central beam found in every pattern of `adftest900.im3`, the descan undone
+  by a plane fitted to it, and each pattern averaged with its 3 x 3 neighbors (*licensed*).
+- `ring_fit.py`: the rings of `adftest900.im3`'s average pattern fitted for their center and
+  elliptical distortion, and radial profiles corrected for it (*licensed*).
+- `fem.py`: fluctuation electron microscopy of `adftest900.im3`: the fluctuation spectrum, the
+  map of its strongest ring, and the detector pixels that make the map's contrast (*licensed*).
+- `strain_map.py`: strain and rotation maps from the diffracted disks of a synthetic nanobeam
+  scan, compared with the true ones (*licensed*).
 - `convert_image.py`: converting a raw image into pyEMAPS' small-header image format
   (*licensed*).
 - `dm_diff.py`: pyEMAPS diffraction in DigitalMicrograph; run it inside DigitalMicrograph.
