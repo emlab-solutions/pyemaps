@@ -85,6 +85,13 @@ data files needs no license.
       Score each pattern's rotation and mirror symmetry, map it across a scan of
       convergent-beam patterns, and find the center about which a pattern is most symmetric.
 
+   .. grid-item-card:: Principal component analysis
+      :link: pca
+      :link-type: doc
+
+      The patterns along which a scan varies most, maps of where each is, and patterns rebuilt
+      with their noise left out.
+
    .. grid-item-card:: Average patterns and polar transforms
       :link: averages
       :link-type: doc
@@ -112,5 +119,6 @@ data files needs no license.
    strain
    rings
    symmetry
+   pca
    averages
    data

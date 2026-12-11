@@ -696,6 +696,101 @@ def symmetry_center(image, center, operations=(2,), rmin=0.0, rmax=None, mask=No
     return float(out[0]), float(out[1]), float(out[2])
 
 
+PCA_MAXCOMP = 256        # the components one call can return
+PCA_EXACT_MAX = 2048     # the patterns up to which method='auto' is exact
+
+
+class PCAResult:
+    """
+    The principal component analysis of a 4D-STEM scan, from :py:meth:`StackImage.pca`. Each
+    pattern is a row of the data, and each detector pixel used a variable. The components are
+    patterns: the directions in which the scan's patterns vary most, largest first. Each
+    pattern's scores are its projections on them, so a component's scores across the scan are
+    a map of where it is.
+
+    :ivar variances: each component's variance, largest first, ``(n,)``.
+    :vartype variances: numpy.ndarray
+    :ivar explained: each component's share of the total variance, ``(n,)``.
+    :vartype explained: numpy.ndarray
+    :ivar total_variance: the variance of all the components together.
+    :vartype total_variance: float
+    :ivar scores: each component's score at each scan point, ``(n, scan rows, scan columns)``.
+    :vartype scores: numpy.ndarray
+    :ivar components: the components, ``(n, rows, columns)`` like a pattern, each of unit length,
+        its largest value positive; NaN at the pixels left out.
+    :vartype components: numpy.ndarray
+    :ivar mean: the mean pattern, of the values the analysis used (scaled, with *poisson*);
+        NaN at the pixels left out.
+    :vartype mean: numpy.ndarray
+    :ivar method: ``'exact'`` or ``'randomized'``.
+    :vartype method: str
+    :ivar poisson: whether the values were scaled for counting noise.
+    :vartype poisson: bool
+    :ivar pattern_factors: with *poisson*, the square root of each pattern's mean, ``(patterns,)``;
+        else 1.
+    :vartype pattern_factors: numpy.ndarray
+    :ivar pixel_factors: with *poisson*, the square root of each pixel's mean, ``(rows,
+        columns)``; else 1; NaN at the pixels left out.
+    :vartype pixel_factors: numpy.ndarray
+    """
+
+    def __init__(self, out, k, npat, scan_shape, shape, poisson):
+        npix = shape[0] * shape[1]
+        o = 0
+        self.total_variance = float(out[0])
+        self.method = 'exact' if int(out[1]) == 1 else 'randomized'
+        self.variances = np.array(out[2:2 + k], dtype=np.float64)
+        o = 2 + k
+        self.explained = (self.variances / self.total_variance if self.total_variance > 0
+                          else np.full(k, np.nan))
+        self.scores = out[o:o + k * npat].reshape(k, *scan_shape).copy()
+        o += k * npat
+        self.mean = out[o:o + npix].reshape(shape).copy()
+        o += npix
+        self.components = out[o:o + k * npix].reshape(k, *shape).copy()
+        o += k * npix
+        self.pattern_factors = out[o:o + npat].copy()
+        o += npat
+        self.pixel_factors = out[o:o + npix].reshape(shape).copy()
+        self.poisson = bool(poisson)
+
+    def reconstruct(self, n=None, patterns=None):
+        """
+        Patterns rebuilt from the mean and the first *n* components: with few components, the
+        scan with its noise left out. With *poisson*, the scaling is undone.
+
+        :param n: how many components, 0 to all of them (the default).
+        :type n: int, optional
+        :param patterns: the patterns' indexes, from 0, or ``None`` for all of them.
+        :type patterns: int or list of int, optional
+        :return: ``(patterns, rows, columns)``, or ``(rows, columns)`` for one index; NaN at
+            the pixels left out.
+        :rtype: numpy.ndarray
+        """
+        k = len(self.variances)
+        n = k if n is None else int(n)
+        if not 0 <= n <= k:
+            raise ValueError(f'n must be 0 to {k}, not {n}')
+        npat = self.pattern_factors.size
+        one = patterns is not None and np.ndim(patterns) == 0
+        idx = (np.arange(npat) if patterns is None
+               else np.atleast_1d(np.asarray(patterns, dtype=np.int64)))
+        if idx.size and (idx.min() < 0 or idx.max() >= npat):
+            raise ValueError(f'patterns must be 0 to {npat - 1}')
+        s = self.scores.reshape(k, -1)[:n, idx].T                       # (count, n)
+        flat = self.components.reshape(k, -1)[:n]                        # (n, pixels)
+        out = self.mean.reshape(1, -1) + s @ np.nan_to_num(flat)
+        out = out * self.pattern_factors[idx, None] * self.pixel_factors.reshape(1, -1)
+        out = out.reshape(idx.size, *self.mean.shape)
+        return out[0] if one else out
+
+    def __repr__(self):
+        shown = ', '.join(f'{100 * e:.2f}%' for e in self.explained[:5])
+        more = ', ...' if len(self.explained) > 5 else ''
+        return (f'PCAResult({len(self.variances)} components, {self.method}, '
+                f'explained=[{shown}{more}])')
+
+
 class StackImage():
     """
     An experimental diffraction image, or a stack of them, for 4D-STEM analysis with the
@@ -3186,6 +3281,66 @@ class StackImage():
         _check_scan_call(ret, 'The symmetry centers')
         out = out.reshape(count, 3)
         return out if pattern is None else out[0]
+
+    def pca(self, n_components=10, mask=None, poisson=False, method='auto', seed=0,
+            scan_shape=None):
+        """
+        Principal component analysis of the scan: the patterns along which the scan varies
+        most, with maps of where each is, and the patterns rebuilt from the first few with
+        their noise left out (:py:meth:`PCAResult.reconstruct`). Each pattern is a row of the
+        data and each detector pixel used a variable; the data's mean pattern is taken off
+        first. This is a licensed feature, computed in emaps with Intel MKL.
+
+        With *poisson*, each value is first divided by the square root of its pattern's mean
+        and its pixel's mean, which evens out counting noise, so that the components follow the
+        structure rather than the brightest pixels (M. R. Keenan and P. G. Kotula, Surface and
+        Interface Analysis 36 (2004) 203-212). Pixels whose mean is 0 are then left out.
+
+        :param n_components: how many components to return, 1 to 256, fewer than the patterns.
+        :type n_components: int, optional
+        :param mask: the detector pixels to use, a pattern of values above 0.5 (or ``True``),
+            for example leaving out a saturated central beam; by default all of them.
+        :type mask: numpy.ndarray, optional
+        :param poisson: scale for counting noise.
+        :type poisson: bool, optional
+        :param method: ``'exact'``, from the matrix of the patterns, for up to 2048 patterns;
+            ``'randomized'``, a randomized SVD (N. Halko, P.-G. Martinsson and J. A. Tropp,
+            SIAM Review 53 (2011) 217-288), for any number; or ``'auto'``, exact up to 2048
+            patterns and randomized beyond.
+        :type method: str, optional
+        :param seed: the randomized SVD's random seed.
+        :type seed: int, optional
+        :param scan_shape: ``(rows, columns)`` of the scan, for the score maps; by default the
+            shape the scan was read with.
+        :type scan_shape: tuple of int, optional
+        :return: the analysis.
+        :rtype: PCAResult
+        :raise ValueError: if a parameter is out of range, or the analysis fails (the reason is
+            printed).
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackPCA', 'pca')
+        npat, scan_shape, shape = self._scan_for('pca', scan_shape)
+        k = int(n_components)
+        if not 1 <= k <= min(PCA_MAXCOMP, npat - 1):
+            raise ValueError(f'n_components must be 1 to {min(PCA_MAXCOMP, npat - 1)}, not '
+                             f'{n_components}')
+        methods = {'auto': 0, 'exact': 1, 'randomized': 2}
+        if method not in methods:
+            raise ValueError(f"method must be 'auto', 'exact' or 'randomized', not {method!r}")
+        if method == 'exact' and npat > PCA_EXACT_MAX:
+            raise ValueError(f"method='exact' takes up to {PCA_EXACT_MAX} patterns; the scan has "
+                             f"{npat}: use 'randomized'")
+        m = _mask_like(mask, shape) if mask is not None else np.zeros(0, dtype=np.float32)
+        npix = shape[0] * shape[1]
+        olen = 2 + k + k * npat + npix + k * npix + npat + npix
+        ret, out = stem4d.stackPCA(k, methods[method], int(bool(poisson)), m, int(seed), olen)
+        if ret == -1:
+            raise ValueError('The principal component analysis failed; the reason is printed '
+                             'above')
+        _check_scan_call(ret, 'The principal component analysis')
+        return PCAResult(out, k, npat, scan_shape, shape, poisson)
 
     @staticmethod
     def convertImage(

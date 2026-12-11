@@ -193,6 +193,15 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Guide: :doc:`user_guide/stem4d/symmetry`.
 
+      .. grid-item-card:: stem4d/pca_map.py :bdg-info:`Free trial`
+         :img-top: _static/images/cards/pca_map.png
+         :img-alt: Principal component score maps of a nanocrystalline film, with a component
+
+         Principal component analysis of a scan of a nanocrystalline film: the grains' maps and
+         reflections, and a pattern rebuilt with its noise left out.
+
+         Guide: :doc:`user_guide/stem4d/pca`.
+
 More samples
 ------------
 
