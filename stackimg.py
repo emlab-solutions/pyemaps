@@ -1144,8 +1144,9 @@ class StackImage():
 
         A single pattern is analysed as a numpy image (``E_NPY``). A stack, such as a 4D-STEM
         scan, is held in memory, or, if it would take more than a quarter of the memory
-        available, copied to a temporary file, removed when the image is deleted (*in_memory*
-        decides instead, if given);
+        available, copied to a temporary file in the system's temporary folder
+        (``tempfile.gettempdir()``), removed when the image is deleted (*in_memory* decides
+        instead, if given);
         :py:attr:`~pyemaps.stackimg.StackImage.scan_shape` keeps the scan's shape, so
         :py:meth:`~pyemaps.stackimg.StackImage.generateBDF` and
         :py:meth:`~pyemaps.stackimg.StackImage.generateMaskedImage` know the scan width.
@@ -1220,8 +1221,9 @@ class StackImage():
         :py:meth:`generateBDF` on cepstra makes Cepstral STEM images.
 
         The stack is copied: held in memory or, if it would take more than a quarter of the
-        memory available, in a temporary file, removed when the image is deleted, as
-        :py:meth:`from_file` does. Changing *data* afterwards doesn't change the image.
+        memory available, in a temporary file in the system's temporary folder
+        (``tempfile.gettempdir()``), removed when the image is deleted, as :py:meth:`from_file`
+        does. Changing *data* afterwards doesn't change the image.
 
         :param data: the patterns, ``(patterns, rows, columns)``, or a 4D scan
             ``(scan rows, scan columns, rows, columns)``. 16-bit integers are kept as such;
@@ -2394,7 +2396,7 @@ class StackImage():
 
     # ------------------------------------------------------------------ scan analysis
     # Averages, correlations, similar-pattern groups, classification and polar transforms of a
-    # scan: ports of the DigitalMicrograph plug-in's 4D-STEM functions, computed in emaps.
+    # scan, computed in emaps.
 
     def _scan_for(self, what, scan_shape=None):
         """Load every pattern for *what*, unless emaps holds them already: (number of patterns,

@@ -192,12 +192,9 @@ fort.7
 # .inv file
 *.inv
 
-# stem4d source dir
-stem4d/
-# but keep the stem4d test baseline and stress test, and the 4D-STEM User Guide pages
-!test/baseline/stem4d/
-!test/stress/stem4d/
-!docs/source/user_guide/stem4d/
+# the old stem4d (ediom) backend source folder, at the top of the repository only:
+# not samples/stem4d/, test/baseline/stem4d/ or docs/source/user_guide/stem4d/
+/stem4d/
 emaps/
 extal/
 advisor/

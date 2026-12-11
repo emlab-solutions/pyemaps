@@ -527,8 +527,8 @@ def bilinear_polar(img, ccol, crow, dtheta):
 
 def case_scananalysis(tmp):
     """
-    The scan-analysis routines (ports of the DigitalMicrograph plug-in's functions in
-    stem4d's StackDP.cpp) on a synthetic scan of three known groups, against numpy: averages,
+    The scan-analysis routines (computed in emaps) on a synthetic scan of three known groups,
+    against numpy: averages,
     averages by label, the correlation map, similar-pattern groups, classification and polar
     transforms, for float and 16-bit scans.
     """

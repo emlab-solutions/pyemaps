@@ -46,6 +46,5 @@ Leaving the direct beam out of the mask keeps it from dominating the correlation
    big = averages[counts >= 20]                  # the groups of 20 patterns or more
    classes, match = scan.classifyPatterns(big, mask=mask)
 
-These are ports of functions from the DigitalMicrograph plug-in that pyEMAPS' 4D-STEM module
-grew from, computed in emaps. As ported, the correlations are true correlation coefficients over
-the mask's pixels.
+These are computed in emaps. The correlations are true correlation coefficients over the mask's
+pixels.
