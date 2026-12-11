@@ -1672,197 +1672,197 @@ def case_ringslicense(tmp):
               f'XDPImageError with a license message')
 
 
-def symmetry_pattern(cc, cr, tilt=0.0, n=128, noise=0.5, rng=None):
-    """Gaussian spots on a square lattice about (cc, cr), with 4mm symmetry; tilt brightens the
-    +column side, keeping only the mirror across the row through the center."""
-    import numpy as np
-    rows, cols = np.mgrid[0:n, 0:n].astype(float)
-    img = 30.0 * np.exp(-((cols - cc) ** 2 + (rows - cr) ** 2) / (2 * 25.0 ** 2))
-    for h in range(-3, 4):
-        for k in range(-3, 4):
-            amp = 100.0 * np.exp(-(h * h + k * k) / 12.0) * (1 + tilt * h / 3.0)
-            img += amp * np.exp(-((cols - cc - 15.0 * h) ** 2 + (rows - cr + 15.0 * k) ** 2) / 8.0)
-    if rng is not None:
-        img += rng.normal(0, noise, img.shape)
-    return img.astype(np.float32)
-
-
-def numpy_symmetry(img, cc, cr, kind, ang, rmin, rmax, mask=None):
-    """A numpy transcription of emaps' symmetry score: the correlation of each pixel between
-    rmin and rmax with the pattern, interpolated bilinearly, at its image under the operation."""
-    import numpy as np
-    nrow, ncol = img.shape
-    rows, cols = np.mgrid[0:nrow, 0:ncol].astype(float)
-    x, y = cols - cc, cr - rows
-    d2 = x * x + y * y
-    keep = (d2 >= rmin * rmin) & (d2 <= rmax * rmax)
-    if mask is not None:
-        keep &= mask > 0.5
-    t = np.radians(ang) * (2 if kind == 1 else 1)
-    c, s = np.cos(t), np.sin(t)
-    xp, yp = (x * c + y * s, x * s - y * c) if kind == 1 else (x * c - y * s, x * s + y * c)
-    col, row = cc + xp, cr - yp
-    keep &= (col >= 0) & (col <= ncol - 1) & (row >= 0) & (row <= nrow - 1)
-    if mask is not None:
-        ic = np.clip(np.rint(col), 0, ncol - 1).astype(int)
-        ir = np.clip(np.rint(row), 0, nrow - 1).astype(int)
-        keep &= mask[ir, ic] > 0.5
-    col, row = col[keep], row[keep]
-    ip = np.minimum(np.floor(col).astype(int), ncol - 2)
-    jp = np.minimum(np.floor(row).astype(int), nrow - 2)
-    du, dv = col - ip, row - jp
-    a = img.astype(np.float64)
-    b = ((1 - dv) * ((1 - du) * a[jp, ip] + du * a[jp, ip + 1])
-         + dv * ((1 - du) * a[jp + 1, ip] + du * a[jp + 1, ip + 1]))
-    return np.corrcoef(a[keep], b)[0, 1]
-
-
-def case_symmetry(tmp, out_file=None):
-    """pattern_symmetry against numpy; symmetry_center against a known center; symmetryMaps and
-    symmetryCenters on a synthetic scan whose center drifts and whose tilt grows."""
-    import numpy as np
-    from pyemaps import StackImage, pattern_symmetry, symmetry_center
-
-    rng = np.random.default_rng(11)
-    fails, saved = [], {}
-    ops = [2, 3, 4, 6, 'm0', 'm45', 'm90', 'm30', 'r90', 'r37']
-    spec = [(0, 180), (0, 120), (0, 90), (0, 60), (1, 0), (1, 45), (1, 90), (1, 30), (0, 90),
-            (0, 37)]
-    c0 = (64.3, 63.6)
-    yy, xx = np.mgrid[0:128, 0:128]
-    stop = (np.abs(yy - 64) > 5) | (xx > 64)          # a beam stop to the center's left
-    worst = 0.0
-    for tilt in (0.0, 0.5):
-        img = symmetry_pattern(*c0, tilt=tilt, rng=rng)
-        for kw in (dict(rmin=5, rmax=55), dict(rmin=5, rmax=55, mask=stop)):
-            got = pattern_symmetry(img, c0, ops, **kw)
-            want = np.array([numpy_symmetry(img, *c0, k, a, kw['rmin'], kw['rmax'],
-                                            kw.get('mask')) for k, a in spec])
-            worst = max(worst, float(np.max(np.abs(got - want))))
-        if tilt == 0.0:
-            flat = got
-    if not worst < 1e-5:
-        fails.append(f'pattern_symmetry: {worst:.1e} from numpy')
-    held = [o for o, v in zip(ops, flat) if v > 0.99]
-    if held != [2, 4, 'm0', 'm45', 'm90', 'r90']:
-        fails.append(f'the 4mm pattern scores above 0.99 for {held}')
-    # the center, from 2.5 px off
-    img = symmetry_pattern(*c0, rng=rng)
-    cerr = 0.0
-    for o in ([2], [4], [2, 'm0', 'm90']):
-        c = symmetry_center(img, (c0[0] + 2.0, c0[1] - 1.5), o, rmin=5)
-        cerr = max(cerr, float(np.hypot(c[0] - c0[0], c[1] - c0[1])))
-        if not c[2] > 0.99:
-            fails.append(f'symmetry_center {o}: score {c[2]:.4f}')
-    if not cerr < 0.05:
-        fails.append(f'symmetry_center: {cerr:.3f} px from the true center')
-
-    # a 5 x 6 scan: the center drifts, the tilt grows along the scan's columns
-    sr, sc = 5, 6
-    true = np.array([(62.0 + 0.6 * j + 0.2 * i, 63.0 + 0.3 * i - 0.1 * j)
-                     for i in range(sr) for j in range(sc)])
-    tilts = np.array([0.12 * j for i in range(sr) for j in range(sc)])
-    pats = np.stack([symmetry_pattern(*true[p], tilt=tilts[p], rng=rng) for p in range(sr * sc)])
-    si = StackImage.from_array(pats, scan_shape=(sr, sc))
-    maps = si.symmetryMaps(operations=[2, 'm0', 'm90'], rmin=5, rmax=50, centers=true)
-    if maps.shape != (3, sr, sc):
-        fails.append(f'symmetryMaps shape {maps.shape}')
-    one = np.array([pattern_symmetry(pats[p], tuple(true[p]), [2, 'm0', 'm90'], rmin=5, rmax=50)
-                    for p in range(sr * sc)])
-    if not np.array_equal(maps.reshape(3, -1).T, one):
-        fails.append('symmetryMaps differs from pattern_symmetry pattern by pattern')
-    if not np.array_equal(si.symmetryMaps(operations=[2, 'm0', 'm90'], rmin=5, rmax=50,
-                                          centers=true, pattern=13), one[13]):
-        fails.append('symmetryMaps(pattern=13) differs')
-    two = maps[0]
-    if not (np.all(np.diff(two, axis=1) < 0) and np.all(maps[1] > 0.99)):
-        fails.append(f'the 2-fold score must fall as the tilt grows, and m0 stay above 0.99: '
-                     f'{np.round(two[0], 3)}, m0 min {maps[1].min():.4f}')
-    fixed = si.symmetryMaps((63.0, 63.5), [2], rmin=5, rmax=50)
-    if fixed.shape != (1, sr, sc) or not np.all(fixed[0] < maps[0] + 1e-6):
-        fails.append('about a fixed center, the drifting patterns must score no higher than '
-                     'about their own')
-    nanc = true.copy()
-    nanc[4] = np.nan
-    if not np.all(np.isnan(si.symmetryMaps(operations=[2], rmin=5, rmax=50,
-                                           centers=nanc)[0].ravel()[4])):
-        fails.append('a NaN center must give NaN')
-    start = true + np.array([1.5, -1.0])
-    found = si.symmetryCenters(operations=[2, 'm0'], rmin=5, rmax=45, centers=start)
-    serr = float(np.max(np.hypot(*(found[:, :2] - true).T)))
-    if found.shape != (sr * sc, 3) or not serr < 0.1:
-        fails.append(f'symmetryCenters: {serr:.3f} px from the true centers')
-    if not np.array_equal(si.symmetryCenters(operations=[2, 'm0'], rmin=5, rmax=45,
-                                             centers=start, pattern=7), found[7]):
-        fails.append('symmetryCenters(pattern=7) differs')
-    saved['maps'] = maps
-    saved['found'] = found
-    saved['fixed'] = fixed
-
-    refusals = [
-        ('rotation 1-fold', lambda: pattern_symmetry(img, c0, [1])),
-        ('operation text', lambda: pattern_symmetry(img, c0, ['x'])),
-        ('mirror without angle', lambda: pattern_symmetry(img, c0, ['m'])),
-        ('angle inf', lambda: pattern_symmetry(img, c0, ['rinf'])),
-        ('361 operations', lambda: pattern_symmetry(img, c0, ['r1'] * 361)),
-        ('no operations', lambda: pattern_symmetry(img, c0, [])),
-        ('rmin above rmax', lambda: pattern_symmetry(img, c0, rmin=40, rmax=30)),
-        ('center outside', lambda: pattern_symmetry(img, (200, 60))),
-        ('mask wrong size', lambda: pattern_symmetry(img, c0, mask=np.ones((5, 5)))),
-        ('image 1-D', lambda: pattern_symmetry(img[0], c0)),
-        ('image NaN', lambda: pattern_symmetry(np.where(xx == 3, np.nan, img), c0)),
-        ('search 0', lambda: symmetry_center(img, c0, search=0)),
-        ('maps without center', lambda: si.symmetryMaps()),
-        ('maps centers wrong shape', lambda: si.symmetryMaps(centers=np.ones((4, 2)))),
-        ('maps pattern out of range', lambda: si.symmetryMaps(c0, pattern=sr * sc)),
-        ('centers search negative', lambda: si.symmetryCenters(c0, search=-1)),
-    ]
-    for name, call in refusals:
-        try:
-            call()
-            fails.append(f'not refused: {name}')
-        except ValueError:
-            pass
-    if out_file:
-        np.savez(out_file, **saved)
-    if fails:
-        print('RESULT FAIL ' + '; '.join(fails))
-    else:
-        print(f'RESULT PASS symmetry scores match numpy within {worst:.0e} for 10 operations, '
-              f'with and without a mask; the 4mm pattern keeps exactly its 6 operations; '
-              f'symmetry_center within {cerr:.3f} px and symmetryCenters within {serr:.3f} px '
-              f'of the truth; the 2-fold map falls with tilt as the m0 map stays above 0.99; '
-              f'{len(refusals)} refusals')
-
-
-def case_symmetrylicense(tmp):
-    """Without a license, the symmetry functions and methods are refused with a license
-    message."""
-    import numpy as np
-    from pyemaps import StackImage, XDPImageError, pattern_symmetry, symmetry_center
-    img = np.ones((128, 128), dtype=np.float32)
-    calls = {'pattern_symmetry': lambda s: pattern_symmetry(img, (64, 64)),
-             'symmetry_center': lambda s: symmetry_center(img, (64, 64)),
-             'symmetryMaps': lambda s: s.symmetryMaps((64, 64)),
-             'symmetryCenters': lambda s: s.symmetryCenters((64, 64))}
-    bad = []
-    for name, call in calls.items():
-        si = StackImage.from_array(np.ones((4, 128, 128), dtype=np.float32), scan_shape=(2, 2))
-        try:
-            call(si)
-            bad.append(f'{name} ran')
-        except XDPImageError as e:
-            if 'license' not in str(e).lower():
-                bad.append(f'{name}: {e}')
-        except ValueError as e:
-            bad.append(f'{name}: ValueError {e}')
-    if bad:
-        print('RESULT FAIL without a license: ' + '; '.join(bad))
-    else:
-        print(f'RESULT PASS without a license, all {len(calls)} functions and methods raise '
-              f'XDPImageError with a license message')
-
-
+def symmetry_pattern(cc, cr, tilt=0.0, n=128, noise=0.5, rng=None):
+    """Gaussian spots on a square lattice about (cc, cr), with 4mm symmetry; tilt brightens the
+    +column side, keeping only the mirror across the row through the center."""
+    import numpy as np
+    rows, cols = np.mgrid[0:n, 0:n].astype(float)
+    img = 30.0 * np.exp(-((cols - cc) ** 2 + (rows - cr) ** 2) / (2 * 25.0 ** 2))
+    for h in range(-3, 4):
+        for k in range(-3, 4):
+            amp = 100.0 * np.exp(-(h * h + k * k) / 12.0) * (1 + tilt * h / 3.0)
+            img += amp * np.exp(-((cols - cc - 15.0 * h) ** 2 + (rows - cr + 15.0 * k) ** 2) / 8.0)
+    if rng is not None:
+        img += rng.normal(0, noise, img.shape)
+    return img.astype(np.float32)
+
+
+def numpy_symmetry(img, cc, cr, kind, ang, rmin, rmax, mask=None):
+    """A numpy transcription of emaps' symmetry score: the correlation of each pixel between
+    rmin and rmax with the pattern, interpolated bilinearly, at its image under the operation."""
+    import numpy as np
+    nrow, ncol = img.shape
+    rows, cols = np.mgrid[0:nrow, 0:ncol].astype(float)
+    x, y = cols - cc, cr - rows
+    d2 = x * x + y * y
+    keep = (d2 >= rmin * rmin) & (d2 <= rmax * rmax)
+    if mask is not None:
+        keep &= mask > 0.5
+    t = np.radians(ang) * (2 if kind == 1 else 1)
+    c, s = np.cos(t), np.sin(t)
+    xp, yp = (x * c + y * s, x * s - y * c) if kind == 1 else (x * c - y * s, x * s + y * c)
+    col, row = cc + xp, cr - yp
+    keep &= (col >= 0) & (col <= ncol - 1) & (row >= 0) & (row <= nrow - 1)
+    if mask is not None:
+        ic = np.clip(np.rint(col), 0, ncol - 1).astype(int)
+        ir = np.clip(np.rint(row), 0, nrow - 1).astype(int)
+        keep &= mask[ir, ic] > 0.5
+    col, row = col[keep], row[keep]
+    ip = np.minimum(np.floor(col).astype(int), ncol - 2)
+    jp = np.minimum(np.floor(row).astype(int), nrow - 2)
+    du, dv = col - ip, row - jp
+    a = img.astype(np.float64)
+    b = ((1 - dv) * ((1 - du) * a[jp, ip] + du * a[jp, ip + 1])
+         + dv * ((1 - du) * a[jp + 1, ip] + du * a[jp + 1, ip + 1]))
+    return np.corrcoef(a[keep], b)[0, 1]
+
+
+def case_symmetry(tmp, out_file=None):
+    """pattern_symmetry against numpy; symmetry_center against a known center; symmetryMaps and
+    symmetryCenters on a synthetic scan whose center drifts and whose tilt grows."""
+    import numpy as np
+    from pyemaps import StackImage, pattern_symmetry, symmetry_center
+
+    rng = np.random.default_rng(11)
+    fails, saved = [], {}
+    ops = [2, 3, 4, 6, 'm0', 'm45', 'm90', 'm30', 'r90', 'r37']
+    spec = [(0, 180), (0, 120), (0, 90), (0, 60), (1, 0), (1, 45), (1, 90), (1, 30), (0, 90),
+            (0, 37)]
+    c0 = (64.3, 63.6)
+    yy, xx = np.mgrid[0:128, 0:128]
+    stop = (np.abs(yy - 64) > 5) | (xx > 64)          # a beam stop to the center's left
+    worst = 0.0
+    for tilt in (0.0, 0.5):
+        img = symmetry_pattern(*c0, tilt=tilt, rng=rng)
+        for kw in (dict(rmin=5, rmax=55), dict(rmin=5, rmax=55, mask=stop)):
+            got = pattern_symmetry(img, c0, ops, **kw)
+            want = np.array([numpy_symmetry(img, *c0, k, a, kw['rmin'], kw['rmax'],
+                                            kw.get('mask')) for k, a in spec])
+            worst = max(worst, float(np.max(np.abs(got - want))))
+        if tilt == 0.0:
+            flat = got
+    if not worst < 1e-5:
+        fails.append(f'pattern_symmetry: {worst:.1e} from numpy')
+    held = [o for o, v in zip(ops, flat) if v > 0.99]
+    if held != [2, 4, 'm0', 'm45', 'm90', 'r90']:
+        fails.append(f'the 4mm pattern scores above 0.99 for {held}')
+    # the center, from 2.5 px off
+    img = symmetry_pattern(*c0, rng=rng)
+    cerr = 0.0
+    for o in ([2], [4], [2, 'm0', 'm90']):
+        c = symmetry_center(img, (c0[0] + 2.0, c0[1] - 1.5), o, rmin=5)
+        cerr = max(cerr, float(np.hypot(c[0] - c0[0], c[1] - c0[1])))
+        if not c[2] > 0.99:
+            fails.append(f'symmetry_center {o}: score {c[2]:.4f}')
+    if not cerr < 0.05:
+        fails.append(f'symmetry_center: {cerr:.3f} px from the true center')
+
+    # a 5 x 6 scan: the center drifts, the tilt grows along the scan's columns
+    sr, sc = 5, 6
+    true = np.array([(62.0 + 0.6 * j + 0.2 * i, 63.0 + 0.3 * i - 0.1 * j)
+                     for i in range(sr) for j in range(sc)])
+    tilts = np.array([0.12 * j for i in range(sr) for j in range(sc)])
+    pats = np.stack([symmetry_pattern(*true[p], tilt=tilts[p], rng=rng) for p in range(sr * sc)])
+    si = StackImage.from_array(pats, scan_shape=(sr, sc))
+    maps = si.symmetryMaps(operations=[2, 'm0', 'm90'], rmin=5, rmax=50, centers=true)
+    if maps.shape != (3, sr, sc):
+        fails.append(f'symmetryMaps shape {maps.shape}')
+    one = np.array([pattern_symmetry(pats[p], tuple(true[p]), [2, 'm0', 'm90'], rmin=5, rmax=50)
+                    for p in range(sr * sc)])
+    if not np.array_equal(maps.reshape(3, -1).T, one):
+        fails.append('symmetryMaps differs from pattern_symmetry pattern by pattern')
+    if not np.array_equal(si.symmetryMaps(operations=[2, 'm0', 'm90'], rmin=5, rmax=50,
+                                          centers=true, pattern=13), one[13]):
+        fails.append('symmetryMaps(pattern=13) differs')
+    two = maps[0]
+    if not (np.all(np.diff(two, axis=1) < 0) and np.all(maps[1] > 0.99)):
+        fails.append(f'the 2-fold score must fall as the tilt grows, and m0 stay above 0.99: '
+                     f'{np.round(two[0], 3)}, m0 min {maps[1].min():.4f}')
+    fixed = si.symmetryMaps((63.0, 63.5), [2], rmin=5, rmax=50)
+    if fixed.shape != (1, sr, sc) or not np.all(fixed[0] < maps[0] + 1e-6):
+        fails.append('about a fixed center, the drifting patterns must score no higher than '
+                     'about their own')
+    nanc = true.copy()
+    nanc[4] = np.nan
+    if not np.all(np.isnan(si.symmetryMaps(operations=[2], rmin=5, rmax=50,
+                                           centers=nanc)[0].ravel()[4])):
+        fails.append('a NaN center must give NaN')
+    start = true + np.array([1.5, -1.0])
+    found = si.symmetryCenters(operations=[2, 'm0'], rmin=5, rmax=45, centers=start)
+    serr = float(np.max(np.hypot(*(found[:, :2] - true).T)))
+    if found.shape != (sr * sc, 3) or not serr < 0.1:
+        fails.append(f'symmetryCenters: {serr:.3f} px from the true centers')
+    if not np.array_equal(si.symmetryCenters(operations=[2, 'm0'], rmin=5, rmax=45,
+                                             centers=start, pattern=7), found[7]):
+        fails.append('symmetryCenters(pattern=7) differs')
+    saved['maps'] = maps
+    saved['found'] = found
+    saved['fixed'] = fixed
+
+    refusals = [
+        ('rotation 1-fold', lambda: pattern_symmetry(img, c0, [1])),
+        ('operation text', lambda: pattern_symmetry(img, c0, ['x'])),
+        ('mirror without angle', lambda: pattern_symmetry(img, c0, ['m'])),
+        ('angle inf', lambda: pattern_symmetry(img, c0, ['rinf'])),
+        ('361 operations', lambda: pattern_symmetry(img, c0, ['r1'] * 361)),
+        ('no operations', lambda: pattern_symmetry(img, c0, [])),
+        ('rmin above rmax', lambda: pattern_symmetry(img, c0, rmin=40, rmax=30)),
+        ('center outside', lambda: pattern_symmetry(img, (200, 60))),
+        ('mask wrong size', lambda: pattern_symmetry(img, c0, mask=np.ones((5, 5)))),
+        ('image 1-D', lambda: pattern_symmetry(img[0], c0)),
+        ('image NaN', lambda: pattern_symmetry(np.where(xx == 3, np.nan, img), c0)),
+        ('search 0', lambda: symmetry_center(img, c0, search=0)),
+        ('maps without center', lambda: si.symmetryMaps()),
+        ('maps centers wrong shape', lambda: si.symmetryMaps(centers=np.ones((4, 2)))),
+        ('maps pattern out of range', lambda: si.symmetryMaps(c0, pattern=sr * sc)),
+        ('centers search negative', lambda: si.symmetryCenters(c0, search=-1)),
+    ]
+    for name, call in refusals:
+        try:
+            call()
+            fails.append(f'not refused: {name}')
+        except ValueError:
+            pass
+    if out_file:
+        np.savez(out_file, **saved)
+    if fails:
+        print('RESULT FAIL ' + '; '.join(fails))
+    else:
+        print(f'RESULT PASS symmetry scores match numpy within {worst:.0e} for 10 operations, '
+              f'with and without a mask; the 4mm pattern keeps exactly its 6 operations; '
+              f'symmetry_center within {cerr:.3f} px and symmetryCenters within {serr:.3f} px '
+              f'of the truth; the 2-fold map falls with tilt as the m0 map stays above 0.99; '
+              f'{len(refusals)} refusals')
+
+
+def case_symmetrylicense(tmp):
+    """Without a license, the symmetry functions and methods are refused with a license
+    message."""
+    import numpy as np
+    from pyemaps import StackImage, XDPImageError, pattern_symmetry, symmetry_center
+    img = np.ones((128, 128), dtype=np.float32)
+    calls = {'pattern_symmetry': lambda s: pattern_symmetry(img, (64, 64)),
+             'symmetry_center': lambda s: symmetry_center(img, (64, 64)),
+             'symmetryMaps': lambda s: s.symmetryMaps((64, 64)),
+             'symmetryCenters': lambda s: s.symmetryCenters((64, 64))}
+    bad = []
+    for name, call in calls.items():
+        si = StackImage.from_array(np.ones((4, 128, 128), dtype=np.float32), scan_shape=(2, 2))
+        try:
+            call(si)
+            bad.append(f'{name} ran')
+        except XDPImageError as e:
+            if 'license' not in str(e).lower():
+                bad.append(f'{name}: {e}')
+        except ValueError as e:
+            bad.append(f'{name}: ValueError {e}')
+    if bad:
+        print('RESULT FAIL without a license: ' + '; '.join(bad))
+    else:
+        print(f'RESULT PASS without a license, all {len(calls)} functions and methods raise '
+              f'XDPImageError with a license message')
+
+
 def run_child(*args):
     p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case', *args],
                        capture_output=True, text=True, cwd=HERE)
