@@ -61,3 +61,10 @@ point, and its length and angle:
 
 Measuring *g* from the central beam also takes out the descan, since the beam and the disks
 drift together; for other analyses, see :doc:`centering`. The positions are computed in emaps.
+
+The sample *strain_map.py* makes its own scan, 24 x 24 patterns with a known strain and
+rotation, so nothing needs downloading, and measures them. The strain comes back within 0.002
+of the truth and the rotation within 0.25 degrees, though the beam drifts by a few pixels:
+
+.. image:: ../../_static/images/strain_map.png
+   :width: 100%

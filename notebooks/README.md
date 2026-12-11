@@ -18,12 +18,13 @@ or use them in class.
 | [al_orientmap.ipynb](al_orientmap.ipynb) | `al_orientmap.py` | Orientation mapping of a synthetic 4D-STEM scan of Aluminium grains: indexing settings for scans, reading the map, and comparing it with the true orientations. Licensed; experimental |
 | [al_cu_phasemap.ipynb](al_cu_phasemap.ipynb) | `al_cu_phasemap.py` | Phase mapping of a synthetic 4D-STEM scan of aluminium and copper grains: why indexing alone can't tell similar phases apart, the spacing score, confidence, and comparing the map with the true phases. Licensed; experimental |
 | [adf.ipynb](adf.ipynb) | `adf.py`, `convert_image.py` | 4D-STEM virtual detectors: bright field, dark field, annular dark field and masked images; then grain maps from whole patterns: correlation maps, groups of similar patterns, their averages, and polar transforms. Licensed; downloads a 472 MB test scan |
+| [stem4d_analysis.ipynb](stem4d_analysis.ipynb) | `centering.py`, `ring_fit.py`, `fem.py`, `cepstral_stem.py` | Analysing a real 4D-STEM scan step by step: finding the central beam and undoing the descan, fitting the rings for their distortion, corrected radial profiles, fluctuation electron microscopy, where an image's contrast comes from, and Cepstral STEM. Licensed; uses the same 472 MB test scan as `adf` |
 | [probe.ipynb](probe.ipynb) | `ronchigram.py`, `stem_probe.py`, `ctf.py`, `hrem.py`, `crystal_imaging.py` | What a lens with aberrations does: Ronchigrams, STEM probes and their size, the contrast transfer function and its envelopes, HREM images with their Thon rings, and the projected potential of a crystal |
 | [si_multislice.ipynb](si_multislice.ipynb) | `crystal_thickness.py` | Thick crystals by the multislice method: the projection against the multislice, slice thickness and pixel size, thickness fringes checked against Bloch waves, and HREM and CBED thickness series of Silicon. Licensed |
 
 GitHub shows each notebook with its results, so you can read it without installing anything.
 
-The 4D-STEM notebooks, `al_ediom`, `al_orientmap`, `al_cu_phasemap` and `adf`, and the multislice notebook, `si_multislice`, need an activated pyEMAPS license. `pyemaps -l trial`
+The 4D-STEM notebooks, `al_ediom`, `al_orientmap`, `al_cu_phasemap`, `adf` and `stem4d_analysis`, and the multislice notebook, `si_multislice`, need an activated pyEMAPS license. `pyemaps -l trial`
 activates a free trial; for a full license, contact support@emlabsoftware.com.
 
 ## Running them
