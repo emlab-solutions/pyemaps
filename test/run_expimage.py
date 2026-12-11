@@ -773,19 +773,37 @@ def c_from_single():
     assert np.array_equal(si.data, EXPECTED['al'][0])
 
 
-@check('StackImage.from_file: a scan goes through a byte-exact temporary .im3, removed after')
+@check('StackImage.from_file: a scan is held in memory, or in a temporary file removed after')
 def c_from_scan(tmp):
-    from pyemaps import StackImage, E_SH, write_im3
+    from pyemaps import StackImage, E_SH, write_im3, stackimg
+    expected = EXPECTED['stem4d_scan']
+    if not stackimg._memory_scans():
+        # emaps 2.11 and earlier: every scan goes through a temporary .im3
+        si = StackImage.from_file(DATA / 'stem4d_scan.tif')
+        assert si.nformat == E_SH and si.scan_shape == (6, 5), (si.nformat, si.scan_shape)
+        ref = os.path.join(tmp, 'ref.im3')
+        write_im3(ref, expected)
+        tmpfile = si.fname
+        assert Path(tmpfile).read_bytes() == Path(ref).read_bytes(), 'temporary .im3 differs'
+        assert si._scan_width(0) == 5 and si._scan_width(6) == 6, 'scan width default'
+        del si
+        gc.collect()
+        assert not os.path.exists(tmpfile), 'temporary .im3 not removed'
+        return 'emaps 2.11 or earlier: a byte-exact temporary .im3, removed after'
     si = StackImage.from_file(DATA / 'stem4d_scan.tif')
     assert si.nformat == E_SH and si.scan_shape == (6, 5), (si.nformat, si.scan_shape)
-    ref = os.path.join(tmp, 'ref.im3')
-    write_im3(ref, EXPECTED['stem4d_scan'])
-    tmpfile = si.fname
-    assert Path(tmpfile).read_bytes() == Path(ref).read_bytes(), 'temporary .im3 differs'
+    assert getattr(si, '_stack_file', None) is None, 'a small scan went to a file'
+    assert np.array_equal(si._stack, expected) and si._stack.dtype == expected.dtype, \
+        'scan in memory differs'
     assert si._scan_width(0) == 5 and si._scan_width(6) == 6, 'scan width default'
+    si = StackImage.from_file(DATA / 'stem4d_scan.tif', in_memory=False)
+    tmpfile = si._stack_file
+    assert tmpfile and os.path.exists(tmpfile), 'in_memory=False: no temporary file'
+    assert np.array_equal(si._stack, expected), 'scan in the temporary file differs'
     del si
     gc.collect()
-    assert not os.path.exists(tmpfile), 'temporary .im3 not removed'
+    assert not os.path.exists(tmpfile), 'temporary file not removed'
+    return 'in memory, exactly; with in_memory=False, in a temporary file, removed after'
 
 
 @check('StackImage.from_file: oversized patterns ask for binning, too many for scan_roi')
@@ -798,8 +816,10 @@ def c_from_limits(tmp):
     assert si.data.shape == (265, 300), si.data.shape
     raises(XDPImageError, lambda: StackImage.from_file(DATA / 'stack_i2.tif'), '100 to 512')
 
+    # one more than the limit: 5000 with emaps 2.11 and earlier, 1,048,576 after
+    n = stackimg.MAX_IMAGESTACK + 1
     class Many:
-        source, pattern_shape, npatterns, scan_shape = 'scan.tif', (256, 256), 5002, (61, 82)
+        source, pattern_shape, npatterns, scan_shape = 'scan.tif', (256, 256), n, (1, n)
     raises(XDPImageError, lambda: stackimg._check_stem4d_size(Many()),
            'scan_roi=(row, column, rows, columns)')
 

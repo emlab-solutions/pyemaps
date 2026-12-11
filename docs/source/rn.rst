@@ -1,19 +1,16 @@
 Release Notes
 =============
 
-Version X.Y.Z Stable
---------------------
+Version 2.15.0 Stable
+---------------------
 
-.. At release prep: set this version, the date, and the emaps version (X.Y.Z below), and raise
-   the emaps >= pin in setup.py.
-
-MM-DD-2026
+12-11-2026
 ~~~~~~~~~~
 
 New
 ~~~
 
-- More 4D-STEM scan analysis, licensed and computed in emaps X.Y.Z on all the processor's cores, with results that don't depend on the number of cores. Each has a page in the User Guide and a sample, and the notebooks :doc:`stem4d_analysis.ipynb <notebooks/stem4d_analysis>` and :doc:`stem4d_analysis2.ipynb <notebooks/stem4d_analysis2>` run them step by step, most of them on the 4D-STEM test scan:
+- More 4D-STEM scan analysis, licensed and computed in emaps 2.12.0 on all the processor's cores, with results that don't depend on the number of cores. Each has a page in the User Guide and a sample, and the notebooks :doc:`stem4d_analysis.ipynb <notebooks/stem4d_analysis>` and :doc:`stem4d_analysis2.ipynb <notebooks/stem4d_analysis2>` run them step by step, most of them on the 4D-STEM test scan:
 
   - Centering, to undo the descan: :py:meth:`~pyemaps.stackimg.StackImage.findBeamCenters` finds the central beam in each pattern, :py:meth:`~pyemaps.stackimg.StackImage.findShifts` the shift that lines each pattern up with a reference, for a saturated beam, :py:meth:`~pyemaps.stackimg.StackImage.shiftPatterns` moves each pattern by its own shift, and :py:meth:`~pyemaps.stackimg.StackImage.centerPatterns` does both. See :doc:`user_guide/stem4d/centering`.
   - Neighbor averages: :py:meth:`~pyemaps.stackimg.StackImage.averageNeighbors` replaces each pattern by the mean of a square of the scan around it, for less noise.
@@ -28,15 +25,17 @@ New
 Changes
 ~~~~~~~
 
-- With emaps X.Y.Z, 4D-STEM scans are held in memory. Before, every scan pyEMAPS read or made was written to a temporary file and read back for each analysis. A scan now goes to a temporary file only when it would take more than a quarter of the memory free; ``in_memory`` in :py:meth:`~pyemaps.stackimg.StackImage.from_file` and :py:meth:`~pyemaps.stackimg.StackImage.from_array` forces either choice. A run of analyses on the same scan loads it into emaps once. On the 4D-STEM test scan, 900 patterns of 512 x 512, reading it takes 1.4 s instead of 2.1, :py:meth:`~pyemaps.stackimg.StackImage.shiftPatterns` 1.1 s instead of 4.6, :py:meth:`~pyemaps.stackimg.StackImage.averageNeighbors` 0.4 s instead of 7, and the quick analyses about half as long; the 4D-STEM samples run about twice as fast.
-- With emaps X.Y.Z, a 4D-STEM scan can hold up to 1,048,576 patterns, a 1024 x 1024 scan; the limit was 5000. A scan too large for memory goes to a memory-mapped temporary file, removed with its image. :doc:`user_guide/stem4d/data` gives the limit and the memory a scan takes.
+- With emaps 2.12.0, 4D-STEM scans are held in memory. Before, every scan pyEMAPS read or made was written to a temporary file and read back for each analysis. A scan now goes to a temporary file only when it would take more than a quarter of the memory free; ``in_memory`` in :py:meth:`~pyemaps.stackimg.StackImage.from_file` and :py:meth:`~pyemaps.stackimg.StackImage.from_array` forces either choice. A run of analyses on the same scan loads it into emaps once. On the 4D-STEM test scan, 900 patterns of 512 x 512, reading it takes 1.4 s instead of 2.1, :py:meth:`~pyemaps.stackimg.StackImage.shiftPatterns` 1.1 s instead of 4.6, :py:meth:`~pyemaps.stackimg.StackImage.averageNeighbors` 0.4 s instead of 7, and the quick analyses about half as long; the 4D-STEM samples run about twice as fast.
+- With emaps 2.12.0, a 4D-STEM scan can hold up to 1,048,576 patterns, a 1024 x 1024 scan; the limit was 5000. A scan too large for memory goes to a memory-mapped temporary file, removed with its image. :doc:`user_guide/stem4d/data` gives the limit and the memory a scan takes.
 
 Fixes
 ~~~~~
 
 - ``.im3`` files of 32,768 to 65,535 patterns can be read and written. Before, they were refused: the 16-bit pattern count in their header was read as a signed number.
+- With emaps 2.12.0, 4D-STEM image files over 2 GB are read correctly. Before, reading a pattern stored past the first 2 GB of the file failed with "Error reading selected layer of image", and reading a whole stack that large could fail: emaps worked out its size and offsets in 32 bits.
+- With emaps 2.12.0, Bloch images saved to a file (*bSave*) are written correctly when the stack has more than 2\ :sup:`31` pixels. Before, each thickness's image was placed by a 32-bit offset that wrapped around.
 
-- Requires ``emaps >= X.Y.Z``.
+- Requires ``emaps >= 2.12.0``.
 
 Version 2.14.0 Stable
 ---------------------

@@ -54,7 +54,8 @@ def _getDateTimeString():
 
 
 def _remove_quietly(path):
-    import os
+    # the module's os, not an import here: at interpreter exit, when a scan's __del__ may be
+    # the one removing its file, imports are refused
     try:
         os.remove(path)
     except OSError:
