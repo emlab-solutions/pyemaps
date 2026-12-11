@@ -7,6 +7,11 @@ patterns. It takes the cepstrum of every pattern of a scan: the Fourier transfor
 pattern's logarithm, whose peaks sit at interatomic distances. Virtual detectors on the cepstra
 then make images. This feature requires :ref:`License Activation`.
 
+.. seealso::
+
+   Step 8 of the notebook :doc:`stem4d_analysis.ipynb <../../notebooks/stem4d_analysis>` makes a
+   Cepstral STEM image of a real scan, beside its FEM map, shown here with its plots and output.
+
 The method is described in Y.-T. Shao, R. Yuan, H.-W. Hsiao, Q. Yang, Y. Hu and J.-M. Zuo,
 "Cepstral scanning transmission electron microscopy imaging of severe lattice distortions",
 Ultramicroscopy (2021) 113252 (`arXiv:2101.06503 <https://arxiv.org/abs/2101.06503>`_).
@@ -76,7 +81,7 @@ image the strength of particular harmonics.
    adf = np.array(adf).reshape(30, 30)
 
 The sample *stem4d/cepstral_stem.py* does this for *adftest900.im3*, a 30 x 30 scan of a
-nanocrystalline gold film: its mean power cepstrum has rings at the interatomic distances, and
+nanocrystalline film: its mean power cepstrum has rings at the interatomic distances, and
 the grain boundaries show in its Cepstral annular dark field image. The 900 patterns of 512 x 512
 take a few seconds for each kind of cepstrum.
 
