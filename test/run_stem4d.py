@@ -796,6 +796,147 @@ def case_scanlicense(tmp):
             print(f'RESULT FAIL the error does not mention the license: {e}')
 
 
+def numpy_cepstrum(pats, kind, ref=None, size=256, fft_size=1024, blur=None, floor=1.0):
+    """
+    The cepstra in numpy, step for step as emaps computes them: floor, logarithm (of the ratio to
+    the reference for the differential cepstrum), Gaussian times Hann window, the pattern
+    centred in a zero frame of fft_size, the centred FFT's magnitude cropped to size.
+    """
+    import numpy as np
+    n, rows, cols = pats.shape
+    if blur is None:
+        blur = cols / 2 * 10.0 / 8
+    r, c = np.mgrid[0:rows, 0:cols].astype(float)
+    w = np.exp(-((r - rows / 2) ** 2 + (c - cols / 2) ** 2) / blur ** 2) if blur > 0 else 1.0
+    w = w * (1 - np.cos(2 * np.pi * c / cols)) * (1 - np.cos(2 * np.pi * r / rows))
+    top, left = fft_size // 2 - rows // 2, fft_size // 2 - cols // 2
+    t0 = fft_size // 2 - size // 2
+    out = np.empty((n, size, size))
+    for i in range(n):
+        v = pats[i].astype(float)
+        if kind != 'patterson':
+            v = np.log(np.maximum(v, floor))
+            if kind == 'differential':
+                v = v - np.log(np.maximum(ref.astype(float), floor))
+        frame = np.zeros((fft_size, fft_size))
+        frame[top:top + rows, left:left + cols] = v * w
+        ft = np.fft.fftshift(np.fft.fft2(frame))
+        out[i] = np.abs(ft[t0:t0 + size, t0:t0 + size])
+    return out
+
+
+def case_cepstrum(tmp, out_file=None):
+    """
+    StackImage.cepstrum (stackCepstrum in stem4d's StackDP.cpp) against numpy_cepstrum, for the
+    three kinds, other sizes and settings, one pattern, 16-bit scans and refused arguments; and
+    StackImage.from_array on the cepstra. With out_file, saves the cepstra for the thread-count
+    comparison.
+    """
+    import numpy as np
+    from io import StringIO
+    from contextlib import redirect_stdout
+    from pyemaps import StackImage, write_im3
+
+    rng = np.random.default_rng(11)
+    pats, truth, scan = scan_groups(rng, rows=4, cols=6)
+    bad, worst = [], 0.0
+    out = StringIO()
+    with redirect_stdout(out):
+        f32 = os.path.join(tmp, 'cep.im3')
+        write_im3(f32, pats)
+        si = StackImage(f32)
+        avg = pats.astype(float).mean(0)
+        got = {}
+        for kind in ('power', 'differential', 'patterson'):
+            for kw in ({}, {'size': 128, 'fft_size': 512, 'blur': 0},
+                       {'size': 100, 'fft_size': 735, 'floor': 20.0, 'blur': 40.0}):
+                c = si.cepstrum(kind, **kw)
+                ref = numpy_cepstrum(pats, kind, ref=avg, **kw)
+                if c.shape != ref.shape:
+                    bad.append(f'{kind} {kw}: shape {c.shape}, not {ref.shape}')
+                    continue
+                err = np.abs(c - ref).max() / ref.max()
+                worst = max(worst, err)
+                if err > 1e-5:
+                    bad.append(f'{kind} {kw} differs from numpy by {err:.2g}')
+                if not kw:
+                    got[kind] = c
+        if out_file:
+            np.savez(out_file, **got)
+        # one pattern is its slice of all; the default reference is the scan's average
+        one = si.cepstrum('differential', pattern=7)
+        if not np.array_equal(one, got['differential'][7]):
+            bad.append('one pattern\'s cepstrum differs from its slice of all')
+        if not np.array_equal(si.cepstrum('differential', reference=si.averagePattern()),
+                              got['differential']):
+            bad.append('the default reference is not the average pattern')
+        # a 16-bit scan of the same counts gives the same cepstra
+        i16 = os.path.join(tmp, 'cep16.im3')
+        write_im3(i16, pats.astype(np.int16))
+        s16 = StackImage(i16)
+        if not np.array_equal(s16.cepstrum('power'), got['power']):
+            bad.append('a 16-bit scan gives different cepstra')
+        # wrong arguments are refused
+        for what, call in (('kind', lambda: si.cepstrum('mean')),
+                           ('odd size', lambda: si.cepstrum(size=255)),
+                           ('fft_size with a factor 73', lambda: si.cepstrum(fft_size=1022)),
+                           ('fft_size below the pattern', lambda: si.cepstrum(size=64, fft_size=64)),
+                           ('floor 0', lambda: si.cepstrum(floor=0)),
+                           ('reference size', lambda: si.cepstrum('differential',
+                                                                  reference=avg[:-1])),
+                           ('pattern', lambda: si.cepstrum(pattern=len(pats)))):
+            try:
+                call()
+                bad.append(f'a wrong {what} was accepted')
+            except ValueError:
+                pass
+        # the cepstra as a scan: from_array keeps them and the scan shape, and its virtual
+        # detectors work on them (Cepstral STEM images)
+        cs = StackImage.from_array(got['power'].reshape(*scan, 256, 256))
+        if cs.scan_shape != scan:
+            bad.append(f'from_array scan shape {cs.scan_shape}, not {scan}')
+        d = np.abs(cs.averagePattern() - got['power'].mean(0)).max() / got['power'].max()
+        if d > 1e-6:
+            bad.append(f'from_array average differs by {d:.2g}')
+        code, img = cs.generateBDF(center=(128.0, 128.0), rads=(5.0, 40.0))
+        yy, xx = np.mgrid[0:256, 0:256]
+        r = np.hypot(xx - 128.0, yy - 128.0)
+        want = got['power'][:, (r >= 5.0) & (r <= 40.0)].sum(axis=1).reshape(scan)
+        img = None if code != 0 else np.array(img, dtype=np.float64).reshape(scan)
+        if img is None or not np.allclose(img, want, rtol=1e-5):
+            bad.append(f'the Cepstral ADF image (code {code}) differs from numpy\'s annulus sums')
+        for what, call in (('one pattern', lambda: StackImage.from_array(pats[0])),
+                           ('small patterns', lambda: StackImage.from_array(pats[:, :64, :64])),
+                           ('scan shape', lambda: StackImage.from_array(pats, scan_shape=(5, 5)))):
+            try:
+                call()
+                bad.append(f'from_array accepted {what}')
+            except ValueError:
+                pass
+    if bad:
+        print(f'RESULT FAIL {bad}')
+    else:
+        print(f'RESULT PASS {len(pats)} patterns: power and differential cepstra and Patterson '
+              f'functions match numpy (worst {worst:.1g} of the peak) at 3 settings; one '
+              f'pattern, the default reference, 16-bit scans, 7 refusals and from_array '
+              f'with a Cepstral ADF image all right')
+
+
+def case_cepstrumlicense(tmp):
+    """Without a license the cepstra are refused, with a license message."""
+    import numpy as np
+    from pyemaps import StackImage, XDPImageError
+    try:
+        StackImage.from_array(np.ones((4, 128, 128), dtype=np.float32)).cepstrum()
+        print('RESULT FAIL cepstrum ran without a license')
+    except XDPImageError as e:
+        if 'license' in str(e).lower():
+            print(f'RESULT PASS without a license, cepstrum raises XDPImageError: '
+                  f'{str(e)[:60]}...')
+        else:
+            print(f'RESULT FAIL the error does not mention the license: {e}')
+
+
 def run_child(*args):
     p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case', *args],
                        capture_output=True, text=True, cwd=HERE)
@@ -1376,6 +1517,50 @@ def check_scananalysis():
     return results
 
 
+def check_cepstrum():
+    import tempfile
+    import numpy as np
+    results = []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('cepstrum', tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('cepstrum', ok, line[7:] if line else child_failure(code, err)))
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        empty = os.path.join(tmp, 'nolicense')
+        os.makedirs(empty)
+        env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                            'cepstrumlicense', tmp], capture_output=True, text=True, cwd=HERE,
+                           env=env)
+    line = next((l for l in p.stdout.splitlines() if l.startswith('RESULT')), None)
+    ok = p.returncode == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('cepstrum without a license', ok,
+                    line[7:] if line else child_failure(p.returncode, p.stderr)))
+
+    # the cepstra mustn't depend on the number of threads
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        saved, ok = {}, False
+        for n in ('1', '4'):
+            out_file = os.path.join(tmp, f'cep{n}.npz')
+            p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                                'cepstrum', tmp, out_file], capture_output=True, text=True,
+                               cwd=HERE, env=dict(os.environ, OMP_NUM_THREADS=n))
+            if p.returncode != 0 or not os.path.exists(out_file):
+                msg = f'{n} threads: {child_failure(p.returncode, p.stderr)}'
+                break
+            with np.load(out_file) as z:
+                saved[n] = {k: z[k] for k in z.files}
+        else:
+            differ = [k for k in saved['1'] if not np.array_equal(saved['1'][k], saved['4'][k])]
+            ok = not differ
+            msg = (f'{len(saved["1"])} kinds identical with OMP_NUM_THREADS 1 and 4' if ok
+                   else f'1 and 4 threads differ in {differ}')
+    results.append(('cepstrum: thread count', ok, msg))
+    return results
+
+
 def summary_line(lines, key):
     return next((l.strip() for l in lines if key in l), '')
 
@@ -1404,6 +1589,7 @@ def main():
         results += check_rowcol()
         results += check_peak_snr()
         results += check_scananalysis()
+        results += check_cepstrum()
     else:
         ref = None
 
@@ -1478,5 +1664,9 @@ if __name__ == '__main__':
             case_scanmore(*rest)
         elif kind == 'scanresults':
             case_scanresults(*rest)
+        elif kind == 'cepstrum':
+            case_cepstrum(*rest)
+        elif kind == 'cepstrumlicense':
+            case_cepstrumlicense(*rest)
         sys.exit(0)
     sys.exit(main())

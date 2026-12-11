@@ -42,6 +42,13 @@ data files needs no license.
       Correlation maps, groups of similar patterns, their averages and labels, without a
       database.
 
+   .. grid-item-card:: Cepstral STEM
+      :link: cepstral
+      :link-type: doc
+
+      Cepstra of every pattern, whose peaks sit at interatomic distances, and images of lattice
+      distortions made from them.
+
    .. grid-item-card:: Average patterns and polar transforms
       :link: averages
       :link-type: doc
@@ -63,5 +70,6 @@ data files needs no license.
    phase
    imaging
    similar
+   cepstral
    averages
    data

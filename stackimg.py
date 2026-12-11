@@ -285,6 +285,14 @@ def _mask_like(mask, shape):
     return m
 
 
+def _small_factors(n):
+    """Whether *n*'s prime factors are all 7 or less, as emaps' FFT needs."""
+    for p in (2, 3, 5, 7):
+        while n % p == 0:
+            n //= p
+    return n == 1
+
+
 def _polar_center(center):
     try:
         ccol, crow = (float(v) for v in center)
@@ -555,7 +563,8 @@ class StackImage():
         ``pip install "pyemaps[emd]"``); and pyEMAPS' own ``.im3``.
 
         A single pattern is analysed as a numpy image (``E_NPY``). A stack, such as a 4D-STEM
-        scan, is copied to a temporary small-header file, removed when the image is deleted;
+        scan, is copied to a temporary ``.im3`` file in the system's temporary folder
+        (``tempfile.gettempdir()``), removed when the image is deleted;
         :py:attr:`~pyemaps.stackimg.StackImage.scan_shape` keeps the scan's shape, so
         :py:meth:`~pyemaps.stackimg.StackImage.generateBDF` and
         :py:meth:`~pyemaps.stackimg.StackImage.generateMaskedImage` know the scan width.
@@ -624,6 +633,70 @@ class StackImage():
             weakref.finalize(si, _remove_quietly, tmp)
         si._source = img.source
         si._scan_shape = img.scan_shape
+        return si
+
+    @classmethod
+    def from_array(cls, data, scan_shape=None):
+        """
+        Create an image from a numpy stack of patterns, such as the cepstra
+        :py:meth:`cepstrum` returns, so the analysis methods work on it: for example
+        :py:meth:`generateBDF` on cepstra makes Cepstral STEM images.
+
+        The stack is copied to a temporary ``.im3`` file in the system's temporary folder
+        (``tempfile.gettempdir()``), removed when the image is deleted, as
+        :py:meth:`from_file` does.
+
+        :param data: the patterns, ``(patterns, rows, columns)``, or a 4D scan
+            ``(scan rows, scan columns, rows, columns)``. 16-bit integers are kept as such;
+            any other numbers become 32-bit floats.
+        :type data: numpy.ndarray
+        :param scan_shape: the scan shape, ``(rows, columns)``, whose product is the number of
+            patterns; by default a 4D scan's own, or none.
+        :type scan_shape: tuple of int, optional
+        :return: the image, ready for the analysis methods.
+        :rtype: StackImage
+        :raise ValueError: if *data* isn't a stack of 2 to 5000 patterns of 100 to 512 pixels
+            per side, or holds values that aren't finite, or *scan_shape* doesn't fit it.
+        """
+        import os
+        import tempfile
+        import weakref
+        from .expimage import write_im3
+
+        a = np.asarray(data)
+        if a.ndim == 4:
+            if scan_shape is None:
+                scan_shape = a.shape[:2]
+            a = a.reshape(-1, *a.shape[2:])
+        if a.ndim != 3:
+            raise ValueError(f'data must be (patterns, rows, columns) or a 4D scan, not '
+                             f'{a.ndim}-D')
+        n, rows, cols = a.shape
+        if not MIN_IMAGESIZE <= min(rows, cols) <= max(rows, cols) <= MAX_IMAGESIZE:
+            raise ValueError(f'The patterns are {cols} x {rows} pixels; the 4D-STEM features '
+                             f'take {MIN_IMAGESIZE} to {MAX_IMAGESIZE} per side')
+        if not 2 <= n <= MAX_IMAGESTACK:
+            raise ValueError(f'data has {n} patterns; the 4D-STEM features take 2 to '
+                             f'{MAX_IMAGESTACK}')
+        if a.dtype != np.int16:
+            a = a.astype(np.float32)
+            if not np.all(np.isfinite(a)):
+                raise ValueError('data must be finite')
+        if scan_shape is not None:
+            scan_shape = tuple(int(v) for v in scan_shape)
+            if len(scan_shape) != 2 or scan_shape[0] * scan_shape[1] != n:
+                raise ValueError(f'scan_shape {scan_shape} does not hold the {n} patterns')
+
+        fd, tmp = tempfile.mkstemp(prefix='pyemaps_', suffix='.im3')
+        os.close(fd)
+        try:
+            write_im3(tmp, a)
+        except Exception:
+            _remove_quietly(tmp)
+            raise
+        si = cls(tmp)
+        weakref.finalize(si, _remove_quietly, tmp)
+        si._scan_shape = scan_shape
         return si
 
     def _scan_width(self, ncol):
@@ -1920,6 +1993,97 @@ class StackImage():
         ret, out = stem4d.stackPolarTransform(ccol, crow, float(dtheta), page, count * nr * nt)
         _check_scan_call(ret, 'The polar transform')
         out = out.reshape(count, nr, nt)
+        return out if pattern is None else out[0]
+
+    def cepstrum(self, kind='power', reference=None, size=256, fft_size=1024, blur=None,
+                 floor=1.0, pattern=None):
+        r"""
+        The cepstra of the scan's patterns, for Cepstral STEM: a 4D-STEM method that images
+        lattice distortions and the fluctuating part of the scattering potential from the
+        electron diffuse scattering in nanodiffraction patterns. Its peaks sit at interatomic
+        distances. This is a licensed feature, computed in emaps.
+
+        Each pattern *I* becomes the magnitude of the Fourier transform of a function of it:
+
+        - ``'power'``: the power cepstrum, ``|FT{w log I}|``;
+        - ``'differential'``: the differential cepstrum, ``|FT{w log(I / I0)}|``, the power
+          cepstrum less the reference pattern *I0*'s. It is about the Patterson function of
+          the distortions: what differs from the average structure;
+        - ``'patterson'``: the Patterson function, ``|FT{w I}|``.
+
+        *w* is a window: a Gaussian of width *blur* times a Hann window, which takes the
+        pattern smoothly to 0 at its edges. Intensities below *floor* are raised to it first,
+        so the logarithm stays finite. The windowed pattern is padded with zeros to
+        *fft_size* x *fft_size* and transformed, and the central *size* x *size* is kept: its
+        center is the origin, and its pixels are ``1 / fft_size`` of the reciprocal pixel. With
+        the camera constant *cc*, in pixels per 1/Å, a cepstral pixel is ``cc / fft_size`` Å.
+
+        The method is described in Y.-T. Shao et al., "Cepstral scanning transmission electron
+        microscopy imaging of severe lattice distortions", Ultramicroscopy (2021) 113252.
+
+        For Cepstral STEM images, make a :py:class:`StackImage` of the cepstra with
+        :py:meth:`from_array` and use its virtual detectors, such as
+        :py:meth:`generateBDF`, on them. Every pattern's cepstrum together can be large:
+        patterns x *size* x *size* floats. Pass *pattern* for one.
+
+        :param kind: ``'power'``, ``'differential'`` or ``'patterson'``.
+        :type kind: str, optional
+        :param reference: the differential cepstrum's reference pattern, ``(rows, columns)``;
+            by default the scan's average, :py:meth:`averagePattern`. Ignored by the other
+            kinds.
+        :type reference: numpy.ndarray, optional
+        :param size: the side of each cepstrum, in pixels: even, and at most *fft_size*.
+        :type size: int, optional
+        :param fft_size: the side of the padded transform: at least the patterns' larger side,
+            at most 8192, with prime factors of 7 or less, such as 512, 1024 or 2048. Larger
+            samples the cepstrum more finely.
+        :type fft_size: int, optional
+        :param blur: the Gaussian's width, in pixels; by default 1.25 times half the patterns'
+            width. 0 leaves the Gaussian out.
+        :type blur: float, optional
+        :param floor: the least intensity used, more than 0. The default, 1, suits
+            intensities in detector counts; scale it for patterns in other units.
+        :type floor: float, optional
+        :param pattern: one pattern's index, from 0, or ``None`` for all of them.
+        :type pattern: int, optional
+        :return: ``(patterns, size, size)``, or ``(size, size)`` for one pattern.
+        :rtype: numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        kinds = {'power': 0, 'differential': 1, 'patterson': 2}
+        if kind not in kinds:
+            raise ValueError(f"kind must be 'power', 'differential' or 'patterson', not {kind!r}")
+        if not hasattr(stem4d, 'stackCepstrum'):
+            raise XDPImageError('cepstrum needs a newer emaps: pip install --upgrade emaps')
+        npat, _, shape = self._scan_for('cepstrum')
+        size, fft_size = int(size), int(fft_size)
+        if size < 2 or size % 2 or size > fft_size:
+            raise ValueError(f'size must be even, from 2 to fft_size ({fft_size}), not {size}')
+        if not max(shape) <= fft_size <= 8192 or not _small_factors(fft_size):
+            raise ValueError(f'fft_size must be {max(shape)} to 8192 with prime factors of 7 '
+                             f'or less, not {fft_size}')
+        if blur is None:
+            blur = 1.25 * shape[1] / 2
+        if not (np.isfinite(blur) and blur >= 0):
+            raise ValueError(f'blur must be 0 or more, not {blur}')
+        if kind != 'patterson' and not (np.isfinite(floor) and floor > 0):
+            raise ValueError(f'floor must be more than 0, not {floor}')
+        if pattern is not None and not 0 <= int(pattern) < npat:
+            raise ValueError(f'pattern must be 0 to {npat - 1}, not {pattern}')
+        if kind == 'differential':
+            if reference is None:
+                reference = self.averagePattern()
+            ref = _pattern_like(reference, shape, 'The reference')
+        else:
+            ref = np.zeros(1, dtype=np.float32)
+        page = -1 if pattern is None else int(pattern)
+        count = npat if pattern is None else 1
+        ret, out = stem4d.stackCepstrum(kinds[kind], ref, fft_size, size, float(blur),
+                                        float(floor), page, count * size * size)
+        _check_scan_call(ret, 'The cepstrum')
+        out = out.reshape(count, size, size)
         return out if pattern is None else out[0]
 
 
