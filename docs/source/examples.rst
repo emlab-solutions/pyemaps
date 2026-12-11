@@ -18,12 +18,13 @@ copies both. If files already in those folders differ from the installed version
 earlier version's or ones you changed, it asks before replacing them, yes by default. To read
 them with their results, without running anything, see the
 `notebooks folder <https://github.com/emlab-solutions/pyemaps/tree/main/notebooks>`_ on GitHub.
-Seven of them are also shown in these docs with their results:
+Eight of them are also shown in these docs with their results:
 :doc:`probe.ipynb <notebooks/probe>` and :doc:`si_multislice.ipynb <notebooks/si_multislice>`
 for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 :doc:`al_orientmap.ipynb <notebooks/al_orientmap>`,
-:doc:`al_cu_phasemap.ipynb <notebooks/al_cu_phasemap>`, :doc:`adf.ipynb <notebooks/adf>` and
-:doc:`stem4d_analysis.ipynb <notebooks/stem4d_analysis>` for 4D-STEM.
+:doc:`al_cu_phasemap.ipynb <notebooks/al_cu_phasemap>`, :doc:`adf.ipynb <notebooks/adf>`,
+:doc:`stem4d_analysis.ipynb <notebooks/stem4d_analysis>` and
+:doc:`stem4d_analysis2.ipynb <notebooks/stem4d_analysis2>` for 4D-STEM.
 
 .. container:: pe-gallery
 
@@ -183,6 +184,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
          compared with the true ones. Nothing to download.
 
          Guide: :doc:`user_guide/stem4d/strain`.
+         Notebook: :doc:`stem4d_analysis2.ipynb <notebooks/stem4d_analysis2>`
 
       .. grid-item-card:: stem4d/symmetry_map.py :bdg-info:`Free trial`
          :img-top: _static/images/cards/symmetry_map.png
@@ -192,6 +194,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
          crystal, simulated by pyEMAPS. Nothing to download.
 
          Guide: :doc:`user_guide/stem4d/symmetry`.
+         Notebook: :doc:`stem4d_analysis2.ipynb <notebooks/stem4d_analysis2>`
 
       .. grid-item-card:: stem4d/pca_map.py :bdg-info:`Free trial`
          :img-top: _static/images/cards/pca_map.png
@@ -201,6 +204,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
          reflections, and a pattern rebuilt with its noise left out.
 
          Guide: :doc:`user_guide/stem4d/pca`.
+         Notebook: :doc:`stem4d_analysis2.ipynb <notebooks/stem4d_analysis2>`
 
 More samples
 ------------
