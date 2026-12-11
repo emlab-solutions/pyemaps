@@ -3501,7 +3501,8 @@ class StackImage():
         With *poisson*, each value is first divided by the square root of its pattern's mean
         and its pixel's mean, which evens out counting noise, so that the components follow the
         structure rather than the brightest pixels (M. R. Keenan and P. G. Kotula, Surface and
-        Interface Analysis 36 (2004) 203-212). Pixels whose mean is 0 are then left out.
+        Interface Analysis 36 (2004) 203-212). Pixels whose mean is 0 or less, which can't
+        be scaled, are then left out.
 
         :param n_components: how many components to return, 1 to 256, fewer than the patterns.
         :type n_components: int, optional

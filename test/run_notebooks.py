@@ -21,7 +21,7 @@ Needs nbclient and ipykernel in this Python environment, with pyEMAPS installed:
                             [notebook.ipynb ...]
 
 --data names a folder of data files to put in each notebook's data folder, so a notebook finds
-them instead of downloading them: adf.ipynb and stem4d_analysis.ipynb download adftest900.im3,
+them instead of downloading them: adf.ipynb and the stem4d_analysis notebooks download adftest900.im3,
 472 MB, otherwise. The 4D-STEM notebooks need an activated license.
 
 --save writes each notebook that passes back to its file, with its new outputs, so the
