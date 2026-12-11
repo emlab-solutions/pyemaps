@@ -937,6 +937,1278 @@ def case_cepstrumlicense(tmp):
             print(f'RESULT FAIL the error does not mention the license: {e}')
 
 
+def centering_scan(rows=5, cols=6, h=128, w=136):
+    """A synthetic scan whose central beam drifts by a known sub-pixel amount: (patterns, true
+    beam (column, row) per pattern)."""
+    import numpy as np
+    rng = np.random.default_rng(7)
+    n = rows * cols
+    yy, xx = np.mgrid[0:h, 0:w]
+    true = np.column_stack([68 + rng.uniform(-4, 4, n), 64 + rng.uniform(-4, 4, n)])
+
+    def disk(c, r, rad, amp):
+        return amp * np.clip(rad + 0.5 - np.hypot(xx - c, yy - r), 0, 1)
+
+    pats = np.empty((n, h, w), np.float32)
+    for p in range(n):
+        c, r = true[p]
+        img = disk(c, r, 6, 1000) + 30 * np.exp(-((xx - c) ** 2 + (yy - r) ** 2) / 900)
+        for gc, gr in ((25, 0), (-25, 0), (0, 25), (0, -25), (25, 25)):
+            img += disk(c + gc, r + gr, 5, 200)
+        pats[p] = img + rng.normal(0, 3, img.shape)
+    return pats, true
+
+
+def numpy_beam_centers(pats, ccol, crow, rad, t, relative, rmax):
+    """The beam centers in numpy, step for step as emaps finds them."""
+    import numpy as np
+    out = np.full((len(pats), 2), np.nan)
+    cc, cr = np.meshgrid(np.arange(int(np.floor(ccol - rad)), int(np.ceil(ccol + rad)) + 1),
+                         np.arange(int(np.floor(crow - rad)), int(np.ceil(crow + rad)) + 1))
+    inside = (cc - ccol) ** 2 + (cr - crow) ** 2 < rad * rad
+    cc, cr = cc[inside], cr[inside]
+    for p, img in enumerate(pats):
+        v = img[cr, cc]
+        on = v > (t * v.max() if relative else t)
+        if not on.any():
+            continue
+
+        def centroid(x, y, near):
+            k = on & ((cc - x) ** 2 + (cr - y) ** 2 < rmax * rmax) if near else on
+            return (cc[k].mean(), cr[k].mean()) if k.any() else None
+
+        if rmax <= 0:
+            out[p] = centroid(0, 0, False)
+            continue
+        x, y, settled, found = ccol, crow, False, False
+        for _ in range(10):
+            nxt = centroid(x, y, True)
+            if nxt is None:
+                break
+            found = True
+            moved = abs(nxt[0] - x) + abs(nxt[1] - y)
+            x, y = nxt
+            if moved < 0.05:
+                settled = True
+                break
+        if settled:
+            out[p] = (x, y)
+        elif found:
+            out[p] = centroid(ccol, crow, True)
+    return out
+
+
+def numpy_shift(pats, shifts, subpixel):
+    """Each pattern moved by its (column, row) shift, wrapping around the edges."""
+    import numpy as np
+    out = np.empty(pats.shape, np.float64)
+    for p, img in enumerate(pats.astype(np.float64)):
+        sc, sr = shifts[p]
+        if np.isnan(sc):
+            out[p] = img
+        elif not subpixel:
+            # rounded half away from 0, as C's lround
+            ic, ir = (int(np.sign(v) * np.floor(abs(v) + 0.5)) for v in (sc, sr))
+            out[p] = np.roll(img, (ir, ic), (0, 1))
+        else:
+            ic, ir = int(np.floor(sc)), int(np.floor(sr))
+            fc, fr = sc - ic, sr - ir
+            out[p] = ((1 - fr) * ((1 - fc) * np.roll(img, (ir, ic), (0, 1))
+                                  + fc * np.roll(img, (ir, ic + 1), (0, 1)))
+                      + fr * ((1 - fc) * np.roll(img, (ir + 1, ic), (0, 1))
+                              + fc * np.roll(img, (ir + 1, ic + 1), (0, 1))))
+    return out
+
+
+def numpy_align_shifts(pats, ref, mask, m):
+    """The shifts that line each pattern up with ref over the mask: the best whole-pixel shift
+    by correlation, refined by a parabola along each axis."""
+    import numpy as np
+    idx = np.flatnonzero(mask > 0.5)
+    mr, mc = np.divmod(idx, pats.shape[2])
+    z = ref.ravel()[idx].astype(np.float64)
+    z = (z - z.mean()) / np.linalg.norm(z - z.mean())
+    out = np.full((len(pats), 2), np.nan)
+
+    def vertex(cm, c0, cp):
+        den = cm - 2 * c0 + cp
+        return 0.0 if den >= 0 else float(np.clip(0.5 * (cm - cp) / den, -0.5, 0.5))
+
+    for p, img in enumerate(pats):
+        corr = np.full((2 * m + 1, 2 * m + 1), -2.0)
+        for dr in range(-m, m + 1):
+            for dc in range(-m, m + 1):
+                v = img[(mr + dr) % pats.shape[1], (mc + dc) % pats.shape[2]].astype(np.float64)
+                n = np.linalg.norm(v - v.mean())
+                if n > 0:
+                    corr[dr + m, dc + m] = z @ (v - v.mean()) / n
+        bi, bj = np.unravel_index(np.argmax(corr), corr.shape)
+        fc = vertex(*corr[bi, bj - 1:bj + 2]) if 0 < bj < 2 * m else 0.0
+        fr = vertex(*corr[bi - 1:bi + 2, bj]) if 0 < bi < 2 * m else 0.0
+        out[p] = (-((bj - m) + fc), -((bi - m) + fr))
+    return out
+
+
+def numpy_neighbor_average(pats, rows, cols, size):
+    import numpy as np
+    h = size // 2
+    a = pats.reshape(rows, cols, *pats.shape[1:]).astype(np.float64)
+    return np.stack([a[max(0, i - h):i + h + 1, max(0, j - h):j + h + 1].mean((0, 1))
+                     for i in range(rows) for j in range(cols)])
+
+
+def case_centering(tmp, out_file=None):
+    """findBeamCenters, findShifts, shiftPatterns, centerPatterns and averageNeighbors against
+    numpy transcriptions, and against the known drift of a synthetic scan."""
+    import numpy as np
+    from pyemaps import StackImage
+    from pyemaps.expimage import read_image
+
+    def patterns(img):
+        # held in memory, or in a temporary file if memory is short
+        data = img._stack if img._stack is not None else read_image(img.fname).data
+        return np.asarray(data, dtype=np.float64).reshape(pats.shape)
+
+    pats, true = centering_scan()
+    n, h, w = pats.shape
+    si = StackImage.from_array(pats, scan_shape=(5, 6))
+    fails, notes, saved = [], [], {}
+    peak = float(pats.max())
+
+    # beam centers: the three ways of thresholding and refining
+    for kw in ({'threshold': 500.0}, {'fraction': 0.5}, {'fraction': 0.5, 'rmax': 8.0}):
+        got = si.findBeamCenters((68, 64), 14, **kw)
+        ref = numpy_beam_centers(pats, 68, 64, 14, kw.get('threshold', kw.get('fraction')),
+                                 'threshold' not in kw, kw.get('rmax', 0.0))
+        d, off = np.max(np.abs(got - ref)), np.max(np.abs(got - true))
+        if not (d < 1e-4 and off < 0.3):
+            fails.append(f'findBeamCenters {kw}: {d:.1e} px from numpy, {off:.2f} from the truth')
+        saved['centers_' + '_'.join(kw)] = got
+    one = si.findBeamCenters((68, 64), 14, pattern=7)
+    if not np.array_equal(one, si.findBeamCenters((68, 64), 14)[7]):
+        fails.append('findBeamCenters(pattern=7) differs from its row of all of them')
+    if not np.all(np.isnan(si.findBeamCenters((68, 64), 14, threshold=1e6))):
+        fails.append('a threshold above every pixel did not give NaN')
+
+    # shifts: rounded and sub-pixel, with a NaN pattern and a half-pixel one
+    shifts = np.array((68.0, 64.0)) - true
+    shifts[3] = np.nan
+    shifts[4] = (2.5, -1.5)
+    for sub in (False, True):
+        moved = si.shiftPatterns(shifts.reshape(5, 6, 2), subpixel=sub)
+        got = patterns(moved)
+        d = np.max(np.abs(got - numpy_shift(pats, shifts, sub)))
+        if not d < 1e-5 * peak:
+            fails.append(f'shiftPatterns(subpixel={sub}): {d:.2g} from numpy')
+        if moved.scan_shape != (5, 6):
+            fails.append(f'shiftPatterns lost the scan shape: {moved.scan_shape}')
+        saved[f'shifted_{sub}'] = got.astype(np.float32)
+
+    # lining up with a reference over three disks
+    yy, xx = np.mgrid[0:h, 0:w]
+    mask = ((np.hypot(xx - 93, yy - 64) < 9) | (np.hypot(xx - 43, yy - 64) < 9)
+            | (np.hypot(xx - 68, yy - 89) < 9)).astype(np.float32)
+    got = si.findShifts(mask=mask, max_shift=10)
+    d = np.max(np.abs(got - numpy_align_shifts(pats, pats[0], mask, 10)))
+    off = np.max(np.abs(got - (true[0] - true)))
+    if not (d < 1e-4 and off < 0.2):
+        fails.append(f'findShifts: {d:.1e} px from numpy, {off:.2f} from the truth')
+    if not np.array_equal(got, si.findShifts(reference=pats[0], mask=mask, max_shift=10)):
+        fails.append('findShifts: the default reference is not the first pattern')
+    saved['align'] = got
+
+    # centering, then averaging neighbors
+    centered, centers = si.centerPatterns((68, 64), 14, rmax=8.0)
+    spread = np.ptp(centered.findBeamCenters((68, 64), 14, rmax=8.0), axis=0).max()
+    if not spread < 1.0:
+        fails.append(f'centerPatterns left the beams spread over {spread:.2f} pixels')
+    for size in (3, 5):
+        avg = si.averageNeighbors(size)
+        got = patterns(avg)
+        d = np.max(np.abs(got - numpy_neighbor_average(pats, 5, 6, size)))
+        if not d < 1e-5 * peak:
+            fails.append(f'averageNeighbors({size}): {d:.2g} from numpy')
+        if avg.scan_shape != (5, 6):
+            fails.append(f'averageNeighbors lost the scan shape: {avg.scan_shape}')
+        saved[f'neighbors_{size}'] = got.astype(np.float32)
+
+    refusals = [
+        ('circle outside', lambda: si.findBeamCenters((10, 64), 14)),
+        ('fraction 1', lambda: si.findBeamCenters((68, 64), 14, fraction=1.0)),
+        ('rmax 0', lambda: si.findBeamCenters((68, 64), 14, rmax=0)),
+        ('pattern out of range', lambda: si.findBeamCenters((68, 64), 14, pattern=n)),
+        ('max_shift 0', lambda: si.findShifts(max_shift=0)),
+        ('max_shift too large', lambda: si.findShifts(max_shift=40)),
+        ('flat reference', lambda: si.findShifts(reference=np.ones((h, w)))),
+        ('shifts too few', lambda: si.shiftPatterns(np.zeros((n - 1, 2)))),
+        ('shift too large', lambda: si.shiftPatterns(np.full((n, 2), 1e4))),
+        ('size 4', lambda: si.averageNeighbors(4)),
+        ('size 17', lambda: si.averageNeighbors(17)),
+        ('no scan shape', lambda: StackImage.from_array(pats).averageNeighbors()),
+    ]
+    for name, call in refusals:
+        try:
+            call()
+            fails.append(f'not refused: {name}')
+        except ValueError:
+            pass
+    if out_file:
+        np.savez(out_file, **saved)
+    if fails:
+        print('RESULT FAIL ' + '; '.join(fails))
+    else:
+        print(f'RESULT PASS {n} patterns: beam centers (3 ways) and shifts to align match numpy '
+              f'and the known drift; whole-pixel and sub-pixel shifts and 3 x 3 and 5 x 5 '
+              f'neighbor averages match numpy; centering leaves {spread:.2f} px of drift; '
+              f'{len(refusals)} refusals')
+
+
+def case_centeringlicense(tmp):
+    """Without a license, centering and neighbor averages are refused with a license message."""
+    import numpy as np
+    from pyemaps import StackImage, XDPImageError
+    calls = {'findBeamCenters': lambda s: s.findBeamCenters((64, 64), 10),
+             'findShifts': lambda s: s.findShifts(),
+             'shiftPatterns': lambda s: s.shiftPatterns(np.zeros((4, 2))),
+             'centerPatterns': lambda s: s.centerPatterns((64, 64), 10),
+             'averageNeighbors': lambda s: s.averageNeighbors()}
+    bad = []
+    for name, call in calls.items():
+        si = StackImage.from_array(np.ones((4, 128, 128), dtype=np.float32), scan_shape=(2, 2))
+        try:
+            call(si)
+            bad.append(f'{name} ran')
+        except XDPImageError as e:
+            if 'license' not in str(e).lower():
+                bad.append(f'{name}: {e}')
+    if bad:
+        print('RESULT FAIL without a license: ' + '; '.join(bad))
+    else:
+        print(f'RESULT PASS without a license, all {len(calls)} methods raise XDPImageError '
+              f'with a license message')
+
+def fem_scan(rows=4, cols=5, h=128, w=136, center=(68.3, 63.7)):
+    """A synthetic scan for FEM: speckle under a smooth halo, with a speckled ring at radius 30
+    in the first half of the scan's patterns, as if ordered there, and a constant ring at radius
+    45 in every pattern."""
+    import numpy as np
+    rng = np.random.default_rng(11)
+    n = rows * cols
+    yy, xx = np.mgrid[0:h, 0:w]
+    r = np.hypot(xx - center[0], yy - center[1])
+    halo = 200 * np.exp(-r / 40) + 20
+    pats = np.empty((n, h, w), np.float32)
+    for p in range(n):
+        img = halo * rng.exponential(1.0, (h, w)) ** 0.3
+        if p < n // 2:
+            ring = (r >= 28) & (r < 33)
+            img[ring] *= rng.exponential(1.0, ring.sum()) * 2
+        img[(r >= 45) & (r < 47)] = 500.0
+        pats[p] = img
+    return pats
+
+
+def numpy_fluctuation(pats, ccol, crow, rmin, nk, width, angle=0.0, band=0.0, mask=None):
+    """stackFluctuation in numpy, ring by ring: (variances, means), each (patterns, rings)."""
+    import numpy as np
+    n, h, w = pats.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    dc, dr = xx - ccol, yy - crow
+    r = np.hypot(dc, dr)
+    keep = np.ones((h, w), bool)
+    if mask is not None:
+        keep &= mask > 0.5
+    if band > 0:
+        keep &= (np.abs(dr) > band) & (np.abs(dc) > band)
+    if angle > 0:
+        th = np.where(r > 0, np.degrees(np.arctan2(-dr, dc)), 0.0) % 360
+        d = th % 90
+        keep &= np.minimum(d, 90 - d) > angle
+    b = np.floor(r).astype(int)
+    a = pats.reshape(n, -1).astype(np.float64)
+    var = np.full((n, nk), np.nan)
+    mean = np.full((n, nk), np.nan)
+    for k in range(nk):
+        sel = (keep & (b >= rmin + k) & (b < rmin + k + width)).ravel()
+        m = sel.sum()
+        if m == 0:
+            continue
+        s1, s2 = a[:, sel].sum(1), (a[:, sel] ** 2).sum(1)
+        ok = s1 != 0
+        var[ok, k] = s2[ok] * m / s1[ok] ** 2 - 1
+        mean[:, k] = s1 / m
+    return var, mean
+
+
+def disk_scan(rows=4, cols=5, h=128, w=136):
+    """A synthetic scan for g vectors: a central beam and two diffracted disks that drift with
+    it, the first at a known, varying spacing: (patterns, true beam (column, row), true g of
+    the first disk (column, row))."""
+    import numpy as np
+    rng = np.random.default_rng(13)
+    n = rows * cols
+    yy, xx = np.mgrid[0:h, 0:w]
+    beam = np.column_stack([68 + rng.uniform(-2, 2, n), 64 + rng.uniform(-2, 2, n)])
+    strain = np.linspace(-0.02, 0.02, n)
+    g1 = np.column_stack([30 * (1 + strain), -12 * (1 + strain)])   # up and to the right
+
+    def disk(c, r, rad, amp):
+        return amp * np.clip(rad + 0.5 - np.hypot(xx - c, yy - r), 0, 1)
+
+    pats = np.empty((n, h, w), np.float32)
+    for p in range(n):
+        c, r = beam[p]
+        img = (disk(c, r, 6, 1000) + disk(c + g1[p, 0], r + g1[p, 1], 5, 300)
+               + disk(c - 25, r + 20, 5, 300) + 40)
+        pats[p] = img + rng.normal(0, 2, img.shape)
+    return pats, beam, g1
+
+
+def numpy_disk_positions(pats, disks):
+    """stackDiskPositions in numpy: (patterns, disks, 2)."""
+    import numpy as np
+    out = np.full((len(pats), len(disks), 2), np.nan)
+    for d, ((c, r), rad) in enumerate(disks):
+        R = int(np.floor(rad + 0.5))
+        c0, r0 = int(np.floor(c + 0.5)) - R, int(np.floor(r + 0.5)) - R
+        s = 2 * R
+        for p, img in enumerate(pats):
+            box = img[r0:r0 + s, c0:c0 + s].astype(np.float64)
+            border = np.concatenate([box[0], box[-1], box[1:-1, 0], box[1:-1, -1]])
+            y = box - border.mean()
+            y[y <= 0] = 0
+            if y.sum() > 0:
+                ii, jj = np.mgrid[0:s, 0:s]
+                out[p, d] = (c0 + (jj * y).sum() / y.sum(), r0 + (ii * y).sum() / y.sum())
+    return out
+
+
+def case_fem(tmp, out_file=None):
+    """fluctuationSpectra, fluctuationSpectrum, fluctuationImage, findDiskPositions and
+    gVectorMaps against numpy transcriptions, and the g vectors against a known strain."""
+    import numpy as np
+    from pyemaps import StackImage
+
+    pats = fem_scan()
+    n, h, w = pats.shape
+    c = (68.3, 63.7)
+    si = StackImage.from_array(pats, scan_shape=(4, 5))
+    fails, saved = [], {}
+
+    def close(a, b, rel=2e-5):
+        same_nan = np.array_equal(np.isnan(a), np.isnan(b))
+        d = np.nanmax(np.abs(a - b) / np.maximum(np.abs(b), 1e-3)) if np.any(~np.isnan(b)) else 0
+        return same_nan and d < rel, d
+
+    # spectra: default rings, then with each cut-off and a mask, and wider rings
+    yy, xx = np.mgrid[0:h, 0:w]
+    stop = (np.abs(xx - 100) > 6) | (np.abs(yy - 63) > 6)       # a beam stop to leave out
+    settings = [dict(), dict(angle=10.0), dict(band=3.0), dict(mask=stop),
+                dict(width=4, rmin=5, rmax=50, angle=5.0, band=2.0)]
+    for kw in settings:
+        radii, var, mean = si.fluctuationSpectra(c, **kw)
+        width = kw.get('width', 1)
+        rv, rm = numpy_fluctuation(pats, *c, int(radii[0]), len(radii), width,
+                                   kw.get('angle', 0.0), kw.get('band', 0.0), kw.get('mask'))
+        okv, dv = close(var, rv)
+        okm, dm = close(mean, rm)
+        name = ', '.join(k for k in kw) or 'defaults'
+        if not (okv and okm):
+            fails.append(f'fluctuationSpectra({name}): variance {dv:.1e}, mean {dm:.1e} from '
+                         f'numpy')
+        saved['spectra_' + name.replace(', ', '_')] = var
+    radii, var, mean = si.fluctuationSpectra(c)
+    if radii[0] != 0 or radii[-1] + 1 > min(c[0], c[1], w - 1 - c[0], h - 1 - c[1]):
+        fails.append(f'default rings {radii[0]} to {radii[-1]} do not end at the nearest edge')
+    # the constant ring has no fluctuation; the ordered half fluctuates more at radius 30
+    if not np.all(np.abs(var[:, 45]) < 1e-6):
+        fails.append(f'the constant ring at 45 has variance {np.abs(var[:, 45]).max():.1e}')
+    if not var[:n // 2, 30].min() > 2 * var[n // 2:, 30].max():
+        fails.append('the ordered half does not stand out at radius 30')
+    one = si.fluctuationSpectra(c, pattern=7)
+    if not (np.array_equal(one[1], var[7], equal_nan=True)
+            and np.array_equal(one[2], mean[7], equal_nan=True)):
+        fails.append('fluctuationSpectra(pattern=7) differs from its row of all of them')
+    masked = np.zeros(h * w, bool).reshape(h, w)
+    nv = si.fluctuationSpectra(c, mask=masked, pattern=0)[1]
+    if not np.all(np.isnan(nv)):
+        fails.append('a mask leaving out every pixel did not give NaN')
+
+    # the scan's spectrum: the mean over the patterns scan_mask picks
+    pick = np.zeros((4, 5), bool)
+    pick[:2] = True
+    r2, v2, m2 = si.fluctuationSpectrum(c, scan_mask=pick)
+    if not (np.allclose(v2, np.nanmean(var[:n // 2], 0), rtol=1e-6, equal_nan=True)
+            and np.allclose(m2, np.nanmean(mean[:n // 2], 0), rtol=1e-6, equal_nan=True)):
+        fails.append('fluctuationSpectrum(scan_mask) is not the mean of the picked spectra')
+    rall = si.fluctuationSpectrum(c)[1]
+    if not np.allclose(rall, np.nanmean(var, 0), rtol=1e-6, equal_nan=True):
+        fails.append('fluctuationSpectrum is not the mean of all the spectra')
+    saved['spectrum'] = v2
+
+    # one ring's map
+    img = si.fluctuationImage(c, 28, 33, angle=4.0)
+    ref = numpy_fluctuation(pats, *c, 28, 1, 5, 4.0)[0][:, 0].reshape(4, 5)
+    ok, d = close(img, ref)
+    if not ok or img.shape != (4, 5):
+        fails.append(f'fluctuationImage: {d:.1e} from numpy, shape {img.shape}')
+    saved['image'] = img
+
+    # disks and g vectors
+    dpats, beam, g1 = disk_scan()
+    ds = StackImage.from_array(dpats, scan_shape=(4, 5))
+    disks = [((98, 52), 11), ((68, 64), 10), ((43, 84), 11)]
+    pos = ds.findDiskPositions(disks)
+    d = np.max(np.abs(pos - numpy_disk_positions(dpats, disks)))
+    off = np.max(np.abs(pos[:, 1] - beam))
+    if not (d < 1e-3 and off < 0.3):
+        fails.append(f'findDiskPositions: {d:.1e} px from numpy, beam {off:.2f} from the truth')
+    if not np.array_equal(ds.findDiskPositions(disks, pattern=5), pos[5]):
+        fails.append('findDiskPositions(pattern=5) differs from its row of all of them')
+    g, length, angle = ds.gVectorMaps(disks[0], disks[1])
+    gerr = np.max(np.abs(g.reshape(-1, 2) - g1))
+    true_len = np.hypot(g1[:, 0], g1[:, 1]).reshape(4, 5)
+    strain = length[0, 0] / length - 1           # against the first scan point
+    true_strain = true_len[0, 0] / true_len - 1
+    serr = np.max(np.abs(strain - true_strain))
+    aerr = np.max(np.abs(angle - np.degrees(np.arctan2(12, 30))))
+    if not (gerr < 0.3 and serr < 0.005 and aerr < 0.5 and g.shape == (4, 5, 2)):
+        fails.append(f'gVectorMaps: g {gerr:.2f} px, strain {serr:.4f}, angle {aerr:.2f} deg '
+                     f'from the truth')
+    # the opposite disk, down and to the left: the angle's quadrant
+    a3 = ds.gVectorMaps(disks[2], disks[1])[2]
+    if not np.max(np.abs(a3 - np.degrees(np.arctan2(-20, -25)))) < 0.5:
+        fails.append(f'gVectorMaps: the angle {a3.mean():.1f} is not in the third quadrant')
+    flat = StackImage.from_array(np.full((4, 128, 128), 5.0, np.float32), scan_shape=(2, 2))
+    if not np.all(np.isnan(flat.findDiskPositions([((64, 64), 8)]))):
+        fails.append('a flat box did not give NaN')
+    saved['positions'] = pos
+
+    refusals = [
+        ('center outside', lambda: si.fluctuationSpectra((w + 5, 10))),
+        ('width 0', lambda: si.fluctuationSpectra(c, width=0)),
+        ('rmin negative', lambda: si.fluctuationSpectra(c, rmin=-1)),
+        ('rmax below rmin', lambda: si.fluctuationSpectra(c, rmin=20, rmax=10)),
+        ('rings too far', lambda: si.fluctuationSpectra(c, rmax=1000)),
+        ('angle 45', lambda: si.fluctuationSpectra(c, angle=45.0)),
+        ('band negative', lambda: si.fluctuationSpectra(c, band=-1)),
+        ('mask wrong size', lambda: si.fluctuationSpectra(c, mask=np.ones((5, 5)))),
+        ('pattern out of range', lambda: si.fluctuationSpectra(c, pattern=n)),
+        ('scan_mask wrong size', lambda: si.fluctuationSpectrum(c, scan_mask=np.ones(3))),
+        ('scan_mask picks none', lambda: si.fluctuationSpectrum(c, scan_mask=np.zeros(n))),
+        ('ring inner >= outer', lambda: si.fluctuationImage(c, 30, 30)),
+        ('no disks', lambda: ds.findDiskPositions([])),
+        ('disk box outside', lambda: ds.findDiskPositions([((5, 64), 9)])),
+        ('disk radius 0.4', lambda: ds.findDiskPositions([((64, 64), 0.4)])),
+        ('disk not a pair', lambda: ds.findDiskPositions([(64, 64, 9)])),
+    ]
+    for name, call in refusals:
+        try:
+            call()
+            fails.append(f'not refused: {name}')
+        except ValueError:
+            pass
+    if out_file:
+        np.savez(out_file, **saved)
+    if fails:
+        print('RESULT FAIL ' + '; '.join(fails))
+    else:
+        print(f'RESULT PASS {n} patterns: fluctuation spectra ({len(settings)} settings), the '
+              f'scan spectrum and a ring map match numpy; disk positions match numpy and the '
+              f'drifting beam; g vectors recover a 2% strain within {serr:.4f} and the angle '
+              f'within {aerr:.2f} deg; {len(refusals)} refusals')
+
+
+def case_femlicense(tmp):
+    """Without a license, the FEM and g-vector methods are refused with a license message."""
+    import numpy as np
+    from pyemaps import StackImage, XDPImageError
+    calls = {'fluctuationSpectra': lambda s: s.fluctuationSpectra((64, 64)),
+             'fluctuationSpectrum': lambda s: s.fluctuationSpectrum((64, 64)),
+             'fluctuationImage': lambda s: s.fluctuationImage((64, 64), 10, 20),
+             'findDiskPositions': lambda s: s.findDiskPositions([((64, 64), 8)]),
+             'gVectorMaps': lambda s: s.gVectorMaps(((80, 64), 8), ((64, 64), 8))}
+    bad = []
+    for name, call in calls.items():
+        si = StackImage.from_array(np.ones((4, 128, 128), dtype=np.float32), scan_shape=(2, 2))
+        try:
+            call(si)
+            bad.append(f'{name} ran')
+        except XDPImageError as e:
+            if 'license' not in str(e).lower():
+                bad.append(f'{name}: {e}')
+    if bad:
+        print('RESULT FAIL without a license: ' + '; '.join(bad))
+    else:
+        print(f'RESULT PASS without a license, all {len(calls)} methods raise XDPImageError '
+              f'with a license message')
+
+
+def ring_pattern(rng, h=128, w=136, center=(70.4, 61.7), eps2=0.03, phi2=25.0, eps3=0.004,
+                 phi3=10.0, rings=((22, 300.0), (36, 200.0), (52, 120.0)), scale=1.0):
+    """A ring pattern with a known center and lens distortion, with Poisson noise: each ring at
+    its radius R / (1 + e2 cos 2(a - phi2) + e3 cos 3(a - phi3)), on a falling background."""
+    import numpy as np
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    dx, dy = xx - center[0], yy - center[1]
+    rho, al = np.hypot(dx, dy), np.arctan2(-dy, dx)
+    f = (1 + eps2 * np.cos(2 * (al - np.radians(phi2))) +
+         eps3 * np.cos(3 * (al - np.radians(phi3))))
+    rt = rho / f
+    img = 150 * np.exp(-rho / 40)
+    for R, a in rings:
+        img += scale * a * np.exp(-0.5 * ((rt - R) / 1.2) ** 2)
+    return rng.poisson(img).astype(np.float32)
+
+
+def numpy_radial_profile(img, ccol, crow, terms, nbin, mask=None):
+    """A numpy transcription of radialProfile: each pixel's radius divided by 1 + e(a), e the
+    rings' 2- and 3-fold terms over their radii, interpolated between the rings, and binned to the
+    nearest whole pixel."""
+    import numpy as np
+    h, w = img.shape
+    ccol, crow = float(np.float32(ccol)), float(np.float32(crow))
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    dc, dr = xx - ccol, yy - crow
+    rho = np.sqrt(dc * dc + dr * dr)
+    t = np.asarray(terms, dtype=np.float32).astype(float).reshape(-1, 5)
+    keep = np.ones((h, w), bool) if mask is None else np.asarray(mask) > 0.5
+    if len(t):
+        t = t[np.argsort(t[:, 0], kind='stable')]
+        rel = t[:, 1:] / t[:, :1]
+        e = np.stack([np.interp(rho, t[:, 0], rel[:, j]) for j in range(4)])
+        al = np.arctan2(-dr, dc)
+        s = 1 + e[0] * np.cos(2 * al) + e[1] * np.sin(2 * al) + e[2] * np.cos(3 * al) + \
+            e[3] * np.sin(3 * al)
+        s = np.where(rho > 0, s, 1.0)
+        keep &= s > 0.5
+        rho = rho / s
+    b = np.floor(rho + 0.5).astype(int)
+    keep &= b < nbin
+    sums = np.bincount(b[keep], weights=img[keep].astype(float), minlength=nbin)[:nbin]
+    cnt = np.bincount(b[keep], minlength=nbin)[:nbin]
+    with np.errstate(invalid='ignore', divide='ignore'):
+        return np.where(cnt > 0, sums / cnt, np.nan)
+
+
+def numpy_pixel_correlation(pats, image):
+    """Each pixel's correlation coefficient with the image over the scan points it keeps."""
+    import numpy as np
+    y = np.asarray(image, float).ravel()
+    keep = ~np.isnan(y)
+    x = pats[keep].reshape(np.count_nonzero(keep), -1).astype(float)
+    yc = y[keep] - y[keep].mean()
+    xc = x - x.mean(axis=0)
+    sxx = (xc * xc).sum(axis=0)
+    r = (xc * yc[:, None]).sum(axis=0) / np.sqrt(np.where(sxx > 0, sxx, 1) * (yc * yc).sum())
+    return np.where(sxx > 0, r, 0.0).reshape(pats.shape[1:])
+
+
+def case_rings(tmp, out_file=None):
+    """fit_rings and fitRings against a known center and distortion; radial_profile and
+    radialProfiles against a numpy transcription; pixelCorrelation against numpy and a known
+    source of contrast."""
+    import numpy as np
+    from pyemaps import StackImage, fit_rings, radial_profile, RingFit
+
+    rng = np.random.default_rng(7)
+    fails, saved = [], {}
+    c0 = (70.4, 61.7)
+    img = ring_pattern(rng)
+    h, w = img.shape
+    fit = fit_rings(img, (68, 64), [(22, 5), (36, 5), (52, 5)])
+    cerr = np.hypot(fit.center[0] - c0[0], fit.center[1] - c0[1])
+    eerr = np.max(np.abs(fit.ellipticity - 0.03))
+    aerr = np.max(np.abs(fit.ellipse_angle - 25.0))
+    rerr = np.max(np.abs(fit.radii - [22, 36, 52]))
+    if not (isinstance(fit, RingFit) and cerr < 0.1 and eerr < 0.002 and aerr < 1.0 and
+            rerr < 0.15 and np.all(fit.npeaks >= 350)):
+        fails.append(f'fit_rings: center {cerr:.3f} px, ellipticity {eerr:.4f}, angle '
+                     f'{aerr:.2f} deg, radii {rerr:.3f} px from the truth; peaks {fit.npeaks}')
+    # the peaks lie on the fitted rings, and ring() draws them
+    for k in range(3):
+        p = fit.peaks[k]
+        ok = ~np.isnan(p[:, 0])
+        a = np.arange(360.0)[ok]
+        d = np.hypot(*(p[ok] - fit.ring(k, a)).T)
+        if not np.sqrt(np.mean(d ** 2)) < 2 * fit.rms[k] + 0.05:
+            fails.append(f'ring {k}: its peaks are {np.sqrt(np.mean(d ** 2)):.2f} px from ring()')
+    # a fixed background, and plain radii (width 5)
+    fit2 = fit_rings(img, (68, 64), [22, 36, 52], threshold=float(np.median(img)))
+    if not np.hypot(fit2.center[0] - c0[0], fit2.center[1] - c0[1]) < 0.3:
+        fails.append(f'fit_rings with a threshold: center {fit2.center}')
+    saved['fit_terms'] = fit.terms
+    saved['fit_center'] = np.array(fit.center)
+
+    # the profile, corrected and not, against numpy; correcting sharpens the rings
+    yy, xx = np.mgrid[0:h, 0:w]
+    stop = (np.abs(xx - 100) > 6) | (np.abs(yy - 60) > 6)
+    for name, kw, terms in (('plain', dict(center=fit.center), np.zeros((0, 5))),
+                            ('corrected', dict(fit=fit), fit.terms),
+                            ('masked', dict(fit=fit, mask=stop, rmax=80), fit.terms)):
+        radii, prof = radial_profile(img, **kw)
+        ref = numpy_radial_profile(img, *fit.center, terms, len(radii), kw.get('mask'))
+        same_nan = np.array_equal(np.isnan(prof), np.isnan(ref))
+        d = np.nanmax(np.abs(prof - ref) / np.maximum(np.abs(ref), 1e-3))
+        if not (same_nan and d < 2e-5):
+            fails.append(f'radial_profile ({name}): {d:.1e} from numpy')
+        saved['profile_' + name] = prof
+    if radii[-1] != 80:
+        fails.append(f'rmax=80 gave radii to {radii[-1]}')
+
+    def height(p, R):
+        q = p[R - 7:R + 8]
+        return float(np.nanmax(q) - np.nanmin(q))
+    plain, corr = saved['profile_plain'], saved['profile_corrected']
+    gain = [height(corr, R) / height(plain, R) for R in (22, 36, 52)]
+    if not (all(g > 1.02 for g in gain) and gain[2] > gain[0]):
+        fails.append(f'correcting did not sharpen the rings: peak heights x{gain}')
+
+    # a scan of such patterns, the rings brightening across it
+    n = 12
+    pats = np.stack([ring_pattern(rng, scale=0.5 + q / n) for q in range(n)])
+    si = StackImage.from_array(pats, scan_shape=(3, 4))
+    sfit = si.fitRings((68, 64), [(22, 5), (36, 5), (52, 5)])
+    afit = fit_rings(si.averagePattern(), (68, 64), [(22, 5), (36, 5), (52, 5)])
+    if not (np.array_equal(sfit.terms, afit.terms) and sfit.center == afit.center):
+        fails.append('fitRings differs from fit_rings of the mean pattern')
+    radii, profs = si.radialProfiles(fit=sfit)
+    ref = np.stack([numpy_radial_profile(p, *sfit.center, sfit.terms, len(radii)) for p in pats])
+    d = np.nanmax(np.abs(profs - ref) / np.maximum(np.abs(ref), 1e-3))
+    if not d < 2e-5:
+        fails.append(f'radialProfiles: {d:.1e} from numpy')
+    if not np.array_equal(si.radialProfiles(fit=sfit, pattern=5)[1], profs[5]):
+        fails.append('radialProfiles(pattern=5) differs from its row of all of them')
+    if not np.array_equal(radial_profile(pats[5], fit=sfit)[1], profs[5]):
+        fails.append('radial_profile of pattern 5 differs from radialProfiles')
+    saved['profiles'] = profs
+
+    # pixel correlation: half the scan has a disk at (100, 40), the other half one at (40, 90)
+    ds = rng.poisson(20.0, size=(n, h, w)).astype(np.float32)
+    lit = np.arange(n) % 2 == 0
+    ds[np.ix_(lit, range(36, 45), range(96, 105))] += 200
+    ds[np.ix_(~lit, range(86, 95), range(36, 45))] += 200
+    dsi = StackImage.from_array(ds, scan_shape=(3, 4))
+    image = lit.astype(float).reshape(3, 4)
+    cmap = dsi.pixelCorrelation(image)
+    d = np.max(np.abs(cmap - numpy_pixel_correlation(ds, image)))
+    hot, cold = cmap[36:45, 96:105].min(), cmap[86:95, 36:45].max()
+    if not (d < 2e-5 and cmap.shape == (h, w) and hot > 0.99 and cold < -0.99):
+        fails.append(f'pixelCorrelation: {d:.1e} from numpy, lit disk {hot:.3f}, other '
+                     f'{cold:.3f}')
+    part = image.copy()
+    part[0, :2] = np.nan
+    d2 = np.max(np.abs(dsi.pixelCorrelation(part) - numpy_pixel_correlation(ds, part)))
+    if not d2 < 2e-5:
+        fails.append(f'pixelCorrelation with NaN points: {d2:.1e} from numpy')
+    const = StackImage.from_array(np.full((4, 128, 128), 3.0, np.float32), scan_shape=(2, 2))
+    if not np.all(const.pixelCorrelation(np.arange(4.0)) == 0):
+        fails.append('pixels that never change did not score 0')
+    saved['pixel_correlation'] = cmap
+
+    refusals = [
+        ('center outside', lambda: fit_rings(img, (w + 3, 10), [22])),
+        ('no rings', lambda: fit_rings(img, c0, [])),
+        ('17 rings', lambda: fit_rings(img, c0, [30] * 17)),
+        ('width 0', lambda: fit_rings(img, c0, [(22, 0)])),
+        ('radius below width', lambda: fit_rings(img, c0, [(4, 5)])),
+        ('ring not there', lambda: fit_rings(np.full((128, 128), 7.0), (64, 64), [30])),
+        ('threshold inf', lambda: fit_rings(img, c0, [22], threshold=np.inf)),
+        ('image 1-D', lambda: fit_rings(img[0], c0, [22])),
+        ('image NaN', lambda: fit_rings(np.where(xx == 3, np.nan, img), c0, [22])),
+        ('profile without center', lambda: radial_profile(img)),
+        ('profile fit not a RingFit', lambda: radial_profile(img, fit=(1, 2))),
+        ('profile rmax negative', lambda: radial_profile(img, c0, rmax=-1)),
+        ('profile mask wrong size', lambda: radial_profile(img, c0, mask=np.ones((5, 5)))),
+        ('profiles pattern out of range', lambda: si.radialProfiles(c0, pattern=n)),
+        ('correlation wrong size', lambda: dsi.pixelCorrelation(np.ones(5))),
+        ('correlation flat', lambda: dsi.pixelCorrelation(np.ones(n))),
+        ('correlation one point', lambda: dsi.pixelCorrelation(
+            np.r_[1.0, np.full(n - 1, np.nan)])),
+        ('correlation inf', lambda: dsi.pixelCorrelation(np.r_[np.inf, np.arange(n - 1.0)])),
+    ]
+    for name, call in refusals:
+        try:
+            call()
+            fails.append(f'not refused: {name}')
+        except ValueError:
+            pass
+    if out_file:
+        np.savez(out_file, **saved)
+    if fails:
+        print('RESULT FAIL ' + '; '.join(fails))
+    else:
+        print(f'RESULT PASS ring fit recovers the center within {cerr:.3f} px, the ellipticity '
+              f'within {eerr:.4f} and its angle within {aerr:.2f} deg; radial profiles (one '
+              f'pattern, {n} patterns, masked) match numpy and correcting raises the rings\' '
+              f'peaks x{gain[0]:.2f}, x{gain[1]:.2f} and x{gain[2]:.2f}; pixel correlation matches numpy and finds the disk; '
+              f'{len(refusals)} refusals')
+
+
+def case_ringslicense(tmp):
+    """Without a license, the ring fit, profiles and pixel correlation are refused with a
+    license message."""
+    import numpy as np
+    from pyemaps import StackImage, XDPImageError, fit_rings, radial_profile
+    img = np.ones((128, 128), dtype=np.float32)
+    calls = {'fit_rings': lambda s: fit_rings(img, (64, 64), [30]),
+             'radial_profile': lambda s: radial_profile(img, (64, 64)),
+             'fitRings': lambda s: s.fitRings((64, 64), [30]),
+             'radialProfiles': lambda s: s.radialProfiles((64, 64)),
+             'pixelCorrelation': lambda s: s.pixelCorrelation(np.arange(4.0))}
+    bad = []
+    for name, call in calls.items():
+        si = StackImage.from_array(np.ones((4, 128, 128), dtype=np.float32), scan_shape=(2, 2))
+        try:
+            call(si)
+            bad.append(f'{name} ran')
+        except XDPImageError as e:
+            if 'license' not in str(e).lower():
+                bad.append(f'{name}: {e}')
+        except ValueError as e:
+            bad.append(f'{name}: ValueError {e}')
+    if bad:
+        print('RESULT FAIL without a license: ' + '; '.join(bad))
+    else:
+        print(f'RESULT PASS without a license, all {len(calls)} functions and methods raise '
+              f'XDPImageError with a license message')
+
+
+def symmetry_pattern(cc, cr, tilt=0.0, n=128, noise=0.5, rng=None):
+    """Gaussian spots on a square lattice about (cc, cr), with 4mm symmetry; tilt brightens the
+    +column side, keeping only the mirror across the row through the center."""
+    import numpy as np
+    rows, cols = np.mgrid[0:n, 0:n].astype(float)
+    img = 30.0 * np.exp(-((cols - cc) ** 2 + (rows - cr) ** 2) / (2 * 25.0 ** 2))
+    for h in range(-3, 4):
+        for k in range(-3, 4):
+            amp = 100.0 * np.exp(-(h * h + k * k) / 12.0) * (1 + tilt * h / 3.0)
+            img += amp * np.exp(-((cols - cc - 15.0 * h) ** 2 + (rows - cr + 15.0 * k) ** 2) / 8.0)
+    if rng is not None:
+        img += rng.normal(0, noise, img.shape)
+    return img.astype(np.float32)
+
+
+def numpy_symmetry(img, cc, cr, kind, ang, rmin, rmax, mask=None):
+    """A numpy transcription of emaps' symmetry score: the correlation of each pixel between
+    rmin and rmax with the pattern, interpolated bilinearly, at its image under the operation."""
+    import numpy as np
+    nrow, ncol = img.shape
+    rows, cols = np.mgrid[0:nrow, 0:ncol].astype(float)
+    x, y = cols - cc, cr - rows
+    d2 = x * x + y * y
+    keep = (d2 >= rmin * rmin) & (d2 <= rmax * rmax)
+    if mask is not None:
+        keep &= mask > 0.5
+    t = np.radians(ang) * (2 if kind == 1 else 1)
+    c, s = np.cos(t), np.sin(t)
+    xp, yp = (x * c + y * s, x * s - y * c) if kind == 1 else (x * c - y * s, x * s + y * c)
+    col, row = cc + xp, cr - yp
+    keep &= (col >= 0) & (col <= ncol - 1) & (row >= 0) & (row <= nrow - 1)
+    if mask is not None:
+        ic = np.clip(np.rint(col), 0, ncol - 1).astype(int)
+        ir = np.clip(np.rint(row), 0, nrow - 1).astype(int)
+        keep &= mask[ir, ic] > 0.5
+    col, row = col[keep], row[keep]
+    ip = np.minimum(np.floor(col).astype(int), ncol - 2)
+    jp = np.minimum(np.floor(row).astype(int), nrow - 2)
+    du, dv = col - ip, row - jp
+    a = img.astype(np.float64)
+    b = ((1 - dv) * ((1 - du) * a[jp, ip] + du * a[jp, ip + 1])
+         + dv * ((1 - du) * a[jp + 1, ip] + du * a[jp + 1, ip + 1]))
+    return np.corrcoef(a[keep], b)[0, 1]
+
+
+def case_symmetry(tmp, out_file=None):
+    """pattern_symmetry against numpy; symmetry_center against a known center; symmetryMaps and
+    symmetryCenters on a synthetic scan whose center drifts and whose tilt grows."""
+    import numpy as np
+    from pyemaps import StackImage, pattern_symmetry, symmetry_center
+
+    rng = np.random.default_rng(11)
+    fails, saved = [], {}
+    ops = [2, 3, 4, 6, 'm0', 'm45', 'm90', 'm30', 'r90', 'r37']
+    spec = [(0, 180), (0, 120), (0, 90), (0, 60), (1, 0), (1, 45), (1, 90), (1, 30), (0, 90),
+            (0, 37)]
+    c0 = (64.3, 63.6)
+    yy, xx = np.mgrid[0:128, 0:128]
+    stop = (np.abs(yy - 64) > 5) | (xx > 64)          # a beam stop to the center's left
+    worst = 0.0
+    for tilt in (0.0, 0.5):
+        img = symmetry_pattern(*c0, tilt=tilt, rng=rng)
+        for kw in (dict(rmin=5, rmax=55), dict(rmin=5, rmax=55, mask=stop)):
+            got = pattern_symmetry(img, c0, ops, **kw)
+            want = np.array([numpy_symmetry(img, *c0, k, a, kw['rmin'], kw['rmax'],
+                                            kw.get('mask')) for k, a in spec])
+            worst = max(worst, float(np.max(np.abs(got - want))))
+        if tilt == 0.0:
+            flat = got
+    if not worst < 1e-5:
+        fails.append(f'pattern_symmetry: {worst:.1e} from numpy')
+    held = [o for o, v in zip(ops, flat) if v > 0.99]
+    if held != [2, 4, 'm0', 'm45', 'm90', 'r90']:
+        fails.append(f'the 4mm pattern scores above 0.99 for {held}')
+    # the center, from 2.5 px off
+    img = symmetry_pattern(*c0, rng=rng)
+    cerr = 0.0
+    for o in ([2], [4], [2, 'm0', 'm90']):
+        c = symmetry_center(img, (c0[0] + 2.0, c0[1] - 1.5), o, rmin=5)
+        cerr = max(cerr, float(np.hypot(c[0] - c0[0], c[1] - c0[1])))
+        if not c[2] > 0.99:
+            fails.append(f'symmetry_center {o}: score {c[2]:.4f}')
+    if not cerr < 0.05:
+        fails.append(f'symmetry_center: {cerr:.3f} px from the true center')
+
+    # a 5 x 6 scan: the center drifts, the tilt grows along the scan's columns
+    sr, sc = 5, 6
+    true = np.array([(62.0 + 0.6 * j + 0.2 * i, 63.0 + 0.3 * i - 0.1 * j)
+                     for i in range(sr) for j in range(sc)])
+    tilts = np.array([0.12 * j for i in range(sr) for j in range(sc)])
+    pats = np.stack([symmetry_pattern(*true[p], tilt=tilts[p], rng=rng) for p in range(sr * sc)])
+    si = StackImage.from_array(pats, scan_shape=(sr, sc))
+    maps = si.symmetryMaps(operations=[2, 'm0', 'm90'], rmin=5, rmax=50, centers=true)
+    if maps.shape != (3, sr, sc):
+        fails.append(f'symmetryMaps shape {maps.shape}')
+    one = np.array([pattern_symmetry(pats[p], tuple(true[p]), [2, 'm0', 'm90'], rmin=5, rmax=50)
+                    for p in range(sr * sc)])
+    if not np.array_equal(maps.reshape(3, -1).T, one):
+        fails.append('symmetryMaps differs from pattern_symmetry pattern by pattern')
+    if not np.array_equal(si.symmetryMaps(operations=[2, 'm0', 'm90'], rmin=5, rmax=50,
+                                          centers=true, pattern=13), one[13]):
+        fails.append('symmetryMaps(pattern=13) differs')
+    two = maps[0]
+    if not (np.all(np.diff(two, axis=1) < 0) and np.all(maps[1] > 0.99)):
+        fails.append(f'the 2-fold score must fall as the tilt grows, and m0 stay above 0.99: '
+                     f'{np.round(two[0], 3)}, m0 min {maps[1].min():.4f}')
+    fixed = si.symmetryMaps((63.0, 63.5), [2], rmin=5, rmax=50)
+    if fixed.shape != (1, sr, sc) or not np.all(fixed[0] < maps[0] + 1e-6):
+        fails.append('about a fixed center, the drifting patterns must score no higher than '
+                     'about their own')
+    nanc = true.copy()
+    nanc[4] = np.nan
+    if not np.all(np.isnan(si.symmetryMaps(operations=[2], rmin=5, rmax=50,
+                                           centers=nanc)[0].ravel()[4])):
+        fails.append('a NaN center must give NaN')
+    start = true + np.array([1.5, -1.0])
+    found = si.symmetryCenters(operations=[2, 'm0'], rmin=5, rmax=45, centers=start)
+    serr = float(np.max(np.hypot(*(found[:, :2] - true).T)))
+    if found.shape != (sr * sc, 3) or not serr < 0.1:
+        fails.append(f'symmetryCenters: {serr:.3f} px from the true centers')
+    if not np.array_equal(si.symmetryCenters(operations=[2, 'm0'], rmin=5, rmax=45,
+                                             centers=start, pattern=7), found[7]):
+        fails.append('symmetryCenters(pattern=7) differs')
+    saved['maps'] = maps
+    saved['found'] = found
+    saved['fixed'] = fixed
+
+    refusals = [
+        ('rotation 1-fold', lambda: pattern_symmetry(img, c0, [1])),
+        ('operation text', lambda: pattern_symmetry(img, c0, ['x'])),
+        ('mirror without angle', lambda: pattern_symmetry(img, c0, ['m'])),
+        ('angle inf', lambda: pattern_symmetry(img, c0, ['rinf'])),
+        ('361 operations', lambda: pattern_symmetry(img, c0, ['r1'] * 361)),
+        ('no operations', lambda: pattern_symmetry(img, c0, [])),
+        ('rmin above rmax', lambda: pattern_symmetry(img, c0, rmin=40, rmax=30)),
+        ('center outside', lambda: pattern_symmetry(img, (200, 60))),
+        ('mask wrong size', lambda: pattern_symmetry(img, c0, mask=np.ones((5, 5)))),
+        ('image 1-D', lambda: pattern_symmetry(img[0], c0)),
+        ('image NaN', lambda: pattern_symmetry(np.where(xx == 3, np.nan, img), c0)),
+        ('search 0', lambda: symmetry_center(img, c0, search=0)),
+        ('maps without center', lambda: si.symmetryMaps()),
+        ('maps centers wrong shape', lambda: si.symmetryMaps(centers=np.ones((4, 2)))),
+        ('maps pattern out of range', lambda: si.symmetryMaps(c0, pattern=sr * sc)),
+        ('centers search negative', lambda: si.symmetryCenters(c0, search=-1)),
+    ]
+    for name, call in refusals:
+        try:
+            call()
+            fails.append(f'not refused: {name}')
+        except ValueError:
+            pass
+    if out_file:
+        np.savez(out_file, **saved)
+    if fails:
+        print('RESULT FAIL ' + '; '.join(fails))
+    else:
+        print(f'RESULT PASS symmetry scores match numpy within {worst:.0e} for 10 operations, '
+              f'with and without a mask; the 4mm pattern keeps exactly its 6 operations; '
+              f'symmetry_center within {cerr:.3f} px and symmetryCenters within {serr:.3f} px '
+              f'of the truth; the 2-fold map falls with tilt as the m0 map stays above 0.99; '
+              f'{len(refusals)} refusals')
+
+
+def case_symmetrylicense(tmp):
+    """Without a license, the symmetry functions and methods are refused with a license
+    message."""
+    import numpy as np
+    from pyemaps import StackImage, XDPImageError, pattern_symmetry, symmetry_center
+    img = np.ones((128, 128), dtype=np.float32)
+    calls = {'pattern_symmetry': lambda s: pattern_symmetry(img, (64, 64)),
+             'symmetry_center': lambda s: symmetry_center(img, (64, 64)),
+             'symmetryMaps': lambda s: s.symmetryMaps((64, 64)),
+             'symmetryCenters': lambda s: s.symmetryCenters((64, 64))}
+    bad = []
+    for name, call in calls.items():
+        si = StackImage.from_array(np.ones((4, 128, 128), dtype=np.float32), scan_shape=(2, 2))
+        try:
+            call(si)
+            bad.append(f'{name} ran')
+        except XDPImageError as e:
+            if 'license' not in str(e).lower():
+                bad.append(f'{name}: {e}')
+        except ValueError as e:
+            bad.append(f'{name}: ValueError {e}')
+    if bad:
+        print('RESULT FAIL without a license: ' + '; '.join(bad))
+    else:
+        print(f'RESULT PASS without a license, all {len(calls)} functions and methods raise '
+              f'XDPImageError with a license message')
+
+def pca_scan(rng, rows=8, cols=9, h=104, w=112, nk=4):
+    """A scan of four Gaussian spots whose amounts vary from pattern to pattern, with counting
+    noise: four real components, the rest noise."""
+    import numpy as np
+    yy, xx = np.mgrid[0:h, 0:w]
+    basis = np.array([np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / 120.0)
+                      for cx, cy in ((25, 30), (75, 38), (50, 75), (30, 70))[:nk]])
+    amp = rng.gamma(2.0, 1.0, (rows * cols, nk))
+    clean = 50 + 400 * np.einsum('nk,khw->nhw', amp, basis)
+    return rng.poisson(clean).astype(np.float32), clean
+
+
+def numpy_pca(pats, k, poisson=False, mask=None):
+    """The analysis pyEMAPS runs, by numpy's SVD of the centred (and scaled) data: total
+    variance, variances, scores, components and the pixels used, each component's largest
+    value positive."""
+    import numpy as np
+    x = pats.reshape(pats.shape[0], -1).astype(np.float64)
+    cols = np.arange(x.shape[1]) if mask is None else np.flatnonzero(np.ravel(mask) > 0.5)
+    xs = x[:, cols]
+    if poisson:
+        good = xs.sum(0) > 0
+        cols, xs = cols[good], xs[:, good]
+        xs = xs / np.sqrt(xs.mean(1))[:, None] / np.sqrt(xs.mean(0))[None, :]
+    a = xs - xs.mean(0)
+    u, s, vt = np.linalg.svd(a, full_matrices=False)
+    for c in range(k):
+        if vt[c, np.argmax(np.abs(vt[c]))] < 0:
+            vt[c] *= -1
+            u[:, c] *= -1
+    n = x.shape[0]
+    return dict(total=(a ** 2).sum() / (n - 1), var=s[:k] ** 2 / (n - 1),
+                scores=(u[:, :k] * s[:k]).T, comps=vt[:k], cols=cols)
+
+
+def case_pca(tmp, out_file=None):
+    """StackImage.pca against numpy's SVD, by both methods, with and without the Poisson
+    scaling and a mask; PCAResult.reconstruct against its formula; method='auto' beyond 2048
+    patterns; the refusals."""
+    import numpy as np
+    from pyemaps import StackImage
+    rng = np.random.default_rng(4)
+    sr, sc = 8, 9
+    pats, clean = pca_scan(rng, sr, sc)
+    si = StackImage.from_array(pats, scan_shape=(sr, sc))
+    h, w = pats.shape[1:]
+    yy, xx = np.mgrid[0:h, 0:w]
+    mask = np.hypot(xx - 56, yy - 52) > 10
+    fails, saved, worst = [], {}, 0.0
+    k = 6
+    for kw in (dict(), dict(poisson=True), dict(mask=mask), dict(poisson=True, mask=mask)):
+        ref = numpy_pca(pats, k, kw.get('poisson', False), kw.get('mask'))
+        for method in ('exact', 'randomized'):
+            r = si.pca(k, method=method, **kw)
+            name = f"{method} {'+'.join(kw) or 'plain'}"
+            if r.method != method:
+                fails.append(f'{name}: method {r.method}')
+            # the randomized SVD is checked on the four real components; the noise
+            # components are approximate by design
+            nc = k if method == 'exact' else 4
+            comps = r.components.reshape(k, -1)
+            left_out = np.setdiff1d(np.arange(h * w), ref['cols'])
+            if not np.all(np.isnan(comps[:, left_out])) or np.isnan(comps[:, ref['cols']]).any():
+                fails.append(f'{name}: NaN not exactly at the pixels left out')
+            errs = [np.max(np.abs(r.variances[:nc] - ref['var'][:nc]) / ref['var'][:nc]),
+                    np.max(np.abs(comps[:nc, ref['cols']] - ref['comps'][:nc])),
+                    np.max(np.abs(r.scores.reshape(k, -1)[:nc] - ref['scores'][:nc]))
+                    / np.abs(ref['scores'][0]).max(),
+                    abs(r.total_variance - ref['total']) / ref['total']]
+            worst = max(worst, max(errs))
+            if max(errs) > 2e-5:
+                fails.append(f'{name}: {max(errs):.1e} from numpy')
+            if r.scores.shape != (k, sr, sc) or r.components.shape != (k, h, w):
+                fails.append(f'{name}: shapes {r.scores.shape} {r.components.shape}')
+            if not np.allclose(r.explained, r.variances / r.total_variance):
+                fails.append(f'{name}: explained')
+            for key in ('variances', 'scores', 'components', 'mean'):
+                saved[f'{name}_{key}'] = getattr(r, key)
+
+    # reconstruct: factor_p factor_j (mean_j + sum_c scores_cp comp_cj)
+    r = si.pca(4, poisson=True)
+    rec = r.reconstruct(patterns=[0, 5])
+    sc_ = r.scores.reshape(4, -1)[:, [0, 5]].T
+    want = ((r.mean.ravel() + sc_ @ r.components.reshape(4, -1))
+            * r.pattern_factors[[0, 5], None] * r.pixel_factors.ravel()).reshape(2, h, w)
+    if not np.allclose(rec, want, rtol=1e-5, atol=1e-3):
+        fails.append('reconstruct differs from its formula')
+    if not np.allclose(r.reconstruct(4, patterns=5), rec[1]):
+        fails.append('reconstruct(patterns=5) differs')
+    if r.reconstruct().shape != (sr * sc, h, w):
+        fails.append(f'reconstruct() shape {r.reconstruct().shape}')
+    if not np.allclose(r.reconstruct(0, patterns=3),
+                       r.mean * r.pattern_factors[3] * r.pixel_factors, rtol=1e-6):
+        fails.append('reconstruct(0) is not the mean')
+    denoise = np.abs(rec - clean[[0, 5]]).mean()
+    noise = np.abs(pats[[0, 5]] - clean[[0, 5]]).mean()
+    if not denoise < 0.5 * noise:
+        fails.append(f'4 components left {denoise:.2f} of noise {noise:.2f}')
+    # same seed, same result; another seed, nearly the same for the real components
+    a = si.pca(4, method='randomized', seed=7)
+    b = si.pca(4, method='randomized', seed=7)
+    c = si.pca(4, method='randomized', seed=8)
+    if not np.array_equal(a.components, b.components, equal_nan=True):
+        fails.append('randomized: the same seed gave different results')
+    if not np.allclose(a.variances, c.variances, rtol=1e-5):
+        fails.append('randomized: seeds 7 and 8 differ in the real components')
+
+    # beyond 2048 patterns, 'auto' is randomized
+    big = rng.poisson(20 + 200 * rng.random((2050, 1, 1)) * np.exp(
+        -((np.mgrid[0:100, 0:100][1] - 50) ** 2 + (np.mgrid[0:100, 0:100][0] - 40) ** 2) / 80.0)
+    ).astype(np.float32)
+    sb = StackImage.from_array(big, scan_shape=(41, 50))
+    rb = sb.pca(3)
+    refb = numpy_pca(big, 1)
+    if rb.method != 'randomized':
+        fails.append(f'2050 patterns: method {rb.method}')
+    elif abs(rb.variances[0] - refb['var'][0]) / refb['var'][0] > 2e-5:
+        fails.append('2050 patterns: first variance differs from numpy')
+
+    refusals = [
+        ('0 components', lambda: si.pca(0)),
+        ('components = patterns', lambda: si.pca(sr * sc)),
+        ('257 components', lambda: sb.pca(257)),
+        ('method text', lambda: si.pca(2, method='svd')),
+        ('exact beyond 2048', lambda: sb.pca(2, method='exact')),
+        ('mask wrong size', lambda: si.pca(2, mask=np.ones((5, 5)))),
+        ('mask keeps 1 pixel', lambda: si.pca(2, mask=(xx == 3) & (yy == 3))),
+        ('poisson with an empty pattern',
+         lambda: StackImage.from_array(np.concatenate([pats[:5], np.zeros((1, h, w), np.float32)]),
+                                       scan_shape=(2, 3)).pca(2, poisson=True)),
+        ('reconstruct n too large', lambda: r.reconstruct(5)),
+        ('reconstruct pattern out of range', lambda: r.reconstruct(2, patterns=sr * sc)),
+    ]
+    for name, call in refusals:
+        try:
+            call()
+            fails.append(f'not refused: {name}')
+        except ValueError:
+            pass
+    if out_file:
+        np.savez(out_file, **saved)
+    if fails:
+        print('RESULT FAIL ' + '; '.join(fails))
+    else:
+        print(f'RESULT PASS PCA matches numpy\'s SVD within {worst:.0e} by both methods, with and '
+              f'without the Poisson scaling and a mask; 4 components cut the noise from '
+              f'{noise:.1f} to {denoise:.1f} counts; 2050 patterns run randomized; '
+              f'{len(refusals)} refusals')
+
+
+def case_pcalicense(tmp):
+    """Without a license, pca is refused with a license message."""
+    import numpy as np
+    from pyemaps import StackImage, XDPImageError
+    si = StackImage.from_array(np.random.default_rng(0).random((6, 128, 128)).astype(np.float32),
+                               scan_shape=(2, 3))
+    try:
+        si.pca(2)
+        print('RESULT FAIL without a license: pca ran')
+    except XDPImageError as e:
+        if 'license' in str(e).lower():
+            print('RESULT PASS without a license, pca raises XDPImageError with a license message')
+        else:
+            print(f'RESULT FAIL without a license: {e}')
+    except ValueError as e:
+        print(f'RESULT FAIL without a license: ValueError {e}')
+
+def case_scanmemory(tmp):
+    """Scans held in memory against the same scans in temporary files, emaps' loaded scan
+    reused only while it is the right one, and the fallback to a file."""
+    import numpy as np
+    from pyemaps import StackImage, EL_ONE, stackimg, stem4d
+    from pyemaps.expimage import write_im3
+    pats = fem_scan()
+    n, h, w = pats.shape
+    sh = (4, 5)
+    fails = []
+    mem = StackImage.from_array(pats, sh, in_memory=True)
+    fil = StackImage.from_array(pats, sh, in_memory=False)
+    if mem.fname is not None or mem._stack is None:
+        fails.append('in_memory=True made a file')
+    if not (isinstance(fil._stack, np.memmap) and fil._stack_file
+            and os.path.exists(fil._stack_file)):
+        fails.append('in_memory=False made no memory-mapped file')
+    c = (68.3, 63.7)
+    shifts = np.tile([1.25, -0.5], (n, 1))
+    calls = {
+        'averagePattern': lambda s: s.averagePattern(),
+        'fluctuationSpectrum': lambda s: s.fluctuationSpectrum(c, rmax=50)[1],
+        'polarTransform': lambda s: s.polarTransform(c),
+        'pca': lambda s: s.pca(3).components,
+        'shiftPatterns': lambda s: s.shiftPatterns(shifts).averagePattern(),
+        'averageNeighbors': lambda s: s.averageNeighbors(3).averagePattern(),
+        'generateBDF': lambda s: np.asarray(s.generateBDF(c, (10.0, 40.0), sh[1])[1], dtype=float),
+    }
+    first = {}
+    for name, call in calls.items():
+        a, b = call(mem), call(fil)
+        first[name] = a
+        if not np.array_equal(a, b, equal_nan=True):
+            fails.append(f'{name}: in memory and in a file differ')
+    # the scans that shiftPatterns and averageNeighbors return are in memory here
+    if mem.shiftPatterns(shifts)._stack is None:
+        fails.append('shiftPatterns returned a file with memory to spare')
+
+    # emaps' loaded scan: reused for the same scan, reloaded after anything else
+    base = mem.averagePattern()
+    other = StackImage.from_array(pats * 0.5, sh, in_memory=True)
+    half = other.averagePattern()
+    if not np.array_equal(mem.averagePattern(), base):
+        fails.append('another scan in between changed the average')
+    mem.generateBDF(c, (10.0, 40.0), sh[1])          # replaces emaps' loaded scan
+    if not np.array_equal(mem.averagePattern(), base):
+        fails.append('generateBDF in between changed the average')
+    tmp_img = StackImage.from_array(pats[:4], (2, 2), in_memory=True)
+    tmp_img.averagePattern()
+    del tmp_img                                       # frees emaps' loaded scan
+    if not np.array_equal(mem.averagePattern(), base):
+        fails.append('deleting another image in between changed the average')
+    mem.loadImage(rmode=EL_ONE, stack=3)              # one pattern, from memory
+    one = np.asarray(mem.data, dtype=np.float32).reshape(h, w)
+    if not np.array_equal(one, pats[2]):
+        fails.append('loadImage(EL_ONE) from memory isn\'t pattern 3')
+    if not np.array_equal(mem.averagePattern(), base):
+        fails.append('loadImage(EL_ONE) in between changed the average')
+    if not np.allclose(half, base * 0.5, rtol=1e-6):
+        fails.append('the other scan\'s average is wrong')
+
+    # a copy: changing the array afterwards changes nothing
+    data = pats.copy()
+    snap = StackImage.from_array(data, sh, in_memory=True)
+    data *= 2.0
+    if not np.array_equal(snap.averagePattern(), base):
+        fails.append('changing the array after from_array changed the image')
+    ints = np.round(pats).astype(np.int16)
+    i_mem = StackImage.from_array(ints, sh, in_memory=True)
+    i_fil = StackImage.from_array(ints, sh, in_memory=False)
+    if i_mem._stack.dtype != np.int16:
+        fails.append(f'an int16 scan is held as {i_mem._stack.dtype}')
+    if not np.array_equal(i_mem.averagePattern(), i_fil.averagePattern()):
+        fails.append('int16: in memory and in a file differ')
+
+    # a file that changes is read again
+    path = os.path.join(tmp, 'changing.im3')
+    write_im3(path, pats)
+    f_img = StackImage(path)
+    a1 = f_img.averagePattern()
+    write_im3(path, pats * 2.0)
+    st = os.stat(path)
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 10 ** 9))
+    a2 = f_img.averagePattern()
+    if not np.allclose(a2, 2 * a1, rtol=1e-6):
+        fails.append('a changed file wasn\'t read again')
+    # from_file, in memory and not
+    r_mem = StackImage.from_file(path, scan_shape=sh, in_memory=True)
+    r_fil = StackImage.from_file(path, scan_shape=sh, in_memory=False)
+    if isinstance(r_mem._stack, np.memmap) or not isinstance(r_fil._stack, np.memmap):
+        fails.append('from_file ignored in_memory')
+    elif not np.array_equal(r_mem.averagePattern(), r_fil.averagePattern()):
+        fails.append('from_file: in memory and in a file differ')
+
+    # the automatic choice: a file when memory is short, memory when it's unknown
+    real, real_scans = stackimg._available_memory, stackimg._memory_scans
+    try:
+        stackimg._available_memory = lambda: 1
+        low = StackImage.from_array(pats, sh)
+        stackimg._available_memory = lambda: None
+        unknown = StackImage.from_array(pats, sh)
+        stackimg._memory_scans = lambda: False        # an emaps that can't load from memory
+        old = StackImage.from_array(pats, sh, in_memory=True)
+    finally:
+        stackimg._available_memory, stackimg._memory_scans = real, real_scans
+    if old._stack is not None or not old.fname:
+        fails.append('with an older emaps, the scan stayed in memory')
+    elif not np.array_equal(old.averagePattern(), base):
+        fails.append('the older-emaps file\'s average differs')
+    if not isinstance(low._stack, np.memmap):
+        fails.append('with no memory to spare, the scan stayed in memory')
+    elif not np.array_equal(low.averagePattern(), base):
+        fails.append('the file fallback\'s average differs')
+    if unknown._stack is None or isinstance(unknown._stack, np.memmap):
+        fails.append('with the memory unknown, the scan went to a file')
+    # the mapped file goes with its image
+    mapped = low._stack_file
+    del low
+    import gc
+    gc.collect()
+    if os.path.exists(mapped):
+        fails.append('a memory-mapped scan\'s file outlived its image')
+
+    # results larger than one emaps call returns, or than a part of a new scan, come in parts:
+    # the same results with tiny limits
+    parts = {
+        'shiftPatterns': lambda s: s.shiftPatterns(shifts, subpixel=True)._stack,
+        'averageNeighbors': lambda s: s.averageNeighbors(3)._stack,
+        'polarTransform': lambda s: s.polarTransform(c),
+        'cepstrum': lambda s: s.cepstrum(size=32, fft_size=256),
+    }
+    whole = {k: np.array(f(mem)) for k, f in parts.items()}
+    lim = stackimg._MAX_CALL_VALUES, stackimg._SCAN_PART_VALUES
+    try:
+        stackimg._MAX_CALL_VALUES = 5000                # less than one pattern
+        stackimg._SCAN_PART_VALUES = 3 * h * w          # three patterns a part
+        for k, f in parts.items():
+            if not np.array_equal(np.array(f(mem)), whole[k]):
+                fails.append(f'{k}: in parts differs')
+    finally:
+        stackimg._MAX_CALL_VALUES, stackimg._SCAN_PART_VALUES = lim
+
+    # the small-header file: patterns past 32767 (its 16 bits are unsigned), at most 65535
+    from pyemaps.expimage import _sh_layout
+    big = os.path.join(tmp, 'n40000.im3')
+    with open(big, 'wb') as f:
+        f.write(np.array([1, 1, 40000, 11], '<u2').tobytes())
+        f.write(np.zeros(40000, '<i2').tobytes())
+    lay = _sh_layout(big)
+    if lay is None or lay[:3] != (1, 1, 40000):
+        fails.append(f'a small-header file of 40000 patterns reads as {lay}')
+    try:
+        write_im3(os.path.join(tmp, 'too_many.im3'), np.broadcast_to(np.int16(0), (65536, 100, 100)))
+        fails.append('not refused: an .im3 file of 65536 patterns')
+    except ValueError:
+        pass
+    if stem4d.MAX_IMAGESTACK < 65536:
+        fails.append(f'emaps takes only {stem4d.MAX_IMAGESTACK} patterns')
+    if real() is None or real() <= 0:
+        fails.append(f'the memory available is {real()}')
+    refusals = [('a 2-D array', lambda: StackImage.from_array(pats[0])),
+                ('one pattern', lambda: StackImage.from_array(pats[:1]))]
+    for name, call in refusals:
+        try:
+            call()
+            fails.append(f'not refused: {name}')
+        except ValueError:
+            pass
+    if fails:
+        print('RESULT FAIL ' + '; '.join(fails))
+    else:
+        print(f'RESULT PASS {len(calls)} methods give identical results in memory and from a '
+              f'file; the loaded scan is reused only while it is the right one (after another '
+              f'scan, generateBDF, a deleted image and a one-pattern load); copies, int16, a '
+              f'changed file, from_file, the fallback to a memory-mapped file, results in '
+              f'parts and the 16-bit file header all check out')
+
+
 def run_child(*args):
     p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case', *args],
                        capture_output=True, text=True, cwd=HERE)
@@ -1561,6 +2833,241 @@ def check_cepstrum():
     return results
 
 
+def check_centering():
+    import tempfile
+    import numpy as np
+    results = []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('centering', tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('centering', ok, line[7:] if line else child_failure(code, err)))
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        empty = os.path.join(tmp, 'nolicense')
+        os.makedirs(empty)
+        env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                            'centeringlicense', tmp], capture_output=True, text=True, cwd=HERE,
+                           env=env)
+    line = next((l for l in p.stdout.splitlines() if l.startswith('RESULT')), None)
+    ok = p.returncode == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('centering without a license', ok,
+                    line[7:] if line else child_failure(p.returncode, p.stderr)))
+
+    # the results mustn't depend on the number of threads
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        saved, ok = {}, False
+        for n in ('1', '4'):
+            out_file = os.path.join(tmp, f'center{n}.npz')
+            p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                                'centering', tmp, out_file], capture_output=True, text=True,
+                               cwd=HERE, env=dict(os.environ, OMP_NUM_THREADS=n))
+            if p.returncode != 0 or not os.path.exists(out_file):
+                msg = f'{n} threads: {child_failure(p.returncode, p.stderr)}'
+                break
+            with np.load(out_file) as z:
+                saved[n] = {k: z[k] for k in z.files}
+        else:
+            differ = [k for k in saved['1']
+                      if not np.array_equal(saved['1'][k], saved['4'][k], equal_nan=True)]
+            ok = not differ
+            msg = (f'{len(saved["1"])} results identical with OMP_NUM_THREADS 1 and 4' if ok
+                   else f'1 and 4 threads differ in {differ}')
+    results.append(('centering: thread count', ok, msg))
+    return results
+
+
+def check_fem():
+    import tempfile
+    import numpy as np
+    results = []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('fem', tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('FEM and g vectors', ok, line[7:] if line else child_failure(code, err)))
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        empty = os.path.join(tmp, 'nolicense')
+        os.makedirs(empty)
+        env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                            'femlicense', tmp], capture_output=True, text=True, cwd=HERE,
+                           env=env)
+    line = next((l for l in p.stdout.splitlines() if l.startswith('RESULT')), None)
+    ok = p.returncode == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('FEM and g vectors without a license', ok,
+                    line[7:] if line else child_failure(p.returncode, p.stderr)))
+
+    # the results mustn't depend on the number of threads
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        saved, ok = {}, False
+        for n in ('1', '4'):
+            out_file = os.path.join(tmp, f'fem{n}.npz')
+            p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                                'fem', tmp, out_file], capture_output=True, text=True,
+                               cwd=HERE, env=dict(os.environ, OMP_NUM_THREADS=n))
+            if p.returncode != 0 or not os.path.exists(out_file):
+                msg = f'{n} threads: {child_failure(p.returncode, p.stderr)}'
+                break
+            with np.load(out_file) as z:
+                saved[n] = {k: z[k] for k in z.files}
+        else:
+            differ = [k for k in saved['1']
+                      if not np.array_equal(saved['1'][k], saved['4'][k], equal_nan=True)]
+            ok = not differ
+            msg = (f'{len(saved["1"])} results identical with OMP_NUM_THREADS 1 and 4' if ok
+                   else f'1 and 4 threads differ in {differ}')
+    results.append(('FEM and g vectors: thread count', ok, msg))
+    return results
+
+
+
+def check_rings():
+    import tempfile
+    import numpy as np
+    results = []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('rings', tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('Ring fit, profiles and pixel correlation', ok, line[7:] if line else child_failure(code, err)))
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        empty = os.path.join(tmp, 'nolicense')
+        os.makedirs(empty)
+        env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                            'ringslicense', tmp], capture_output=True, text=True, cwd=HERE,
+                           env=env)
+    line = next((l for l in p.stdout.splitlines() if l.startswith('RESULT')), None)
+    ok = p.returncode == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('Ring fit, profiles and pixel correlation without a license', ok,
+                    line[7:] if line else child_failure(p.returncode, p.stderr)))
+
+    # the results mustn't depend on the number of threads
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        saved, ok = {}, False
+        for n in ('1', '4'):
+            out_file = os.path.join(tmp, f'rings{n}.npz')
+            p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                                'rings', tmp, out_file], capture_output=True, text=True,
+                               cwd=HERE, env=dict(os.environ, OMP_NUM_THREADS=n))
+            if p.returncode != 0 or not os.path.exists(out_file):
+                msg = f'{n} threads: {child_failure(p.returncode, p.stderr)}'
+                break
+            with np.load(out_file) as z:
+                saved[n] = {k: z[k] for k in z.files}
+        else:
+            differ = [k for k in saved['1']
+                      if not np.array_equal(saved['1'][k], saved['4'][k], equal_nan=True)]
+            ok = not differ
+            msg = (f'{len(saved["1"])} results identical with OMP_NUM_THREADS 1 and 4' if ok
+                   else f'1 and 4 threads differ in {differ}')
+    results.append(('Ring fit, profiles and pixel correlation: thread count', ok, msg))
+    return results
+
+
+def check_symmetry():
+    import tempfile
+    import numpy as np
+    results = []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('symmetry', tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('Pattern symmetry', ok, line[7:] if line else child_failure(code, err)))
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        empty = os.path.join(tmp, 'nolicense')
+        os.makedirs(empty)
+        env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                            'symmetrylicense', tmp], capture_output=True, text=True, cwd=HERE,
+                           env=env)
+    line = next((l for l in p.stdout.splitlines() if l.startswith('RESULT')), None)
+    ok = p.returncode == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('Pattern symmetry without a license', ok,
+                    line[7:] if line else child_failure(p.returncode, p.stderr)))
+
+    # the results mustn't depend on the number of threads
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        saved, ok = {}, False
+        for n in ('1', '4'):
+            out_file = os.path.join(tmp, f'symmetry{n}.npz')
+            p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                                'symmetry', tmp, out_file], capture_output=True, text=True,
+                               cwd=HERE, env=dict(os.environ, OMP_NUM_THREADS=n))
+            if p.returncode != 0 or not os.path.exists(out_file):
+                msg = f'{n} threads: {child_failure(p.returncode, p.stderr)}'
+                break
+            with np.load(out_file) as z:
+                saved[n] = {k: z[k] for k in z.files}
+        else:
+            differ = [k for k in saved['1']
+                      if not np.array_equal(saved['1'][k], saved['4'][k], equal_nan=True)]
+            ok = not differ
+            msg = (f'{len(saved["1"])} results identical with OMP_NUM_THREADS 1 and 4' if ok
+                   else f'1 and 4 threads differ in {differ}')
+    results.append(('Pattern symmetry: thread count', ok, msg))
+    return results
+
+
+def check_pca():
+    import tempfile
+    import numpy as np
+    results = []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('pca', tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('Principal component analysis', ok, line[7:] if line else child_failure(code, err)))
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        empty = os.path.join(tmp, 'nolicense')
+        os.makedirs(empty)
+        env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                            'pcalicense', tmp], capture_output=True, text=True, cwd=HERE,
+                           env=env)
+    line = next((l for l in p.stdout.splitlines() if l.startswith('RESULT')), None)
+    ok = p.returncode == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('Principal component analysis without a license', ok,
+                    line[7:] if line else child_failure(p.returncode, p.stderr)))
+
+    # the results mustn't depend on the number of threads
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        saved, ok = {}, False
+        for n in ('1', '4'):
+            out_file = os.path.join(tmp, f'pca{n}.npz')
+            p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                                'pca', tmp, out_file], capture_output=True, text=True,
+                               cwd=HERE, env=dict(os.environ, OMP_NUM_THREADS=n))
+            if p.returncode != 0 or not os.path.exists(out_file):
+                msg = f'{n} threads: {child_failure(p.returncode, p.stderr)}'
+                break
+            with np.load(out_file) as z:
+                saved[n] = {k: z[k] for k in z.files}
+        else:
+            differ = [k for k in saved['1']
+                      if not np.array_equal(saved['1'][k], saved['4'][k], equal_nan=True)]
+            ok = not differ
+            msg = (f'{len(saved["1"])} results identical with OMP_NUM_THREADS 1 and 4' if ok
+                   else f'1 and 4 threads differ in {differ}')
+    results.append(('Principal component analysis: thread count', ok, msg))
+    return results
+
+
+def check_scanmemory():
+    import tempfile
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('scanmemory', tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    return [('Scans in memory', ok, line[7:] if line else child_failure(code, err))]
+
+
 def summary_line(lines, key):
     return next((l.strip() for l in lines if key in l), '')
 
@@ -1590,6 +3097,12 @@ def main():
         results += check_peak_snr()
         results += check_scananalysis()
         results += check_cepstrum()
+        results += check_centering()
+        results += check_fem()
+        results += check_rings()
+        results += check_symmetry()
+        results += check_pca()
+        results += check_scanmemory()
     else:
         ref = None
 
@@ -1668,5 +3181,27 @@ if __name__ == '__main__':
             case_cepstrum(*rest)
         elif kind == 'cepstrumlicense':
             case_cepstrumlicense(*rest)
+        elif kind == 'centering':
+            case_centering(*rest)
+        elif kind == 'centeringlicense':
+            case_centeringlicense(*rest)
+        elif kind == 'fem':
+            case_fem(*rest)
+        elif kind == 'femlicense':
+            case_femlicense(*rest)
+        elif kind == 'rings':
+            case_rings(*rest)
+        elif kind == 'ringslicense':
+            case_ringslicense(*rest)
+        elif kind == 'symmetry':
+            case_symmetry(*rest)
+        elif kind == 'symmetrylicense':
+            case_symmetrylicense(*rest)
+        elif kind == 'pca':
+            case_pca(*rest)
+        elif kind == 'pcalicense':
+            case_pcalicense(*rest)
+        elif kind == 'scanmemory':
+            case_scanmemory(*rest)
         sys.exit(0)
     sys.exit(main())
