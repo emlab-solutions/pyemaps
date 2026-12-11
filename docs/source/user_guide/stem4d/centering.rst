@@ -20,10 +20,10 @@ average each pattern with its neighbors in the scan, for less noise. These featu
    ../../notebooks/stem4d_analysis
 
 Each of these methods returns a new :py:class:`~pyemaps.stackimg.StackImage`, with the scan's
-shape, ready for every analysis method. It holds the patterns as 32-bit floats in a temporary
-``.im3`` file in the system's temporary folder, as
-:py:meth:`~pyemaps.stackimg.StackImage.from_array` makes it: as large as the scan in floats,
-943 MB for 900 patterns of 512 x 512. The file is removed when the image is deleted.
+shape, ready for every analysis method. It holds the patterns as 32-bit floats, 943 MB for
+900 patterns of 512 x 512, in memory, as :py:meth:`~pyemaps.stackimg.StackImage.from_array`
+does: or, if they would take more than a quarter of the memory available, in a temporary
+``.im3`` file in the system's temporary folder, removed when the image is deleted.
 
 Centering on the central beam
 -----------------------------

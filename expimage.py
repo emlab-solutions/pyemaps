@@ -336,11 +336,12 @@ def write_im3(path, data):
     if max(n, rows, cols) > 32767:
         raise ValueError(f'too large for a small-header file: {a.shape}')
     base = 1 if a.dtype == np.int16 else 2
-    out = a if base == 1 else a.astype(np.float32)
+    out = a if base == 1 else a.astype(np.float32, copy=False)
     code = base + SH_STACK if n > 1 else base
     with open(os.fspath(path), 'wb') as f:
         f.write(np.array([cols, rows, n, code], dtype='<i2').tobytes())
-        f.write(np.ascontiguousarray(out, dtype=out.dtype.newbyteorder('<')).tobytes())
+        # straight to the file: no copy of a C-ordered little-endian array
+        np.ascontiguousarray(out, dtype=out.dtype.newbyteorder('<')).tofile(f)
 
 
 # ------------------------------------------------------------------ helpers
