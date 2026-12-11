@@ -18,12 +18,12 @@ copies both. If files already in those folders differ from the installed version
 earlier version's or ones you changed, it asks before replacing them, yes by default. To read
 them with their results, without running anything, see the
 `notebooks folder <https://github.com/emlab-solutions/pyemaps/tree/main/notebooks>`_ on GitHub.
-Six of them are also shown in these docs with their results:
+Seven of them are also shown in these docs with their results:
 :doc:`probe.ipynb <notebooks/probe>` and :doc:`si_multislice.ipynb <notebooks/si_multislice>`
 for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 :doc:`al_orientmap.ipynb <notebooks/al_orientmap>`,
-:doc:`al_cu_phasemap.ipynb <notebooks/al_cu_phasemap>` and :doc:`adf.ipynb <notebooks/adf>` for
-4D-STEM.
+:doc:`al_cu_phasemap.ipynb <notebooks/al_cu_phasemap>`, :doc:`adf.ipynb <notebooks/adf>` and
+:doc:`stem4d_analysis.ipynb <notebooks/stem4d_analysis>` for 4D-STEM.
 
 .. container:: pe-gallery
 
@@ -165,6 +165,43 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
          Guide: :doc:`user_guide/stem4d/phase`.
          Notebook: :doc:`al_cu_phasemap.ipynb <notebooks/al_cu_phasemap>`
 
+      .. grid-item-card:: stem4d/fem.py :bdg-info:`Free trial`
+         :img-top: _static/images/cards/fem.png
+         :img-alt: Fluctuation map of a real 4D-STEM scan, and the detector pixels that make it
+
+         Fluctuation electron microscopy on a real scan: the fluctuation spectrum, the map of its
+         strongest ring, and the reflections that make the map's contrast.
+
+         Guide: :doc:`user_guide/stem4d/fem`.
+         Notebook: :doc:`stem4d_analysis.ipynb <notebooks/stem4d_analysis>`
+
+      .. grid-item-card:: stem4d/strain_map.py :bdg-info:`Free trial`
+         :img-top: _static/images/cards/strain_map.png
+         :img-alt: Measured strain and rotation maps of a synthetic nanobeam scan
+
+         Strain and rotation maps from the diffracted disks of a synthetic nanobeam scan,
+         compared with the true ones. Nothing to download.
+
+         Guide: :doc:`user_guide/stem4d/strain`.
+
+      .. grid-item-card:: stem4d/symmetry_map.py :bdg-info:`Free trial`
+         :img-top: _static/images/cards/symmetry_map.png
+         :img-alt: Symmetry maps of a simulated scan of a bent silicon crystal
+
+         Maps of the 4-fold and mirror symmetry of convergent-beam patterns across a bent
+         crystal, simulated by pyEMAPS. Nothing to download.
+
+         Guide: :doc:`user_guide/stem4d/symmetry`.
+
+      .. grid-item-card:: stem4d/pca_map.py :bdg-info:`Free trial`
+         :img-top: _static/images/cards/pca_map.png
+         :img-alt: Principal component score maps of a nanocrystalline film, with a component
+
+         Principal component analysis of a scan of a nanocrystalline film: the grains' maps and
+         reflections, and a pattern rebuilt with its noise left out.
+
+         Guide: :doc:`user_guide/stem4d/pca`.
+
 More samples
 ------------
 
@@ -183,8 +220,14 @@ More samples
   (:py:func:`~pyemaps.fileutils.sample_data_folder`). See :doc:`user_guide/stem4d/imaging`.
   :bdg-info:`Free trial`
 * *stem4d/cepstral_stem.py*: Cepstral STEM: the mean power cepstrum of the experimental image
-  *adftest900.im3*, a scan of nanocrystalline gold, and a Cepstral annular dark field image of
+  *adftest900.im3*, a scan of a nanocrystalline film, and a Cepstral annular dark field image of
   its differential cepstra, in which the grain boundaries show. It uses the same 472 MB file as
   *adf.py*. See :doc:`user_guide/stem4d/cepstral`. :bdg-info:`Free trial`
+* *stem4d/centering.py*: finds the central beam in every pattern of *adftest900.im3*, undoes the
+  descan with a plane fitted to it, and averages each pattern with its 3 x 3 neighbors. See
+  :doc:`user_guide/stem4d/centering`. :bdg-info:`Free trial`
+* *stem4d/ring_fit.py*: fits the rings of *adftest900.im3*'s average pattern for their center
+  and elliptical distortion, and makes radial profiles corrected for it. See
+  :doc:`user_guide/stem4d/rings`. :bdg-info:`Free trial`
 * *stem4d/dm_diff.py*: draws kinematic diffraction patterns in DigitalMicrograph; run it inside DM.
   See :doc:`user_guide/third_party`.

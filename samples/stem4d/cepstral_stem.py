@@ -18,7 +18,7 @@ average structure, such as lattice distortions. Virtual detectors on the cepstra
 images of them. See Y.-T. Shao et al., "Cepstral scanning transmission electron microscopy
 imaging of severe lattice distortions", Ultramicroscopy (2021) 113252.
 
-This sample uses adftest900.im3, a 30 x 30 scan of a nanocrystalline gold film, and shows:
+This sample uses adftest900.im3, a 30 x 30 scan of a nanocrystalline film, and shows:
 
 1. the scan's average pattern;
 2. the mean of its power cepstra, with rings at the interatomic distances;

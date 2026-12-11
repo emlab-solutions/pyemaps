@@ -344,6 +344,453 @@ def polar_transform(image, center, dtheta=1.0):
     return out.reshape(nr, nt)
 
 
+RF_NANGLE = 360     # the rays fit_rings searches along, a degree apart
+
+
+class RingFit:
+    """
+    The rings of a diffraction pattern fitted by :py:func:`fit_rings`: their common center,
+    each ring's radius, and its distortion. Each ring's fitted radius at angle *a* is
+
+    ``R + a2 cos 2a + b2 sin 2a + a3 cos 3a + b3 sin 3a``,
+
+    *a* counterclockwise from the pattern's +column direction as it is displayed (rows running
+    down). The 2-fold terms are a lens's elliptical distortion and the 3-fold terms its
+    3-fold distortion. The center is where the rings have no 1-fold term.
+
+    :ivar center: the rings' center, ``(column, row)`` in pixels.
+    :ivar radii: each ring's mean radius *R*, in pixels.
+    :ivar ellipticity: each ring's 2-fold amplitude over its radius: the ellipse's semi-axes
+        are about ``R (1 ± ellipticity)``.
+    :ivar ellipse_angle: the direction of each ellipse's long axis, degrees from -90 to 90.
+    :ivar trefoil: each ring's 3-fold amplitude over its radius.
+    :ivar trefoil_angle: the direction of a 3-fold maximum, degrees from -60 to 60.
+    :ivar terms: ``(rings, 5)``: each ring's *R*, *a2*, *b2*, *a3* and *b3* in pixels, the
+        distortion :py:func:`radial_profile` corrects.
+    :ivar npeaks: the number of rays, of 360, along which each ring was found.
+    :ivar rms: the root mean square distance of each ring's peaks from the fitted ring, pixels.
+    :ivar peaks: ``(rings, 360, 2)``: the peak found along each ray, ``(column, row)``, one ray
+        per degree counterclockwise from +column; NaN where none was found.
+    """
+
+    def __init__(self, out, nring):
+        out = np.asarray(out, dtype=np.float64)
+        self.center = (float(out[0]), float(out[1]))
+        rows = out[2:2 + 7 * nring].reshape(nring, 7)
+        self.terms = rows[:, :5].copy()
+        R, a2, b2, a3, b3 = (rows[:, j] for j in range(5))
+        self.radii = R.copy()
+        self.ellipticity = np.hypot(a2, b2) / R
+        self.ellipse_angle = np.degrees(np.arctan2(b2, a2) / 2)
+        self.trefoil = np.hypot(a3, b3) / R
+        self.trefoil_angle = np.degrees(np.arctan2(b3, a3) / 3)
+        self.npeaks = rows[:, 5].astype(int)
+        self.rms = rows[:, 6].copy()
+        self.peaks = out[2 + 7 * nring:].reshape(nring, RF_NANGLE, 2)
+
+    def ring(self, k, angles=None):
+        """
+        Ring *k*'s fitted curve, for drawing over the pattern.
+
+        :param k: the ring, from 0.
+        :type k: int
+        :param angles: the angles, degrees counterclockwise from +column; by default 0 to 360.
+        :type angles: numpy.ndarray, optional
+        :return: ``(points, 2)``: ``(column, row)`` in pixels.
+        :rtype: numpy.ndarray
+        """
+        a = np.radians(np.arange(0.0, 361.0) if angles is None else np.asarray(angles, float))
+        R, a2, b2, a3, b3 = self.terms[k]
+        r = R + a2 * np.cos(2 * a) + b2 * np.sin(2 * a) + a3 * np.cos(3 * a) + b3 * np.sin(3 * a)
+        return np.stack([self.center[0] + r * np.cos(a), self.center[1] - r * np.sin(a)], axis=-1)
+
+    def __repr__(self):
+        e = ', '.join(f'{v:.4f}' for v in self.ellipticity)
+        r = ', '.join(f'{v:.2f}' for v in self.radii)
+        return (f'RingFit(center=({self.center[0]:.3f}, {self.center[1]:.3f}), radii=[{r}], '
+                f'ellipticity=[{e}])')
+
+
+def _image_2d(image):
+    a = np.asarray(image)
+    if a.ndim != 2 or min(a.shape) < 2:
+        raise ValueError(f'image must be a 2-D pattern, not an array of shape {a.shape}')
+    a = np.ascontiguousarray(a, dtype=np.float32)
+    if not np.all(np.isfinite(a)):
+        raise ValueError('image must be finite')
+    return a
+
+
+def _inside(center, shape):
+    ccol, crow = _polar_center(center)
+    if not (0 <= ccol <= shape[1] - 1 and 0 <= crow <= shape[0] - 1):
+        raise ValueError(f'center {center} must lie inside the {shape[1]} x {shape[0]} patterns')
+    return ccol, crow
+
+
+def fit_rings(image, center, rings, threshold=None):
+    """
+    Fits the rings of a diffraction pattern, such as a polycrystalline standard's or an
+    amorphous film's, to find their center and the distortion of the microscope's lenses: the
+    ellipticity that projector lenses add, and its 3-fold counterpart. Each ring is found along
+    360 rays from the center, a degree apart, as the centroid of the intensity above the
+    background in a window about its radius; then all the rings are fitted together, by least
+    squares, with one center and each ring's radius and 2- and 3-fold terms (see
+    :py:class:`RingFit`). The peaks are found and fitted again from the fitted center.
+    :py:func:`radial_profile` corrects the distortion. This is a licensed feature, computed in
+    emaps.
+
+    :param image: the pattern, ``(rows, columns)``.
+    :type image: numpy.ndarray
+    :param center: the center to start from, ``(column, row)`` in pixels.
+    :type center: tuple of float
+    :param rings: 1 to 16 rings: each a radius in pixels, or ``(radius, width)``, the window
+        reaching *width* pixels either side of the radius (5 by default). The window must hold
+        the ring wherever it is, given how far *center* and the distortion are off, and should
+        hold no other ring.
+    :type rings: list
+    :param threshold: the background, in the image's units; by default a straight line across
+        each ray's window, which suits rings on a sloping background.
+    :type threshold: float, optional
+    :return: the fit.
+    :rtype: RingFit
+    :raise ValueError: if a parameter is out of range, or a ring is found along fewer than 12
+        rays or the fit fails (the reason is printed).
+    :raise ~pyemaps.errors.XDPImageError: if emaps is too old, or without a valid license.
+    """
+    _need_routine('ringFit', 'fit_rings')
+    a = _image_2d(image)
+    ccol, crow = _inside(center, a.shape)
+    spec = []
+    try:
+        for r in rings:
+            rad, w = (r, 5.0) if np.ndim(r) == 0 else r
+            spec.append((float(rad), float(w)))
+    except (TypeError, ValueError):
+        raise ValueError('rings must be a list of radii, or of (radius, width)') from None
+    if not 1 <= len(spec) <= 16:
+        raise ValueError(f'Give 1 to 16 rings, not {len(spec)}')
+    for k, (rad, w) in enumerate(spec):
+        if not (w >= 1 and rad > w and rad <= a.shape[0] + a.shape[1]):
+            raise ValueError(f'Ring {k} needs a width of 1 pixel or more and a radius larger than '
+                             f'its width, not ({rad:g}, {w:g})')
+    thr = np.nan if threshold is None else float(threshold)
+    if threshold is not None and not np.isfinite(thr):
+        raise ValueError(f'threshold must be finite, or None, not {threshold}')
+    nr = len(spec)
+    flat = np.ascontiguousarray(np.array(spec, dtype=np.float32).ravel())
+    ret, out = stem4d.ringFit(a, ccol, crow, flat, thr, 2 + 7 * nr + 2 * RF_NANGLE * nr)
+    if ret == -1:
+        raise ValueError('The ring fit failed; the reason is printed above')
+    _check_scan_call(ret, 'The ring fit')
+    return RingFit(out, nr)
+
+
+def _profile_args(center, fit, shape, rmax, mask):
+    """The radial profile's center, distortion terms, mask and number of radii."""
+    if center is None and fit is None:
+        raise ValueError('Give a center, or a fit from fit_rings')
+    if fit is not None and not isinstance(fit, RingFit):
+        raise ValueError('fit must be a RingFit, from fit_rings or StackImage.fitRings')
+    ccol, crow = _inside(fit.center if center is None else center, shape)
+    dist = (np.zeros(0, dtype=np.float32) if fit is None
+            else np.ascontiguousarray(np.asarray(fit.terms, dtype=np.float32).ravel()))
+    if rmax is None:
+        rmax = np.floor(min(ccol, crow, shape[1] - 1 - ccol, shape[0] - 1 - crow))
+    rmax = float(rmax)
+    if not 0 <= rmax < shape[0] + shape[1]:
+        raise ValueError(f'rmax must be 0 to less than {shape[0] + shape[1]}, not {rmax:g}')
+    m = (np.zeros(0, dtype=np.float32) if mask is None
+         else _pattern_like(mask, shape, 'The mask'))
+    return ccol, crow, dist, m, int(np.floor(rmax)) + 1
+
+
+def radial_profile(image, center=None, fit=None, rmax=None, mask=None):
+    """
+    The radial profile of a diffraction pattern: the mean of its pixels at each whole-pixel
+    radius from the center, each pixel in the radius nearest its own. With a *fit* from
+    :py:func:`fit_rings`, each pixel's radius is first corrected for the lenses' distortion,
+    so the rings come out sharp: it is divided by ``1 + e(a)``, *e(a)* the fitted 2- and 3-fold
+    terms over the ring's radius at the pixel's angle *a*, interpolated between the fitted
+    rings' radii and constant beyond them. This is a licensed feature, computed in emaps.
+    For the patterns of a scan, see :py:meth:`StackImage.radialProfiles`.
+
+    :param image: the pattern, ``(rows, columns)``.
+    :type image: numpy.ndarray
+    :param center: the center, ``(column, row)`` in pixels; by default the fit's.
+    :type center: tuple of float, optional
+    :param fit: the distortion to correct; by default none.
+    :type fit: RingFit, optional
+    :param rmax: the last radius, pixels; by default the pattern's nearest edge.
+    :type rmax: float, optional
+    :param mask: the pixels to use, a pattern of values above 0.5 (or ``True``), for example
+        to leave out a beam stop; by default all of them.
+    :type mask: numpy.ndarray, optional
+    :return: ``(radii, profile)``: the radii 0 to *rmax* in whole pixels, and the mean
+        intensity at each; NaN at a radius with no pixels.
+    :rtype: tuple of numpy.ndarray
+    :raise ValueError: if a parameter is out of range.
+    :raise ~pyemaps.errors.XDPImageError: if emaps is too old, or without a valid license.
+    """
+    _need_routine('radialProfile', 'radial_profile')
+    a = _image_2d(image)
+    ccol, crow, dist, m, nbin = _profile_args(center, fit, a.shape, rmax, mask)
+    ret, out = stem4d.radialProfile(a, ccol, crow, dist, m, nbin, nbin)
+    _check_scan_call(ret, 'The radial profile')
+    return np.arange(nbin), out
+
+
+SY_MAXOP = 360      # the operations one call can score
+
+
+def _symmetry_ops(operations):
+    """The operations as emaps takes them, a (kind, angle) pair each, and their labels."""
+    if isinstance(operations, (str, int, np.integer)):
+        operations = [operations]
+    pairs, labels = [], []
+    for op in operations:
+        text = str(op).strip().lower()
+        try:
+            if text.startswith('m'):
+                kind, angle = 1.0, float(text[1:])
+            elif text.startswith('r'):
+                kind, angle = 0.0, float(text[1:])
+            else:
+                n = int(text)
+                if n < 2:
+                    raise ValueError
+                kind, angle = 0.0, 360.0 / n
+        except ValueError:
+            raise ValueError(f'Each operation must be an n-fold rotation such as 2 or 4, a '
+                             f"rotation by an angle such as 'r90', or a mirror line such as "
+                             f"'m45', not {op!r}") from None
+        if not np.isfinite(angle):
+            raise ValueError(f'The angle of operation {op!r} must be finite')
+        pairs += [kind, angle]
+        labels.append(text)
+    if not 1 <= len(labels) <= SY_MAXOP:
+        raise ValueError(f'Give 1 to {SY_MAXOP} operations, not {len(labels)}')
+    return np.ascontiguousarray(np.array(pairs, dtype=np.float32)), labels
+
+
+def _symmetry_args(center, shape, rmin, rmax, mask):
+    """The center, the radii and the mask, checked: rmax defaults to the nearest edge."""
+    ccol, crow = _inside(center, shape)
+    rmin = float(rmin)
+    if rmax is None:
+        rmax = min(ccol, crow, shape[1] - 1 - ccol, shape[0] - 1 - crow)
+    rmax = float(rmax)
+    if not (np.isfinite(rmin) and np.isfinite(rmax) and 0 <= rmin < rmax):
+        raise ValueError(f'The radii need 0 <= rmin < rmax, not {rmin:g} and {rmax:g}')
+    m = (np.zeros(0, dtype=np.float32) if mask is None
+         else _pattern_like(mask, shape, 'The mask'))
+    return ccol, crow, rmin, rmax, m
+
+
+def _search_distance(search):
+    s = float(search)
+    if not (np.isfinite(s) and s > 0):
+        raise ValueError(f'search must be more than 0 pixels, not {search}')
+    return s
+
+
+def pattern_symmetry(image, center, operations=(2,), rmin=0.0, rmax=None, mask=None):
+    """
+    How symmetric a diffraction pattern is about a center under each of a list of rotations
+    and mirrors: the correlation coefficient between the pattern's pixels and the pattern at
+    their images under the operation, 1 for a pattern that has the symmetry exactly, and lower
+    the more it departs from it. A rotation by 180 degrees measures Friedel symmetry; a
+    convergent-beam pattern on a zone axis shows the zone's symmetry, which tilt, strain or
+    defects break. The method is K.-H. Kim and J.-M. Zuo, "Symmetry quantification and mapping
+    using convergent beam electron diffraction", Ultramicroscopy 124 (2013) 71-76. This is a
+    licensed feature, computed in emaps. For the patterns of a scan, see
+    :py:meth:`StackImage.symmetryMaps`.
+
+    Each pixel between radii *rmin* and *rmax* that the mask keeps is paired with the pattern
+    at its image under the operation, interpolated, if that image lies inside the pattern and
+    the mask keeps it too.
+
+    .. code-block:: python
+
+        # the 2-, 4-fold and mirror symmetries of a pattern centered at (255, 255)
+        pattern_symmetry(image, (255, 255), [2, 4, 'm0', 'm45'])
+        # which mirror lines it has: the score of a line at every degree
+        angles = np.arange(180)
+        scores = pattern_symmetry(image, (255, 255), [f'm{a}' for a in angles])
+
+    :param image: the pattern, ``(rows, columns)``.
+    :type image: numpy.ndarray
+    :param center: the center of the operations, ``(column, row)`` in pixels.
+    :type center: tuple of float
+    :param operations: 1 to 360 operations, each an n-fold rotation, such as ``2`` or ``4``
+        (a rotation by 360/n degrees), a rotation by any angle in degrees, such as ``'r90'``,
+        or a mirror across the line through the center at an angle, such as ``'m45'``. Angles
+        are counterclockwise from the +column direction as the pattern is displayed (rows
+        running down).
+    :type operations: list
+    :param rmin: the inner radius, in pixels, for example to leave out a saturated central
+        beam.
+    :type rmin: float, optional
+    :param rmax: the outer radius, in pixels; by default the pattern's nearest edge.
+    :type rmax: float, optional
+    :param mask: the pixels to use, a pattern of values above 0.5 (or ``True``); by default
+        all of them.
+    :type mask: numpy.ndarray, optional
+    :return: each operation's score, from -1 to 1; NaN where fewer than 16 pixels pair up, or
+        the pixels are flat.
+    :rtype: numpy.ndarray
+    :raise ValueError: if a parameter is out of range.
+    :raise ~pyemaps.errors.XDPImageError: if emaps is too old, or without a valid license.
+    """
+    _need_routine('patternSymmetry', 'pattern_symmetry')
+    a = _image_2d(image)
+    ops, labels = _symmetry_ops(operations)
+    ccol, crow, rmin, rmax, m = _symmetry_args(center, a.shape, rmin, rmax, mask)
+    ret, out = stem4d.patternSymmetry(a, ccol, crow, ops, rmin, rmax, m, len(labels))
+    _check_scan_call(ret, 'The symmetry')
+    return out
+
+
+def symmetry_center(image, center, operations=(2,), rmin=0.0, rmax=None, mask=None,
+                    search=5.0):
+    """
+    The center about which a diffraction pattern is most symmetric under the operations, the
+    mean of their scores from :py:func:`pattern_symmetry` largest, found by a simplex search
+    from *center*. With a 2-fold rotation it is the pattern's center of Friedel symmetry,
+    which needs no central beam: it works when the beam is saturated or blocked. This is a
+    licensed feature, computed in emaps. For the patterns of a scan, see
+    :py:meth:`StackImage.symmetryCenters`.
+
+    :param image: the pattern, ``(rows, columns)``.
+    :type image: numpy.ndarray
+    :param center: the center to start from, ``(column, row)`` in pixels, within a few pixels
+        of the true one.
+    :type center: tuple of float
+    :param operations: as for :py:func:`pattern_symmetry`.
+    :type operations: list, optional
+    :param rmin: as for :py:func:`pattern_symmetry`, about each center tried.
+    :type rmin: float, optional
+    :param rmax: as for :py:func:`pattern_symmetry`, about each center tried; by default the
+        nearest edge from *center*, less *search*.
+    :type rmax: float, optional
+    :param mask: as for :py:func:`pattern_symmetry`.
+    :type mask: numpy.ndarray, optional
+    :param search: how far from *center* the search may go, in pixels.
+    :type search: float, optional
+    :return: ``(column, row, score)``: the center and the operations' mean score there; all
+        NaN if no score can be taken at *center*.
+    :rtype: tuple of float
+    :raise ValueError: if a parameter is out of range.
+    :raise ~pyemaps.errors.XDPImageError: if emaps is too old, or without a valid license.
+    """
+    _need_routine('symmetryCenter', 'symmetry_center')
+    a = _image_2d(image)
+    ops, labels = _symmetry_ops(operations)
+    s = _search_distance(search)
+    if rmax is None:
+        ccol, crow = _inside(center, a.shape)
+        rmax = min(ccol, crow, a.shape[1] - 1 - ccol, a.shape[0] - 1 - crow) - s
+    ccol, crow, rmin, rmax, m = _symmetry_args(center, a.shape, rmin, rmax, mask)
+    ret, out = stem4d.symmetryCenter(a, ccol, crow, ops, rmin, rmax, m, s, 3)
+    _check_scan_call(ret, 'The symmetry center')
+    return float(out[0]), float(out[1]), float(out[2])
+
+
+PCA_MAXCOMP = 256        # the components one call can return
+PCA_EXACT_MAX = 2048     # the patterns up to which method='auto' is exact
+
+
+class PCAResult:
+    """
+    The principal component analysis of a 4D-STEM scan, from :py:meth:`StackImage.pca`. Each
+    pattern is a row of the data, and each detector pixel used a variable. The components are
+    patterns: the directions in which the scan's patterns vary most, largest first. Each
+    pattern's scores are its projections on them, so a component's scores across the scan are
+    a map of where it is.
+
+    :ivar variances: each component's variance, largest first, ``(n,)``.
+    :vartype variances: numpy.ndarray
+    :ivar explained: each component's share of the total variance, ``(n,)``.
+    :vartype explained: numpy.ndarray
+    :ivar total_variance: the variance of all the components together.
+    :vartype total_variance: float
+    :ivar scores: each component's score at each scan point, ``(n, scan rows, scan columns)``.
+    :vartype scores: numpy.ndarray
+    :ivar components: the components, ``(n, rows, columns)`` like a pattern, each of unit length,
+        its largest value positive; NaN at the pixels left out.
+    :vartype components: numpy.ndarray
+    :ivar mean: the mean pattern, of the values the analysis used (scaled, with *poisson*);
+        NaN at the pixels left out.
+    :vartype mean: numpy.ndarray
+    :ivar method: ``'exact'`` or ``'randomized'``.
+    :vartype method: str
+    :ivar poisson: whether the values were scaled for counting noise.
+    :vartype poisson: bool
+    :ivar pattern_factors: with *poisson*, the square root of each pattern's mean, ``(patterns,)``;
+        else 1.
+    :vartype pattern_factors: numpy.ndarray
+    :ivar pixel_factors: with *poisson*, the square root of each pixel's mean, ``(rows,
+        columns)``; else 1; NaN at the pixels left out.
+    :vartype pixel_factors: numpy.ndarray
+    """
+
+    def __init__(self, out, k, npat, scan_shape, shape, poisson):
+        npix = shape[0] * shape[1]
+        o = 0
+        self.total_variance = float(out[0])
+        self.method = 'exact' if int(out[1]) == 1 else 'randomized'
+        self.variances = np.array(out[2:2 + k], dtype=np.float64)
+        o = 2 + k
+        self.explained = (self.variances / self.total_variance if self.total_variance > 0
+                          else np.full(k, np.nan))
+        self.scores = out[o:o + k * npat].reshape(k, *scan_shape).copy()
+        o += k * npat
+        self.mean = out[o:o + npix].reshape(shape).copy()
+        o += npix
+        self.components = out[o:o + k * npix].reshape(k, *shape).copy()
+        o += k * npix
+        self.pattern_factors = out[o:o + npat].copy()
+        o += npat
+        self.pixel_factors = out[o:o + npix].reshape(shape).copy()
+        self.poisson = bool(poisson)
+
+    def reconstruct(self, n=None, patterns=None):
+        """
+        Patterns rebuilt from the mean and the first *n* components: with few components, the
+        scan with its noise left out. With *poisson*, the scaling is undone.
+
+        :param n: how many components, 0 to all of them (the default).
+        :type n: int, optional
+        :param patterns: the patterns' indexes, from 0, or ``None`` for all of them.
+        :type patterns: int or list of int, optional
+        :return: ``(patterns, rows, columns)``, or ``(rows, columns)`` for one index; NaN at
+            the pixels left out.
+        :rtype: numpy.ndarray
+        """
+        k = len(self.variances)
+        n = k if n is None else int(n)
+        if not 0 <= n <= k:
+            raise ValueError(f'n must be 0 to {k}, not {n}')
+        npat = self.pattern_factors.size
+        one = patterns is not None and np.ndim(patterns) == 0
+        idx = (np.arange(npat) if patterns is None
+               else np.atleast_1d(np.asarray(patterns, dtype=np.int64)))
+        if idx.size and (idx.min() < 0 or idx.max() >= npat):
+            raise ValueError(f'patterns must be 0 to {npat - 1}')
+        s = self.scores.reshape(k, -1)[:n, idx].T                       # (count, n)
+        flat = self.components.reshape(k, -1)[:n]                        # (n, pixels)
+        out = self.mean.reshape(1, -1) + s @ np.nan_to_num(flat)
+        out = out * self.pattern_factors[idx, None] * self.pixel_factors.reshape(1, -1)
+        out = out.reshape(idx.size, *self.mean.shape)
+        return out[0] if one else out
+
+    def __repr__(self):
+        shown = ', '.join(f'{100 * e:.2f}%' for e in self.explained[:5])
+        more = ', ...' if len(self.explained) > 5 else ''
+        return (f'PCAResult({len(self.variances)} components, {self.method}, '
+                f'explained=[{shown}{more}])')
+
+
 class StackImage():
     """
     An experimental diffraction image, or a stack of them, for 4D-STEM analysis with the
@@ -2336,6 +2783,564 @@ class StackImage():
         ret, out = stem4d.stackNeighborAverage(scan_shape[1], size, npat * shape[0] * shape[1])
         _check_scan_call(ret, 'Averaging the neighbors')
         return StackImage.from_array(out.reshape(npat, *shape), scan_shape=scan_shape)
+
+    def _fluctuation(self, what, center, rmin, nk, width, angle, band, mask, page, count,
+                     shape):
+        """stackFluctuation's (variances, means), each ``(count, nk)``, after the checks."""
+        ccol, crow = _polar_center(center)
+        if not (0 <= ccol <= shape[1] - 1 and 0 <= crow <= shape[0] - 1):
+            raise ValueError(f'center {center} must lie inside the {shape[1]} x {shape[0]} '
+                             f'patterns')
+        if rmin + nk - 1 + width > shape[0] + shape[1]:
+            raise ValueError(f'The rings must end within {shape[0] + shape[1]} pixels of the '
+                             f'center')
+        angle, band = float(angle), float(band)
+        if not 0 <= angle < 45:
+            raise ValueError(f'angle must be 0 to less than 45 degrees, not {angle:g}')
+        if not (np.isfinite(band) and band >= 0):
+            raise ValueError(f'band must be 0 or more, not {band:g}')
+        m = (np.zeros(0, dtype=np.float32) if mask is None
+             else _pattern_like(mask, shape, 'The mask'))
+        ret, out = stem4d.stackFluctuation(ccol, crow, int(rmin), int(nk), int(width), angle,
+                                           band, m, page, 2 * nk * count)
+        _check_scan_call(ret, what)
+        out = out.reshape(count, 2, nk)
+        return out[:, 0], out[:, 1]
+
+    @staticmethod
+    def _rings(center, shape, width, rmin, rmax):
+        """The rings' inner radii, rmin to rmax: by default to the pattern's nearest edge."""
+        width = int(width)
+        if width < 1:
+            raise ValueError(f'width must be 1 or more, not {width}')
+        rmin = int(rmin)
+        if rmin < 0:
+            raise ValueError(f'rmin must be 0 or more, not {rmin}')
+        if rmax is None:
+            ccol, crow = _polar_center(center)
+            edge = min(ccol, crow, shape[1] - 1 - ccol, shape[0] - 1 - crow)
+            rmax = int(np.floor(edge)) - width
+        rmax = int(rmax)
+        if rmax < rmin:
+            raise ValueError(f'No rings of width {width} from rmin {rmin} to rmax {rmax}: the '
+                             f'last ring must start at or after the first')
+        return width, rmin, rmax - rmin + 1
+
+    def fluctuationSpectra(self, center, width=1, rmin=0, rmax=None, angle=0.0, band=0.0,
+                           mask=None, pattern=None):
+        r"""
+        The fluctuation spectrum of each pattern, for fluctuation electron microscopy (FEM):
+        the normalized variance of the intensity in rings about *center*,
+
+        .. math:: V(k) = \frac{\langle I^2 \rangle}{\langle I \rangle^2} - 1,
+
+        with the means over the pixels of the ring ``k <= r < k + width``, and the mean
+        intensity :math:`\langle I \rangle` there. The variance measures medium-range order:
+        it peaks where many small ordered regions diffract strongly into the ring. This is a
+        licensed feature, computed in emaps.
+
+        :py:meth:`fluctuationSpectrum` averages the spectra over the scan, or part of it, and
+        :py:meth:`fluctuationImage` maps one ring's variance.
+
+        :param center: the patterns' center, ``(column, row)`` in pixels.
+        :type center: tuple of float
+        :param width: each ring's width, in whole pixels.
+        :type width: int, optional
+        :param rmin: the first ring's inner radius, in pixels.
+        :type rmin: int, optional
+        :param rmax: the last ring's inner radius; by default the last ring ends at the
+            pattern's nearest edge.
+        :type rmax: int, optional
+        :param angle: leaves out the pixels within *angle* degrees of the axes through the
+            center (0, 90, 180 and 270 degrees), such as streaks along them; 0 keeps them.
+        :type angle: float, optional
+        :param band: leaves out the pixels within *band* pixels of the center's row or column;
+            0 keeps them.
+        :type band: float, optional
+        :param mask: the pixels to use, a pattern of values above 0.5 (or ``True``), for
+            example to leave out a beam stop; by default all of them.
+        :type mask: numpy.ndarray, optional
+        :param pattern: one pattern's index, from 0, or ``None`` for all of them.
+        :type pattern: int, optional
+        :return: ``(radii, variances, means)``: the rings' inner radii, ``(rings,)``, and the
+            variances and mean intensities, ``(patterns, rings)``, or ``(rings,)`` for one
+            pattern. NaN where a ring has no pixels, or its mean is 0.
+        :rtype: tuple of numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackFluctuation', 'fluctuationSpectra')
+        npat, _, shape = self._scan_for('fluctuationSpectra')
+        width, rmin, nk = self._rings(center, shape, width, rmin, rmax)
+        if pattern is not None and not 0 <= int(pattern) < npat:
+            raise ValueError(f'pattern must be 0 to {npat - 1}, not {pattern}')
+        page = -1 if pattern is None else int(pattern)
+        count = npat if pattern is None else 1
+        var, mean = self._fluctuation('The fluctuation spectra', center, rmin, nk, width, angle,
+                                      band, mask, page, count, shape)
+        radii = np.arange(rmin, rmin + nk)
+        return (radii, var, mean) if pattern is None else (radii, var[0], mean[0])
+
+    def fluctuationSpectrum(self, center, width=1, rmin=0, rmax=None, angle=0.0, band=0.0,
+                            mask=None, scan_mask=None):
+        """
+        The fluctuation spectrum of the scan: :py:meth:`fluctuationSpectra`'s variances and
+        mean intensities averaged over the scan's patterns, or over those *scan_mask* picks,
+        such as the points on one phase. This is a licensed feature, computed in emaps.
+
+        The parameters are :py:meth:`fluctuationSpectra`'s, with *scan_mask* for *pattern*.
+
+        :param scan_mask: the patterns to average, values above 0.5 (or ``True``), with the
+            scan's shape or one value for each pattern; by default all of them.
+        :type scan_mask: numpy.ndarray, optional
+        :return: ``(radii, variance, mean)``, each ``(rings,)``. A pattern whose ring has no
+            pixels, or a mean of 0, is left out of that ring's average; NaN where none is left.
+        :rtype: tuple of numpy.ndarray
+        :raise ValueError: if a parameter is out of range, or *scan_mask* picks no pattern.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackFluctuation', 'fluctuationSpectrum')
+        npat, _, shape = self._scan_for('fluctuationSpectrum')
+        if scan_mask is None:
+            pick = np.ones(npat, dtype=bool)
+        else:
+            sm = np.asarray(scan_mask, dtype=np.float64)
+            if sm.size != npat:
+                raise ValueError(f'scan_mask must have one value for each of the {npat} '
+                                 f'patterns, not {sm.size}')
+            pick = sm.ravel() > 0.5
+            if not pick.any():
+                raise ValueError('scan_mask picks no pattern')
+        width, rmin, nk = self._rings(center, shape, width, rmin, rmax)
+        var, mean = self._fluctuation('The fluctuation spectrum', center, rmin, nk, width,
+                                      angle, band, mask, -1, npat, shape)
+        radii = np.arange(rmin, rmin + nk)
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)   # rings with no value: NaN
+            return radii, np.nanmean(var[pick], axis=0), np.nanmean(mean[pick], axis=0)
+
+    def fluctuationImage(self, center, inner, outer, angle=0.0, band=0.0, mask=None,
+                         scan_shape=None):
+        """
+        A map of the fluctuation in one ring: at each scan point, the normalized variance of
+        its pattern's intensity over the ring ``inner <= r < outer`` about *center*, as
+        :py:meth:`fluctuationSpectra` defines it. Regions with more medium-range order of the
+        spacing the ring picks are brighter. This is a licensed feature, computed in emaps.
+
+        :param center: the patterns' center, ``(column, row)`` in pixels.
+        :type center: tuple of float
+        :param inner: the ring's inner radius, in whole pixels.
+        :type inner: int
+        :param outer: the ring's outer radius, in whole pixels, more than *inner*.
+        :type outer: int
+        :param angle: as for :py:meth:`fluctuationSpectra`.
+        :type angle: float, optional
+        :param band: as for :py:meth:`fluctuationSpectra`.
+        :type band: float, optional
+        :param mask: as for :py:meth:`fluctuationSpectra`.
+        :type mask: numpy.ndarray, optional
+        :param scan_shape: ``(rows, columns)`` of the scan; by default the shape the scan was
+            read with.
+        :type scan_shape: tuple of int, optional
+        :return: the variance at each scan point, ``(scan rows, scan columns)``; NaN where the
+            ring has no pixels, or its mean is 0.
+        :rtype: numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackFluctuation', 'fluctuationImage')
+        npat, scan_shape, shape = self._scan_for('fluctuationImage', scan_shape)
+        inner, outer = int(inner), int(outer)
+        if not 0 <= inner < outer:
+            raise ValueError(f'The ring needs 0 <= inner < outer, not {inner} and {outer}')
+        var, _ = self._fluctuation('The fluctuation image', center, inner, 1, outer - inner,
+                                   angle, band, mask, -1, npat, shape)
+        return var[:, 0].reshape(scan_shape)
+
+    def findDiskPositions(self, disks, pattern=None):
+        """
+        Where each of a few diffracted disks is in each pattern, for nanobeam strain mapping
+        with :py:meth:`gVectorMaps`. A disk's position is the centroid of a square box about
+        it, each pixel weighted by how far it rises above the mean of the box's border, so a
+        flat background drops out. This is a licensed feature, computed in emaps.
+
+        :param disks: each disk's ``((column, row), radius)`` in pixels: where it is on average,
+            for example in :py:meth:`averagePattern`, and a radius large enough to hold it
+            wherever it moves. Its box is the square of side twice the radius, rounded to whole
+            pixels, and must lie inside the patterns. 1 to 64 disks.
+        :type disks: list
+        :param pattern: one pattern's index, from 0, or ``None`` for all of them.
+        :type pattern: int, optional
+        :return: ``(patterns, disks, 2)``: each disk's ``(column, row)`` in pixels, or
+            ``(disks, 2)`` for one pattern. NaN where no pixel in the box rises above its
+            border.
+        :rtype: numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackDiskPositions', 'findDiskPositions')
+        npat, _, shape = self._scan_for('findDiskPositions')
+        try:
+            spec = [(*_polar_center(c), float(r)) for c, r in disks]
+        except (TypeError, ValueError):
+            raise ValueError('disks must be a list of ((column, row), radius)') from None
+        if not 1 <= len(spec) <= 64:
+            raise ValueError(f'Give 1 to 64 disks, not {len(spec)}')
+        for k, (c, r, rad) in enumerate(spec):
+            R = int(np.floor(rad + 0.5)) if np.isfinite(rad) else 0
+            c0, r0 = int(np.floor(c + 0.5)) - R, int(np.floor(r + 0.5)) - R
+            if not (rad >= 1 and c0 >= 0 and r0 >= 0 and c0 + 2 * R <= shape[1]
+                    and r0 + 2 * R <= shape[0]):
+                raise ValueError(f'Disk {k}\'s box, radius {rad:g} about ({c:g}, {r:g}), must '
+                                 f'lie inside the {shape[1]} x {shape[0]} patterns, with a '
+                                 f'radius of 1 or more')
+        if pattern is not None and not 0 <= int(pattern) < npat:
+            raise ValueError(f'pattern must be 0 to {npat - 1}, not {pattern}')
+        page = -1 if pattern is None else int(pattern)
+        count = npat if pattern is None else 1
+        flat = np.ascontiguousarray(np.array(spec, dtype=np.float32).ravel())
+        ret, out = stem4d.stackDiskPositions(flat, page, 2 * len(spec) * count)
+        _check_scan_call(ret, 'Finding the disks')
+        out = out.reshape(count, len(spec), 2)
+        return out if pattern is None else out[0]
+
+    def gVectorMaps(self, disk, origin, scan_shape=None):
+        """
+        Maps of the diffraction vector *g* between two disks at each scan point, for nanobeam
+        strain mapping: *g* is *disk*'s position less *origin*'s, usually the central beam's,
+        as :py:meth:`findDiskPositions` finds them. A lattice spacing along *g* is
+        ``1 / |g|``, so its strain against a reference region is ``|g_ref| / |g| - 1``. This is
+        a licensed feature, computed in emaps.
+
+        :param disk: the diffracted disk's ``((column, row), radius)``, as for
+            :py:meth:`findDiskPositions`.
+        :type disk: tuple
+        :param origin: the reference disk's ``((column, row), radius)``, usually the central
+            beam.
+        :type origin: tuple
+        :param scan_shape: ``(rows, columns)`` of the scan; by default the shape the scan was
+            read with.
+        :type scan_shape: tuple of int, optional
+        :return: ``(g, length, angle)``: *g*'s ``(column, row)`` components in pixels,
+            ``(scan rows, scan columns, 2)``; its length in pixels and its angle in degrees,
+            -180 to 180 counterclockwise from the +column direction as the pattern is displayed
+            (rows running down), each ``(scan rows, scan columns)``. NaN where a disk isn't
+            found.
+        :rtype: tuple of numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackDiskPositions', 'gVectorMaps')
+        npat, scan_shape, _ = self._scan_for('gVectorMaps', scan_shape)
+        pos = self.findDiskPositions([disk, origin])
+        g = (pos[:, 0] - pos[:, 1]).reshape(*scan_shape, 2)
+        length = np.hypot(g[..., 0], g[..., 1])
+        angle = np.degrees(np.arctan2(-g[..., 1], g[..., 0]))
+        return g, length, angle
+
+    def fitRings(self, center, rings, threshold=None):
+        """
+        Fits the rings of the scan's mean pattern, :py:meth:`averagePattern`, to find their
+        center and the lenses' distortion, as :py:func:`fit_rings` does for one pattern.
+        :py:meth:`radialProfiles` corrects the distortion. This is a licensed feature,
+        computed in emaps.
+
+        :param center: the center to start from, ``(column, row)`` in pixels.
+        :type center: tuple of float
+        :param rings: 1 to 16 rings: each a radius in pixels, or ``(radius, width)``, the window
+            reaching *width* pixels either side of the radius (5 by default).
+        :type rings: list
+        :param threshold: the background; by default a straight line across each ray's window.
+        :type threshold: float, optional
+        :return: the fit.
+        :rtype: RingFit
+        :raise ValueError: if a parameter is out of range, or the fit fails.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('ringFit', 'fitRings')
+        return fit_rings(self.averagePattern(), center, rings, threshold)
+
+    def radialProfiles(self, center=None, fit=None, rmax=None, mask=None, pattern=None):
+        """
+        The radial profile of each pattern: the mean of its pixels at each whole-pixel radius
+        from the center, corrected for the lenses' distortion if a *fit* is given, as
+        :py:func:`radial_profile` makes it for one pattern. Profiles across a scan show where
+        the rings of a polycrystalline or amorphous material change. This is a licensed
+        feature, computed in emaps.
+
+        :param center: the patterns' center, ``(column, row)`` in pixels; by default the fit's.
+        :type center: tuple of float, optional
+        :param fit: the distortion to correct, from :py:meth:`fitRings` or
+            :py:func:`fit_rings`; by default none.
+        :type fit: RingFit, optional
+        :param rmax: the last radius, pixels; by default the patterns' nearest edge.
+        :type rmax: float, optional
+        :param mask: the pixels to use, a pattern of values above 0.5 (or ``True``); by default
+            all of them.
+        :type mask: numpy.ndarray, optional
+        :param pattern: one pattern's index, from 0, or ``None`` for all of them.
+        :type pattern: int, optional
+        :return: ``(radii, profiles)``: the radii 0 to *rmax* in whole pixels, and the mean
+            intensity at each, ``(patterns, radii)``, or ``(radii,)`` for one pattern; NaN at a
+            radius with no pixels.
+        :rtype: tuple of numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackRadialProfile', 'radialProfiles')
+        npat, _, shape = self._scan_for('radialProfiles')
+        ccol, crow, dist, m, nbin = _profile_args(center, fit, shape, rmax, mask)
+        if pattern is not None and not 0 <= int(pattern) < npat:
+            raise ValueError(f'pattern must be 0 to {npat - 1}, not {pattern}')
+        page = -1 if pattern is None else int(pattern)
+        count = npat if pattern is None else 1
+        ret, out = stem4d.stackRadialProfile(ccol, crow, dist, m, nbin, page, nbin * count)
+        _check_scan_call(ret, 'The radial profiles')
+        out = out.reshape(count, nbin)
+        return np.arange(nbin), (out if pattern is None else out[0])
+
+    def pixelCorrelation(self, image, scan_shape=None):
+        """
+        Where in the patterns an image of the scan's contrast comes from: the correlation
+        coefficient, from -1 to 1, between *image* and each detector pixel's intensity across
+        the scan, as a map in the patterns' shape. Given a dark-field or fluctuation image, or a
+        map of grains, the map lights up the reflections or rings that make it bright, and
+        shows dark where they make it dark. This is a licensed feature, computed in emaps.
+
+        :param image: one value per scan point, in the scan's shape or flat, such as an image
+            from :py:meth:`generateBDF` or :py:meth:`fluctuationImage`. Scan points where it is
+            NaN are left out.
+        :type image: numpy.ndarray
+        :param scan_shape: ``(rows, columns)`` of the scan; by default the shape the scan was
+            read with, or one row.
+        :type scan_shape: tuple of int, optional
+        :return: the map, ``(rows, columns)`` like a pattern. A pixel whose intensity doesn't
+            change over the scan points kept scores 0.
+        :rtype: numpy.ndarray
+        :raise ValueError: if *image* doesn't hold one value per pattern, keeps fewer than two,
+            or is flat.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackPixelCorrelation', 'pixelCorrelation')
+        npat, _, shape = self._scan_for('pixelCorrelation', scan_shape)
+        y = np.asarray(image, dtype=np.float64)
+        if y.size != npat:
+            raise ValueError(f'image has {y.size} values for {npat} patterns')
+        y = y.ravel()
+        keep = ~np.isnan(y)
+        if not np.all(np.isfinite(y[keep])):
+            raise ValueError('image must be finite, or NaN at the scan points to leave out')
+        if np.count_nonzero(keep) < 2:
+            raise ValueError('image must keep at least two scan points')
+        if np.ptp(y[keep]) == 0:
+            raise ValueError('image is flat over the scan points kept: it correlates with nothing')
+        ret, out = stem4d.stackPixelCorrelation(np.ascontiguousarray(y, dtype=np.float32),
+                                                shape[0] * shape[1])
+        _check_scan_call(ret, 'The pixel correlation')
+        return out.reshape(shape)
+
+    def _symmetry_centers(self, centers, center, npat, count, pattern, shape):
+        """The per-pattern centers as emaps takes them, and a center for the default rmax."""
+        if centers is None:
+            if center is None:
+                raise ValueError('Give a center, or centers for each pattern')
+            return np.zeros(0, dtype=np.float32), center
+        c = np.asarray(centers, dtype=np.float64)
+        if c.ndim == 1 and c.size == 2:
+            c = c.reshape(1, 2)
+        if c.shape == (npat, 2) and pattern is not None:
+            c = c[int(pattern):int(pattern) + 1]
+        if c.shape != (count, 2):
+            raise ValueError(f'centers must be (patterns, 2), a (column, row) for each of the '
+                             f'{count} patterns, not {c.shape}')
+        if center is None:
+            good = c[np.all(np.isfinite(c), axis=1)]
+            if len(good) == 0:
+                raise ValueError('centers has no finite center')
+            center = tuple(np.median(good, axis=0))
+        return np.ascontiguousarray(c.ravel(), dtype=np.float32), center
+
+    def symmetryMaps(self, center=None, operations=(2,), rmin=0.0, rmax=None, mask=None,
+                     centers=None, scan_shape=None, pattern=None):
+        """
+        Maps of how symmetric each pattern is under each of a list of rotations and mirrors:
+        at each scan point, the correlation coefficient between the pattern and its image
+        under the operation, as :py:func:`pattern_symmetry` scores one pattern. In a scan of
+        convergent-beam patterns, the maps show where the crystal keeps the zone's symmetry,
+        and where tilt, bending, strain or defects break it. This is a licensed feature,
+        computed in emaps.
+
+        :param center: the patterns' center, ``(column, row)`` in pixels; with *centers*, used
+            only for the default *rmax*.
+        :type center: tuple of float, optional
+        :param operations: as for :py:func:`pattern_symmetry`: n-fold rotations such as ``2``
+            or ``4``, rotations by an angle such as ``'r90'``, or mirror lines such as
+            ``'m45'``.
+        :type operations: list, optional
+        :param rmin: the inner radius, in pixels.
+        :type rmin: float, optional
+        :param rmax: the outer radius, in pixels; by default the nearest edge from *center*, or
+            from the median of *centers*.
+        :type rmax: float, optional
+        :param mask: the pixels to use, a pattern of values above 0.5 (or ``True``); by default
+            all of them.
+        :type mask: numpy.ndarray, optional
+        :param centers: each pattern's own center, ``(patterns, 2)``, such as
+            :py:meth:`findBeamCenters` or :py:meth:`symmetryCenters` give; NaN gives NaN
+            scores.
+        :type centers: numpy.ndarray, optional
+        :param scan_shape: ``(rows, columns)`` of the scan; by default the shape the scan was
+            read with.
+        :type scan_shape: tuple of int, optional
+        :param pattern: one pattern's index, from 0, or ``None`` for all of them.
+        :type pattern: int, optional
+        :return: the scores, ``(operations, scan rows, scan columns)``, or ``(operations,)``
+            for one pattern; NaN where fewer than 16 pixels pair up, or the pixels are flat.
+        :rtype: numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackSymmetry', 'symmetryMaps')
+        npat, scan_shape, shape = self._scan_for('symmetryMaps', scan_shape)
+        ops, labels = _symmetry_ops(operations)
+        if pattern is not None and not 0 <= int(pattern) < npat:
+            raise ValueError(f'pattern must be 0 to {npat - 1}, not {pattern}')
+        page = -1 if pattern is None else int(pattern)
+        count = npat if pattern is None else 1
+        cen, center = self._symmetry_centers(centers, center, npat, count, pattern, shape)
+        ccol, crow, rmin, rmax, m = _symmetry_args(center, shape, rmin, rmax, mask)
+        nop = len(labels)
+        ret, out = stem4d.stackSymmetry(ccol, crow, cen, ops, rmin, rmax, m, page, nop * count)
+        _check_scan_call(ret, 'The symmetry maps')
+        out = out.reshape(count, nop)
+        if pattern is not None:
+            return out[0]
+        return np.ascontiguousarray(out.T.reshape(nop, *scan_shape))
+
+    def symmetryCenters(self, center=None, operations=(2,), rmin=0.0, rmax=None, mask=None,
+                        search=5.0, centers=None, pattern=None):
+        """
+        The center about which each pattern is most symmetric under the operations, as
+        :py:func:`symmetry_center` finds it for one pattern. With a 2-fold rotation, it is each
+        pattern's center of Friedel symmetry: a way to follow the descan when the central
+        beam is saturated or blocked, and *centers* for :py:meth:`symmetryMaps`. This is a
+        licensed feature, computed in emaps.
+
+        :param center: the center to start from, ``(column, row)`` in pixels; with *centers*,
+            used only for the default *rmax*.
+        :type center: tuple of float, optional
+        :param operations: as for :py:func:`pattern_symmetry`.
+        :type operations: list, optional
+        :param rmin: the inner radius, in pixels.
+        :type rmin: float, optional
+        :param rmax: the outer radius, in pixels; by default the nearest edge from *center*,
+            or from the median of *centers*, less *search*.
+        :type rmax: float, optional
+        :param mask: as for :py:meth:`symmetryMaps`.
+        :type mask: numpy.ndarray, optional
+        :param search: how far from its start each pattern's search may go, in pixels.
+        :type search: float, optional
+        :param centers: each pattern's own start, ``(patterns, 2)``, such as
+            :py:meth:`findBeamCenters` gives.
+        :type centers: numpy.ndarray, optional
+        :param pattern: one pattern's index, from 0, or ``None`` for all of them.
+        :type pattern: int, optional
+        :return: ``(patterns, 3)``: each pattern's center ``(column, row)`` and the operations'
+            mean score there, or ``(3,)`` for one pattern; NaN where no score can be taken at
+            the start.
+        :rtype: numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackSymmetryCenter', 'symmetryCenters')
+        npat, _, shape = self._scan_for('symmetryCenters')
+        ops, labels = _symmetry_ops(operations)
+        s = _search_distance(search)
+        if pattern is not None and not 0 <= int(pattern) < npat:
+            raise ValueError(f'pattern must be 0 to {npat - 1}, not {pattern}')
+        page = -1 if pattern is None else int(pattern)
+        count = npat if pattern is None else 1
+        cen, center = self._symmetry_centers(centers, center, npat, count, pattern, shape)
+        if rmax is None:
+            ccol, crow = _inside(center, shape)
+            rmax = min(ccol, crow, shape[1] - 1 - ccol, shape[0] - 1 - crow) - s
+        ccol, crow, rmin, rmax, m = _symmetry_args(center, shape, rmin, rmax, mask)
+        ret, out = stem4d.stackSymmetryCenter(ccol, crow, cen, ops, rmin, rmax, m, s, page,
+                                              3 * count)
+        _check_scan_call(ret, 'The symmetry centers')
+        out = out.reshape(count, 3)
+        return out if pattern is None else out[0]
+
+    def pca(self, n_components=10, mask=None, poisson=False, method='auto', seed=0,
+            scan_shape=None):
+        """
+        Principal component analysis of the scan: the patterns along which the scan varies
+        most, with maps of where each is, and the patterns rebuilt from the first few with
+        their noise left out (:py:meth:`PCAResult.reconstruct`). Each pattern is a row of the
+        data and each detector pixel used a variable; the data's mean pattern is taken off
+        first. This is a licensed feature, computed in emaps with Intel MKL.
+
+        With *poisson*, each value is first divided by the square root of its pattern's mean
+        and its pixel's mean, which evens out counting noise, so that the components follow the
+        structure rather than the brightest pixels (M. R. Keenan and P. G. Kotula, Surface and
+        Interface Analysis 36 (2004) 203-212). Pixels whose mean is 0 are then left out.
+
+        :param n_components: how many components to return, 1 to 256, fewer than the patterns.
+        :type n_components: int, optional
+        :param mask: the detector pixels to use, a pattern of values above 0.5 (or ``True``),
+            for example leaving out a saturated central beam; by default all of them.
+        :type mask: numpy.ndarray, optional
+        :param poisson: scale for counting noise.
+        :type poisson: bool, optional
+        :param method: ``'exact'``, from the matrix of the patterns, for up to 2048 patterns;
+            ``'randomized'``, a randomized SVD (N. Halko, P.-G. Martinsson and J. A. Tropp,
+            SIAM Review 53 (2011) 217-288), for any number; or ``'auto'``, exact up to 2048
+            patterns and randomized beyond.
+        :type method: str, optional
+        :param seed: the randomized SVD's random seed.
+        :type seed: int, optional
+        :param scan_shape: ``(rows, columns)`` of the scan, for the score maps; by default the
+            shape the scan was read with.
+        :type scan_shape: tuple of int, optional
+        :return: the analysis.
+        :rtype: PCAResult
+        :raise ValueError: if a parameter is out of range, or the analysis fails (the reason is
+            printed).
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
+            without a valid license.
+        """
+        _need_routine('stackPCA', 'pca')
+        npat, scan_shape, shape = self._scan_for('pca', scan_shape)
+        k = int(n_components)
+        if not 1 <= k <= min(PCA_MAXCOMP, npat - 1):
+            raise ValueError(f'n_components must be 1 to {min(PCA_MAXCOMP, npat - 1)}, not '
+                             f'{n_components}')
+        methods = {'auto': 0, 'exact': 1, 'randomized': 2}
+        if method not in methods:
+            raise ValueError(f"method must be 'auto', 'exact' or 'randomized', not {method!r}")
+        if method == 'exact' and npat > PCA_EXACT_MAX:
+            raise ValueError(f"method='exact' takes up to {PCA_EXACT_MAX} patterns; the scan has "
+                             f"{npat}: use 'randomized'")
+        m = _mask_like(mask, shape) if mask is not None else np.zeros(0, dtype=np.float32)
+        npix = shape[0] * shape[1]
+        olen = 2 + k + k * npat + npix + k * npix + npat + npix
+        ret, out = stem4d.stackPCA(k, methods[method], int(bool(poisson)), m, int(seed), olen)
+        if ret == -1:
+            raise ValueError('The principal component analysis failed; the reason is printed '
+                             'above')
+        _check_scan_call(ret, 'The principal component analysis')
+        return PCAResult(out, k, npat, scan_shape, shape, poisson)
 
     @staticmethod
     def convertImage(
