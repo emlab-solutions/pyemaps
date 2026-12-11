@@ -11,6 +11,11 @@ require :ref:`License Activation`.
 The method is described in K.-H. Kim and J.-M. Zuo, "Symmetry quantification and mapping using
 convergent beam electron diffraction", Ultramicroscopy 124 (2013) 71-76.
 
+.. seealso::
+
+   Step 7 of the notebook :doc:`stem4d_analysis2.ipynb <../../notebooks/stem4d_analysis2>`
+   simulates a scan of a bent Silicon crystal and maps its symmetry, step by step.
+
 The symmetry score
 ------------------
 

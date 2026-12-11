@@ -47,6 +47,8 @@ from .readerbase import UNKNOWN
 # stacks; for single images the third short isn't used.
 SH_TYPES = {1: np.int16, 2: np.float32, 4: np.float64}
 SH_STACK = 10
+# The most patterns, or pixels per side, a small-header file holds: its header has 16 bits each
+SH_MAX = 65535
 
 READERS = (('TIFF', ['tif', 'tiff']), ('DM', ['dm3', 'dm4']), ('EMD', ['emd']),
            ('MRC', ['mrc', 'mrcs', 'st']), ('MIB', ['mib']), ('PICTURE', ['png', 'bmp', 'jpg', 'jpeg']),
@@ -333,13 +335,14 @@ def write_im3(path, data):
     if a.ndim != 3 or a.shape[0] < 1:
         raise ValueError(f'expected one pattern or a stack of them, not an array of shape {a.shape}')
     n, rows, cols = a.shape
-    if max(n, rows, cols) > 32767:
-        raise ValueError(f'too large for a small-header file: {a.shape}')
+    if max(n, rows, cols) > SH_MAX:
+        raise ValueError(f'A small-header file holds up to {SH_MAX} patterns of up to {SH_MAX} '
+                         f'pixels per side, not {n} of {cols} x {rows}')
     base = 1 if a.dtype == np.int16 else 2
     out = a if base == 1 else a.astype(np.float32, copy=False)
     code = base + SH_STACK if n > 1 else base
     with open(os.fspath(path), 'wb') as f:
-        f.write(np.array([cols, rows, n, code], dtype='<i2').tobytes())
+        f.write(np.array([cols, rows, n, code], dtype='<u2').tobytes())
         # straight to the file: no copy of a C-ordered little-endian array
         np.ascontiguousarray(out, dtype=out.dtype.newbyteorder('<')).tofile(f)
 
@@ -400,7 +403,7 @@ def _sh_layout(path):
     size = os.path.getsize(path)
     if size < 8:
         return None
-    w, h, n, t = (int(v) for v in np.fromfile(path, dtype='<i2', count=4))
+    w, h, n, t = (int(v) for v in np.fromfile(path, dtype='<u2', count=4))
     stack = t > SH_STACK
     dtype = SH_TYPES.get(t - SH_STACK if stack else t)
     if dtype is None or w < 1 or h < 1 or (stack and n < 1):

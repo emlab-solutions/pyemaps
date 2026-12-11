@@ -75,6 +75,12 @@ _loaded_scan = None
 # copy of the scan while it is loaded, so a scan in memory takes about twice its size.
 SCAN_MEMORY_SHARE = 0.25
 
+# The most values one emaps call returns, as its output's length is a 32-bit int: larger results
+# come in parts. The scans emaps makes (shiftPatterns, averageNeighbors) come in parts of at most
+# _SCAN_PART_VALUES values, 256 MB of floats.
+_MAX_CALL_VALUES = 2 ** 31 - 1
+_SCAN_PART_VALUES = 2 ** 26
+
 
 def _available_memory():
     """The physical memory available, in bytes, or None if it can't be found."""
@@ -101,17 +107,58 @@ def _available_memory():
         return None
 
 
-def _keep_in_memory(nbytes, in_memory):
-    """Whether a scan of *nbytes*, already in memory, stays there: never with an emaps that
-    can't load it from memory; else *in_memory* if given, else if it takes at most
-    SCAN_MEMORY_SHARE of the memory that would be available without it (or the memory available
-    is unknown). Writing it to a file is what would free it."""
+def _keep_in_memory(nbytes, in_memory, held=True):
+    """Whether a scan of *nbytes* is held in memory: never with an emaps that can't load it from
+    memory; else *in_memory* if given, else if it takes at most SCAN_MEMORY_SHARE of the memory
+    that would be available without it (or the memory available is unknown). *held*: whether
+    it is in memory already, so that the memory it takes would be freed if it went to a
+    file."""
     if not _memory_scans():
         return False
     if in_memory is not None:
         return bool(in_memory)
     avail = _available_memory()
-    return avail is None or nbytes <= SCAN_MEMORY_SHARE * (avail + nbytes)
+    return avail is None or nbytes <= SCAN_MEMORY_SHARE * (avail + (nbytes if held else 0))
+
+
+def _scan_buffer(shape, dtype, in_memory=None):
+    """An empty stack of *shape* and *dtype* for a scan: in memory, or in a memory-mapped
+    temporary file if it would take more than SCAN_MEMORY_SHARE of the memory available (see
+    _keep_in_memory). Needs an emaps that loads scans from memory."""
+    nbytes = int(np.prod(shape, dtype=np.int64)) * np.dtype(dtype).itemsize
+    if _keep_in_memory(nbytes, in_memory, held=False):
+        return np.empty(shape, dtype)
+    import tempfile
+    fd, tmp = tempfile.mkstemp(prefix='pyemaps_', suffix='.raw')
+    os.close(fd)
+    try:
+        return np.memmap(tmp, dtype=dtype, mode='w+', shape=shape)
+    except Exception:
+        _remove_quietly(tmp)
+        raise
+
+
+def _parts(count, per, limit=None):
+    """(first, count) parts of *count* items of *per* values each, at most *limit* values a part
+    (by default _MAX_CALL_VALUES), at least one item each."""
+    step = max(1, (_MAX_CALL_VALUES if limit is None else limit) // max(1, per))
+    return [(f, min(step, count - f)) for f in range(0, count, step)]
+
+
+def _all_pages(call, page, count, per, what):
+    """The values call(page, olen) returns, for *count* patterns of *per* values each, as a
+    (count, per) array: one call (page -1 for all), or with *page* -1 and more values than one
+    call returns, a call for each pattern."""
+    if page >= 0 or count * per <= _MAX_CALL_VALUES:
+        ret, out = call(page, count * per)
+        _check_scan_call(ret, what)
+        return out.reshape(count, per)
+    out = np.empty((count, per), np.float32)
+    for p in range(count):
+        ret, o = call(p, per)
+        _check_scan_call(ret, what)
+        out[p] = o
+    return out
 
 
 def _memory_scans():
@@ -879,7 +926,8 @@ class StackImage():
     :py:meth:`~pyemaps.stackimg.StackImage.from_file`.
 
     Images are 100 to 512 pixels per side (``MIN_IMAGESIZE``, ``MAX_IMAGESIZE``), with 1 to
-    5000 stacks (``MIN_IMAGESTACK``, ``MAX_IMAGESTACK``).
+    ``MAX_IMAGESTACK`` stacks: 1,048,576 (5000 with emaps 2.11 and earlier), as memory allows.
+    See :doc:`/user_guide/stem4d/data` for the memory a scan takes.
     """
     def __init__(self, 
                  imgfn, 
@@ -906,7 +954,8 @@ class StackImage():
         :raise ~pyemaps.errors.XDPImageError: if a parameter is invalid.
         """
         self._key = next(_SCAN_KEYS)            # renewed when the source changes
-        self._stack = None                      # a scan held in memory (see _make_scan)
+        self._stack = None                      # a scan in memory or mapped (_from_stack)
+        self._stack_file = None                 # the mapped scan's temporary file
         self._data = None                       # current image data
         self._npdata = None                     # numpy input image (E_NPY)
         self._source = None                     # file read by from_file
@@ -961,8 +1010,8 @@ class StackImage():
     def dim(self):
         """
         The image dimensions ``(width, height, stacks)``. Width and height are 100 to 512 pixels,
-        and there can be 1 to 5000 stacks. Loading an image replaces them with the loaded image's
-        dimensions.
+        and there can be 1 to ``MAX_IMAGESTACK`` stacks (1,048,576; 5000 with emaps 2.11 and
+        earlier). Loading an image replaces them with the loaded image's dimensions.
         """
         return self._dim
 
@@ -1076,6 +1125,11 @@ class StackImage():
         free = getattr(stem4d, 'freeStem4d', None)
         if callable(free):
             free()
+        # a memory-mapped scan's file: unmapped first, as Windows can't remove a mapped file
+        path = getattr(self, '_stack_file', None)
+        if path:
+            self._stack = None
+            _remove_quietly(path)
 
     @classmethod
     def from_file(cls, path, binning=1, scan_roi=None, scan_shape=None, reader=None,
@@ -1090,15 +1144,17 @@ class StackImage():
 
         A single pattern is analysed as a numpy image (``E_NPY``). A stack, such as a 4D-STEM
         scan, is held in memory, or, if it would take more than a quarter of the memory
-        available, copied to a temporary small-header file, removed when the image is deleted
-        (*in_memory* decides instead, if given);
+        available, copied to a temporary file, removed when the image is deleted (*in_memory*
+        decides instead, if given);
         :py:attr:`~pyemaps.stackimg.StackImage.scan_shape` keeps the scan's shape, so
         :py:meth:`~pyemaps.stackimg.StackImage.generateBDF` and
         :py:meth:`~pyemaps.stackimg.StackImage.generateMaskedImage` know the scan width.
 
-        The 4D-STEM features take patterns of 100 to 512 pixels per side and up to 5000
-        patterns. Larger patterns need *binning*, and larger scans a *scan_roi*; pyEMAPS doesn't
-        reduce them for you.
+        The 4D-STEM features take patterns of 100 to 512 pixels per side and up to
+        ``MAX_IMAGESTACK`` patterns: 1,048,576 (5000 with emaps 2.11 and earlier), as memory
+        allows. The file's patterns, or the part *scan_roi* picks, are read into memory first.
+        Larger patterns need *binning*, and larger scans a *scan_roi*; pyEMAPS doesn't reduce
+        them for you. See :doc:`/user_guide/stem4d/data` for the memory a scan takes.
 
         :param path: the file.
         :type path: str or os.PathLike
@@ -1164,8 +1220,8 @@ class StackImage():
         :py:meth:`generateBDF` on cepstra makes Cepstral STEM images.
 
         The stack is copied: held in memory or, if it would take more than a quarter of the
-        memory available, in a temporary small-header file, removed when the image is deleted,
-        as :py:meth:`from_file` does. Changing *data* afterwards doesn't change the image.
+        memory available, in a temporary file, removed when the image is deleted, as
+        :py:meth:`from_file` does. Changing *data* afterwards doesn't change the image.
 
         :param data: the patterns, ``(patterns, rows, columns)``, or a 4D scan
             ``(scan rows, scan columns, rows, columns)``. 16-bit integers are kept as such;
@@ -1180,7 +1236,7 @@ class StackImage():
         :type in_memory: bool, optional
         :return: the image, ready for the analysis methods.
         :rtype: StackImage
-        :raise ValueError: if *data* isn't a stack of 2 to 5000 patterns of 100 to 512 pixels
+        :raise ValueError: if *data* isn't a stack of 2 to ``MAX_IMAGESTACK`` patterns of 100 to 512 pixels
             per side, or holds values that aren't finite, or *scan_shape* doesn't fit it.
         """
         a = np.asarray(data)
@@ -1215,14 +1271,19 @@ class StackImage():
     def _make_scan(cls, a, scan_shape, in_memory=None):
         """
         A scan of the C-ordered int16 or float32 stack *a*, which it takes over (the caller
-        mustn't change it): held in memory, or in a temporary small-header file removed when
-        the image is deleted. See :py:meth:`from_array`.
+        mustn't change it): held in memory, or in a temporary file removed when the image is
+        deleted, memory-mapped (or, with an emaps that can't load a scan from memory, a
+        small-header file). See :py:meth:`from_array`.
         """
         if _keep_in_memory(a.nbytes, in_memory):
-            si = cls(None, nformat=E_NPY)
-            si._nformat = E_SH
-            si._stack = a
-            si._dim = (a.shape[2], a.shape[1], a.shape[0])
+            return cls._from_stack(a, scan_shape)
+        if _memory_scans():
+            # a memory-mapped temporary file, of any size, which emaps loads as it loads a scan
+            # in memory
+            buf = _scan_buffer(a.shape, a.dtype, in_memory=False)
+            buf[:] = a
+            buf.flush()
+            return cls._from_stack(buf, scan_shape)
         else:
             import tempfile
             import weakref
@@ -1236,6 +1297,23 @@ class StackImage():
                 raise
             si = cls(tmp)
             weakref.finalize(si, _remove_quietly, tmp)
+        si._scan_shape = scan_shape
+        return si
+
+    @classmethod
+    def _from_stack(cls, a, scan_shape):
+        """A scan of the C-ordered int16 or float32 stack *a*, in memory or a memory-mapped
+        temporary file from _scan_buffer, which it takes over: the file is removed when the
+        image is deleted."""
+        si = cls(None, nformat=E_NPY)
+        si._nformat = E_SH
+        si._stack = a
+        si._dim = (a.shape[2], a.shape[1], a.shape[0])
+        if isinstance(a, np.memmap):
+            import weakref
+            si._stack_file = a.filename
+            # if __del__ doesn't run first (at exit), when the image goes
+            weakref.finalize(si, _remove_quietly, a.filename)
         si._scan_shape = scan_shape
         return si
 
@@ -2560,9 +2638,9 @@ class StackImage():
             raise ValueError(f'pattern must be 0 to {npat - 1}, not {pattern}')
         page = -1 if pattern is None else int(pattern)
         count = npat if pattern is None else 1
-        ret, out = stem4d.stackPolarTransform(ccol, crow, float(dtheta), page, count * nr * nt)
-        _check_scan_call(ret, 'The polar transform')
-        out = out.reshape(count, nr, nt)
+        out = _all_pages(lambda pg, olen: stem4d.stackPolarTransform(ccol, crow, float(dtheta),
+                                                                     pg, olen),
+                         page, count, nr * nt, 'The polar transform').reshape(count, nr, nt)
         return out if pattern is None else out[0]
 
     def cepstrum(self, kind='power', reference=None, size=256, fft_size=1024, blur=None,
@@ -2649,10 +2727,10 @@ class StackImage():
             ref = np.zeros(1, dtype=np.float32)
         page = -1 if pattern is None else int(pattern)
         count = npat if pattern is None else 1
-        ret, out = stem4d.stackCepstrum(kinds[kind], ref, fft_size, size, float(blur),
-                                        float(floor), page, count * size * size)
-        _check_scan_call(ret, 'The cepstrum')
-        out = out.reshape(count, size, size)
+        out = _all_pages(lambda pg, olen: stem4d.stackCepstrum(kinds[kind], ref, fft_size, size,
+                                                               float(blur), float(floor), pg,
+                                                               olen),
+                         page, count, size * size, 'The cepstrum').reshape(count, size, size)
         return out if pattern is None else out[0]
 
 
@@ -2824,10 +2902,15 @@ class StackImage():
         big = 4 * max(shape)
         if np.any(np.isinf(s)) or np.any(np.abs(s[np.isfinite(s)]) > big):
             raise ValueError(f'The shifts must be at most {big} pixels')
-        ret, out = stem4d.stackShiftPatterns(np.ascontiguousarray(s, dtype=np.float32).ravel(),
-                                             int(bool(subpixel)), npat * shape[0] * shape[1])
-        _check_scan_call(ret, 'Shifting the patterns')
-        return StackImage._make_scan(out.reshape(npat, *shape), self._known_scan_shape(npat))
+        s = np.ascontiguousarray(s, dtype=np.float32).ravel()
+        npix = shape[0] * shape[1]
+        out = _scan_buffer((npat, *shape), np.float32)
+        for first, count in _parts(npat, npix, _SCAN_PART_VALUES):
+            ret, part = stem4d.stackShiftPatterns(s, int(bool(subpixel)), first, count,
+                                                  count * npix)
+            _check_scan_call(ret, 'Shifting the patterns')
+            out[first:first + count] = part.reshape(count, *shape)
+        return StackImage._from_stack(out, self._known_scan_shape(npat))
 
     def centerPatterns(self, center, radius, threshold=None, fraction=0.5, rmax=None,
                        subpixel=True):
@@ -2899,9 +2982,14 @@ class StackImage():
         npat, scan_shape, shape = self._scan_for('averageNeighbors', scan_shape)
         if scan_shape[0] == 1 and self._known_scan_shape(npat) is None:
             raise ValueError("averageNeighbors needs the scan's shape: pass scan_shape")
-        ret, out = stem4d.stackNeighborAverage(scan_shape[1], size, npat * shape[0] * shape[1])
-        _check_scan_call(ret, 'Averaging the neighbors')
-        return StackImage._make_scan(out.reshape(npat, *shape), scan_shape)
+        npix = shape[0] * shape[1]
+        out = _scan_buffer((npat, *shape), np.float32)
+        for first, count in _parts(npat, npix, _SCAN_PART_VALUES):
+            ret, part = stem4d.stackNeighborAverage(scan_shape[1], size, first, count,
+                                                    count * npix)
+            _check_scan_call(ret, 'Averaging the neighbors')
+            out[first:first + count] = part.reshape(count, *shape)
+        return StackImage._from_stack(out, scan_shape)
 
     def _fluctuation(self, what, center, rmin, nk, width, angle, band, mask, page, count,
                      shape):
@@ -3413,7 +3501,8 @@ class StackImage():
         With *poisson*, each value is first divided by the square root of its pattern's mean
         and its pixel's mean, which evens out counting noise, so that the components follow the
         structure rather than the brightest pixels (M. R. Keenan and P. G. Kotula, Surface and
-        Interface Analysis 36 (2004) 203-212). Pixels whose mean is 0 are then left out.
+        Interface Analysis 36 (2004) 203-212). Pixels whose mean is 0 or less, which can't
+        be scaled, are then left out.
 
         :param n_components: how many components to return, 1 to 256, fewer than the patterns.
         :type n_components: int, optional

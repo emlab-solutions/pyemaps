@@ -7,6 +7,11 @@ central beam to a disk grows when the lattice spacing along it shrinks, and turn
 lattice. Measuring *g* at every scan point maps strain and rotation. These features require
 :ref:`License Activation`.
 
+.. seealso::
+
+   Step 6 of the notebook :doc:`stem4d_analysis2.ipynb <../../notebooks/stem4d_analysis2>` maps
+   strain and rotation on the scan the *strain_map.py* sample makes, step by step.
+
 Finding the disks
 -----------------
 

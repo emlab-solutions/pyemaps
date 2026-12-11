@@ -9,6 +9,18 @@ first few components hold most of the structure and the rest mostly noise, so pa
 from the first few keep the structure and leave much of the noise out. This feature requires
 :ref:`License Activation`.
 
+.. seealso::
+
+   The notebook :doc:`stem4d_analysis2.ipynb <../../notebooks/stem4d_analysis2>` takes a real
+   scan through neighbor averages and PCA, and compares the two ways of cutting noise, then maps
+   strain and symmetry, step by step, shown here with its plots and output. Its Steps 4 and 5
+   are PCA.
+
+.. toctree::
+   :hidden:
+
+   ../../notebooks/stem4d_analysis2
+
 The analysis
 ------------
 
@@ -50,8 +62,9 @@ central beam to the background, and the covariance follows the brightest pixels.
 pixel's mean, which evens out counting noise, so that the components follow the structure rather
 than the brightness (M. R. Keenan and P. G. Kotula, "Accounting for Poisson noise in the
 multivariate analysis of ToF-SIMS spectrum images", Surface and Interface Analysis 36 (2004)
-203-212). Pixels that are 0 in every pattern are then left out. The components and the mean are
-in the scaled values; ``reconstruct`` undoes the scaling.
+203-212). Pixels whose mean is 0 or less, which can't be scaled, are then left out; a detector's
+dark subtraction can leave many. The components and the mean are in the scaled values;
+``reconstruct`` undoes the scaling.
 
 A mask chooses the pixels used, for example leaving out a saturated central beam, the detector's
 dead pixels or a beam stop. The components and the mean are NaN at the pixels left out.

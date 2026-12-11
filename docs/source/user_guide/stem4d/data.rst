@@ -40,7 +40,8 @@ file, it recorded the scan's shape, and pyEMAPS uses it. Otherwise, as for Image
 it with *scan_shape*, or give the scan width to the imaging methods (*scol*, *scancol*). For
 the imaging methods, see :doc:`imaging`.
 
-The 4D-STEM features take patterns of 100 to 512 pixels per side and up to 5000 patterns.
+The 4D-STEM features take patterns of 100 to 512 pixels per side and up to 1,048,576 patterns
+(a 1024 x 1024 scan), as memory allows. emaps 2.11 and earlier take up to 5000 patterns.
 pyEMAPS doesn't shrink larger data for you; it says what to ask for:
 
 - *binning* averages square blocks of pixels: ``binning=2`` turns 1024 x 1024 patterns into
@@ -54,10 +55,28 @@ pyEMAPS doesn't shrink larger data for you; it says what to ask for:
    scan = StackImage.from_file('big_scan.tif', scan_shape=(256, 256), binning=2,
                                scan_roi=(0, 0, 64, 64))
 
+**The memory a scan takes.** A scan's patterns are kept as 16-bit integers if the file holds
+them, otherwise as 32-bit floats: a 512 x 512 pattern takes 0.5 or 1 MB, a 128 x 128 one 32
+or 64 kB. Three things need room for them:
+
+- the reader, which reads the file's patterns, or the part *scan_roi* picks, into memory, then
+  converts them to 32-bit floats unless they are 16-bit integers;
+- pyEMAPS' copy, in memory, or in a temporary file if it would take more than a quarter of the
+  memory available (*in_memory* decides instead, if given);
+- emaps' own copy, which it keeps in memory while it analyses the scan.
+
+So a scan needs about twice its size in free memory, and more while it is read: a 64 x 64
+scan of 256 x 256 patterns, 1.1 GB in floats, needs about 2.2 GB; a 256 x 256 scan of them,
+17 GB, needs about 34 GB, or half that as 16-bit integers. The new scans
+:py:meth:`shiftPatterns <pyemaps.stackimg.StackImage.shiftPatterns>`,
+:py:meth:`centerPatterns <pyemaps.stackimg.StackImage.centerPatterns>` and
+:py:meth:`averageNeighbors <pyemaps.stackimg.StackImage.averageNeighbors>` return are 32-bit
+floats, held the same way. A scan too large for the memory needs *scan_roi* or *binning*.
+
 To keep a converted copy, for repeated use or as a mask for
 :py:meth:`generateMaskedImage <pyemaps.stackimg.StackImage.generateMaskedImage>`,
 :py:meth:`convertImage <pyemaps.stackimg.StackImage.convertImage>` with ``nformat=E_FILE``
-writes pyEMAPS' ``.im3`` format.
+writes pyEMAPS' ``.im3`` format, which holds up to 65,535 patterns.
 
 Reading needs no license. :py:func:`pyemaps.read_image <pyemaps.expimage.read_image>` returns
 the patterns as numpy arrays, with the scan shape and the file's metadata, to look at or to use

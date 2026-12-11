@@ -12,7 +12,9 @@ average each pattern with its neighbors in the scan, for less noise. These featu
 
    The notebook :doc:`stem4d_analysis.ipynb <../../notebooks/stem4d_analysis>` takes a real scan from centering
    through ring fits, fluctuation electron microscopy and Cepstral STEM, step by step, shown here
-   with its plots and output. Its Step 3 centers the scan as below.
+   with its plots and output. Its Step 3 centers the scan as below. Step 3 of
+   :doc:`stem4d_analysis2.ipynb <../../notebooks/stem4d_analysis2>` averages neighbors, and
+   measures how much noise that removes.
 
 .. toctree::
    :hidden:
