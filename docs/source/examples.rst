@@ -184,6 +184,15 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
          Guide: :doc:`user_guide/stem4d/strain`.
 
+      .. grid-item-card:: stem4d/symmetry_map.py :bdg-info:`Free trial`
+         :img-top: _static/images/cards/symmetry_map.png
+         :img-alt: Symmetry maps of a simulated scan of a bent silicon crystal
+
+         Maps of the 4-fold and mirror symmetry of convergent-beam patterns across a bent
+         crystal, simulated by pyEMAPS. Nothing to download.
+
+         Guide: :doc:`user_guide/stem4d/symmetry`.
+
 More samples
 ------------
 

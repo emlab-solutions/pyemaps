@@ -229,6 +229,6 @@ if PKG_TYPE != TYPE_FREE:
         from emaps.stem4d import send, ediom
         try:
             from .stackimg import (StackImage, polar_transform, fit_rings, radial_profile,
-                                   RingFit)
+                                   RingFit, pattern_symmetry, symmetry_center)
         except ImportError as e:
             print(f'Error importing image module: {e}. The 4D STEM module not available')

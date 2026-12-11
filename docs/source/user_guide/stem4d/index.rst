@@ -78,6 +78,13 @@ data files needs no license.
       Fit a pattern's rings to find their center and the lenses' elliptical distortion, and
       radial profiles corrected for it.
 
+   .. grid-item-card:: Pattern symmetry
+      :link: symmetry
+      :link-type: doc
+
+      Score each pattern's rotation and mirror symmetry, map it across a scan of
+      convergent-beam patterns, and find the center about which a pattern is most symmetric.
+
    .. grid-item-card:: Average patterns and polar transforms
       :link: averages
       :link-type: doc
@@ -104,5 +111,6 @@ data files needs no license.
    fem
    strain
    rings
+   symmetry
    averages
    data

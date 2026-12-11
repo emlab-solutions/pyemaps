@@ -2,7 +2,7 @@ Images (4D-STEM)
 ================
 
 .. automodule:: pyemaps.stackimg
-   :members: StackImage, polar_transform, fit_rings, radial_profile, RingFit
+   :members: StackImage, polar_transform, fit_rings, radial_profile, RingFit, pattern_symmetry, symmetry_center
    :undoc-members:
    :show-inheritance:
 

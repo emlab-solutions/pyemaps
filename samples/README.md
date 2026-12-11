@@ -62,6 +62,8 @@ of the pyEMAPS documentation.
   map of its strongest ring, and the detector pixels that make the map's contrast (*licensed*).
 - `strain_map.py`: strain and rotation maps from the diffracted disks of a synthetic nanobeam
   scan, compared with the true ones (*licensed*).
+- `symmetry_map.py`: maps of the 4-fold and mirror symmetry of Silicon [001] CBED patterns,
+  simulated by the Bloch-wave method, across a bent crystal (*licensed*).
 - `convert_image.py`: converting a raw image into pyEMAPS' small-header image format
   (*licensed*).
 - `dm_diff.py`: pyEMAPS diffraction in DigitalMicrograph; run it inside DigitalMicrograph.
