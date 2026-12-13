@@ -1453,6 +1453,13 @@ class StackImage():
         the last :py:meth:`~pyemaps.stackimg.StackImage.indexImage` call, with its diffraction
         peaks marked. Use it to check the match. See the sample ``al_ediom.py``.
 
+        Call it while the :py:class:`~pyemaps.stackimg.StackImage` that ran
+        :py:meth:`~pyemaps.stackimg.StackImage.indexImage` still exists, such as ``image`` in
+        ``image = StackImage(path)``: a deleted StackImage frees the indexing results, and this
+        method then prints "Failed to get selected database image" and returns -1. So
+        ``StackImage(path).indexImage(...)`` on one line, with no variable, leaves nothing to
+        display.
+
         :return: -1 if the pattern can't be retrieved or displayed.
         """
         nr, nc = MAX_IMAGESIZE, MAX_IMAGESIZE
