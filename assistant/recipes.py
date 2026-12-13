@@ -1,0 +1,310 @@
+# This file is part of pyEMAPS.
+# Copyright (C) 2021-2026 EMLab Solutions, Inc.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Additional permission under GPLv3 Section 7:
+# See license-exception.txt for the exception permitting
+# combination with the separately licensed backend, emaps.
+
+'''
+How-to recipes for pyEMAPS' 4D-STEM features: the steps and the code the assistant gives for a
+"how do I ..." question, with list_4dstem_features' list of what pyEMAPS can do.
+
+The code follows pyEMAPS' own samples (pyemaps/samples/stem4d, copied by ``pyemaps -cp
+samples``), so the model never writes pyEMAPS calls from memory. ``$names`` in the code are
+filled in by :py:func:`render`: the values of a scan the user named (its file, scan shape and
+beam), or generic ones with a comment saying what to change. test/run_assistant.py runs every
+recipe on a sample scan.
+'''
+import re
+from string import Template
+
+# what each feature is; 'runs' names the assistant's tool that does it, if any
+FEATURES = {
+    'open_scan': dict(
+        title='Read a 4D-STEM scan from a file',
+        what='TIFF stacks, Gatan DigitalMicrograph (.dm3, .dm4), MRC, Quantum Detectors Merlin '
+             '(.mib), EMD (Velox or Berkeley, with pip install "pyemaps[emd]"), PNG, BMP, JPEG, '
+             "NumPy (.npy) and pyEMAPS' own .im3; patterns of 100 to 512 pixels a side",
+        runs='open_scan', sample='convert_image.py'),
+    'beam_center': dict(
+        title='Find the central beam and how far it moves (the descan)',
+        what='the central beam position in every pattern', runs='beam_center',
+        sample='centering.py'),
+    'center_patterns': dict(
+        title='Center the patterns (undo the descan)',
+        what='shifts every pattern so the central beam is in the same place, by a plane fitted '
+             'to its position across the scan', runs=None, sample='centering.py'),
+    'average_neighbors': dict(
+        title='Average each pattern with its neighbors',
+        what='less noise, from the 3 x 3 (or larger) block of scan positions around each one',
+        runs=None, sample='centering.py'),
+    'virtual_image': dict(
+        title='Virtual detector images: bright field, dark field, annular dark field',
+        what='one pixel per scan position, from a disk or ring detector', runs='virtual_image',
+        sample='adf.py'),
+    'masked_image': dict(
+        title='Virtual images with a detector of any shape (a mask)',
+        what='a detector drawn as a mask image the size of a pattern', runs=None,
+        sample='adf.py'),
+    'ring_fit': dict(
+        title='Ring radii, ring fit and distortion-corrected radial profiles',
+        what="fits the rings' center, radii and ellipticity, then corrects every pattern's "
+             'radial profile for the lenses\' distortion', runs='ring_radii (radii only)',
+        sample='ring_fit.py'),
+    'fem': dict(
+        title='Fluctuation electron microscopy (FEM)',
+        what='the variance spectrum V(k) of the rings, and a map of the variance in one ring',
+        runs='fem_spectrum (the spectrum)', sample='fem.py'),
+    'pca': dict(
+        title='Principal component analysis (PCA)',
+        what='the components, their share of the variance, score maps, and denoised patterns',
+        runs='pca (the shares)', sample='pca_map.py'),
+    'cepstral_stem': dict(
+        title='Cepstral STEM',
+        what='cepstra of the patterns and virtual images of them, which show lattice distortions',
+        runs=None, sample='cepstral_stem.py'),
+    'strain_map': dict(
+        title='Strain and rotation maps from diffracted disks',
+        what="the g vector from the central beam to a disk in every pattern, and the lattice's "
+             'strain and rotation from it', runs=None, sample='strain_map.py'),
+    'symmetry_map': dict(
+        title='Symmetry maps of convergent-beam (CBED) patterns',
+        what='how far each pattern keeps a rotation or mirror symmetry, which maps tilt and bending',
+        runs=None, sample='symmetry_map.py'),
+    'pixel_correlation': dict(
+        title='Pixel correlation: where an image\'s contrast comes from',
+        what='correlates an image of the scan with every detector pixel', runs=None,
+        sample='fem.py'),
+    'database': dict(
+        title='Generate a diffraction pattern database for a crystal',
+        what='the patterns that indexing and orientation and phase maps search', runs=None,
+        sample='al_dpgen.py'),
+    'index_pattern': dict(
+        title='Index one diffraction pattern',
+        what='the zone axis and orientation of a spot pattern, against a database',
+        runs='orientation_map (on one pattern)', sample='al_ediom.py'),
+    'orientation_map': dict(
+        title='Orientation maps',
+        what='indexes every spot pattern of a scan and maps the crystal orientation',
+        runs='orientation_map', sample='al_orientmap.py'),
+    'phase_map': dict(
+        title='Phase maps',
+        what='which of several crystals each pattern matches best, with a confidence',
+        runs=None, sample='al_cu_phasemap.py'),
+}
+
+GENERIC = {
+    'path_code': "path = r'C:\\data\\my_scan.mib'     # your scan's file",
+    'pattern_code': "path = r'C:\\data\\my_pattern.tif'  # your pattern's file",
+    'shape': '(64, 64)                 # scan rows and columns, if the file doesn\'t record them',
+    'beam': '(256.0, 256.0)           # roughly where the central beam is: (column, row), pixels',
+    'search': '25', 'rmax': '10', 'radius': '8', 'adf_in': '50', 'adf_out': '200',
+    'past': '30', 'fem_rmax': '200', 'excl': '20',
+    'rings': '[(64, 8), (113, 7)]   # each ring: its radius and a window either side, pixels',
+}
+
+OPEN = ('$path_code\nSCAN_SHAPE = $shape\n'
+        'scan = StackImage.from_file(path, scan_shape=SCAN_SHAPE)')
+OPEN_ONE = '$pattern_code\nscan = StackImage.from_file(path)'
+FIND_BEAM = ('BEAM = $beam\n'
+             'centers = scan.findBeamCenters(BEAM, $search, rmax=$rmax)   # (patterns, 2): column, '
+             'row; search $search px around BEAM, centroid within $rmax px')
+PLANE = ('rows, cols = np.mgrid[0:SCAN_SHAPE[0], 0:SCAN_SHAPE[1]]\n'
+         'a = np.column_stack([np.ones(rows.size), cols.ravel(), rows.ravel()])\n'
+         'found = ~np.isnan(centers[:, 0])\n'
+         'plane = a @ np.linalg.lstsq(a[found], centers[found], rcond=None)[0]\n'
+         'target = plane.mean(axis=0)                     # where every beam goes\n'
+         'centered = scan.shiftPatterns(target - plane)\n'
+         'center = (float(target[0]), float(target[1]))')
+ONE_PATTERN = ('def one_pattern(scan, p):\n'
+               '    labels = np.full(SCAN_SHAPE[0] * SCAN_SHAPE[1], -1)\n'
+               '    labels[p] = 0\n'
+               '    return scan.averageByLabel(labels)[0][0]')
+DATABASE = ("cr = Crystal.from_builtin('Aluminium')     # or Crystal.from_cif(r'C:\\data\\my_crystal.cif')\n"
+            'ret, db = cr.generateDPDB(emc=EMC(zone=(0, 0, 1)), xa=(2, 0, 0), res=200)\n'
+            'print(db)                                   # the database file')
+# indexing settings: the camera constant (pixels per 1/Å), spot width and pattern center are
+# the user's; these are the al_orientmap.py sample's
+INDEX = "cc=29.0, sigma=3.0, img_center=(99.5, 99.5), rmin=10, search_box=10.0"
+
+S_OPEN = 'Open the scan; give its shape if the file doesn\'t record it.'
+S_BEAM = ('Find the central beam in every pattern: a point near it, a search radius, and the '
+          'radius to centroid within.')
+S_PLANE = ('Undo the descan: fit a plane to the beam positions across the scan and shift every '
+           'pattern so the beam is in the same place.')
+
+STEPS = {
+    'open_scan': [
+        (S_OPEN, OPEN),
+        ('Look at its size and its average pattern.',
+         'avg = scan.averagePattern()\nprint(scan.scan_shape, scan.dim, avg.mean(), avg.max())'),
+        ('Patterns larger than 512 pixels need binning (blocks of pixels averaged); for a very '
+         'large scan, read part of it.',
+         'scan = StackImage.from_file(path, scan_shape=SCAN_SHAPE, binning=2)\n'
+         'part = StackImage.from_file(path, scan_shape=SCAN_SHAPE, scan_roi=(0, 0, 10, 10))   '
+         '# rows 0-9, columns 0-9')],
+    'beam_center': [
+        (S_OPEN, OPEN), (S_BEAM, FIND_BEAM),
+        ('See how far it moves across the scan (the descan).',
+         "print('mean', np.nanmean(centers, axis=0))\n"
+         "print('from', np.nanmin(centers, axis=0), 'to', np.nanmax(centers, axis=0))")],
+    'center_patterns': [
+        (S_OPEN, OPEN), (S_BEAM, FIND_BEAM), (S_PLANE, PLANE)],
+    'average_neighbors': [
+        (S_OPEN, OPEN),
+        ('Average each pattern with its 3 x 3 neighbors (center the patterns first if the beam '
+         'moves).', 'smoothed = scan.averageNeighbors(3)'),
+        ('Compare one pattern before and after.',
+         ONE_PATTERN + '\nbefore = one_pattern(scan, 0)\nafter = one_pattern(smoothed, 0)')],
+    'virtual_image': [
+        (S_OPEN, OPEN), (S_BEAM, FIND_BEAM),
+        ('Bright field: a disk detector inside the central beam.',
+         'center = tuple(float(v) for v in np.nanmean(centers, axis=0))\n'
+         'ret, bf = scan.generateBDF(center=center, rads=(0, $radius), scol=SCAN_SHAPE[1], '
+         "bShow=True, title='Bright field')"),
+        ('Annular dark field: a ring detector outside the central beam.',
+         'ret, adf = scan.generateBDF(center=center, rads=($adf_in, $adf_out), '
+         "scol=SCAN_SHAPE[1], bShow=True, title='Annular dark field')"),
+        ('The images come back with one value per scan position; shape them as the scan.',
+         'bf = np.asarray(bf, float).reshape(SCAN_SHAPE)\n'
+         'adf = np.asarray(adf, float).reshape(SCAN_SHAPE)')],
+    'masked_image': [
+        (S_OPEN, OPEN),
+        ('Draw the detector as a mask the size of a pattern, 1 where it collects, and save it '
+         'as .im3.',
+         'rows, cols = scan.averagePattern().shape\nyy, xx = np.indices((rows, cols))\n'
+         'mask = (np.hypot(xx - cols / 2, yy - rows / 2 - 60) < 20).astype(np.float32)   '
+         '# a disk 60 px below the middle\nwrite_im3('"'mask.im3'"', mask)'),
+        ('Make the image.',
+         "ret, image = scan.generateMaskedImage('mask.im3', SCAN_SHAPE[1], bShow=True)")],
+    'ring_fit': [
+        (S_OPEN, OPEN), (S_BEAM, FIND_BEAM), (S_PLANE, PLANE),
+        ("Fit the rings: give each ring's approximate radius and a window either side "
+         "(read them off the average pattern's radial profile).",
+         'RINGS = $rings\nfit = centered.fitRings(center, RINGS)\nprint(fit)'),
+        ('Radial profiles corrected for the distortion: of the average pattern, and of every '
+         'pattern.',
+         'radii, profile = radial_profile(centered.averagePattern(), fit=fit)\n'
+         'radii, profiles = centered.radialProfiles(fit=fit)   # (patterns, radii)')],
+    'fem': [
+        (S_OPEN, OPEN), (S_BEAM, FIND_BEAM), (S_PLANE, PLANE),
+        ('The fluctuation spectrum: the normalized variance of the intensity in rings, V(k).',
+         'radii, variance, mean = centered.fluctuationSpectrum(center, width=2, rmin=10, '
+         'rmax=$fem_rmax, band=3.0)\n'
+         'past = radii >= $past                           # beyond the central beam\n'
+         'peak = int(radii[past][np.nanargmax(variance[past])])\n'
+         "print('the variance peaks at', peak, 'px')"),
+        ('Map the variance in that ring across the scan: where the order is.',
+         'vmap = centered.fluctuationImage(center, peak, peak + 8, band=3.0)')],
+    'pca': [
+        (S_OPEN, OPEN), (S_BEAM, FIND_BEAM),
+        ('Leave out the central beam with a mask (True where pixels are used).',
+         'c = np.nanmean(centers, axis=0)\nyy, xx = np.indices(scan.averagePattern().shape)\n'
+         'mask = np.hypot(xx - c[0], yy - c[1]) > $excl'),
+        ('Find the components, with the values scaled for counting noise.',
+         'result = scan.pca(8, mask=mask, poisson=True)\nprint(result)\n'
+         "print('the first 8 explain', 100 * result.explained.sum(), '%')"),
+        ('Score maps show where each component is; rebuilding patterns from the first few '
+         'leaves much of the noise out.',
+         'scores = result.scores[0]                       # component 1 across the scan\n'
+         'rebuilt = result.reconstruct(8, patterns=0)     # pattern 0 from 8 components')],
+    'cepstral_stem': [
+        (S_OPEN, OPEN),
+        ("Take every pattern's differential cepstrum, against the scan's average pattern.",
+         "differential = scan.cepstrum('differential', size=256)   # (patterns, 256, 256), "
+         'origin at (128, 128)'),
+        ('Treat the cepstra as a scan and put a ring detector on them: a Cepstral ADF image.',
+         'cepstra = StackImage.from_array(differential, scan_shape=SCAN_SHAPE)\n'
+         'ret, adf = cepstra.generateBDF(center=(128, 128), rads=(10.0, 40.0))\n'
+         'adf = np.asarray(adf, float).reshape(SCAN_SHAPE)')],
+    'strain_map': [
+        (S_OPEN, OPEN),
+        ('Give two boxes, (column, row) and half side in pixels: one around the central beam, '
+         'one around a diffracted disk.',
+         'ORIGIN = ((128.0, 128.0), 17)   # the central beam\n'
+         'DISK = ((188.0, 103.0), 17)     # a diffracted disk'),
+        ('Map g, the vector from the beam to the disk, in every pattern.',
+         'g, length, angle = scan.gVectorMaps(DISK, ORIGIN)'),
+        ('Strain and rotation against a region taken as unstrained, here the top-left 3 x 3 '
+         'positions.',
+         'ref = (slice(0, 3), slice(0, 3))\nstrain = np.nanmean(length[ref]) / length - 1\n'
+         'rotation = angle - np.nanmean(angle[ref])        # degrees')],
+    'symmetry_map': [
+        (S_OPEN, OPEN),
+        ("Find the center of the average pattern's symmetry, from a guess at the middle.",
+         'avg = scan.averagePattern()\nrows, cols = avg.shape\n'
+         'cc, cr, score = symmetry_center(avg, ((cols - 1) / 2, (rows - 1) / 2), [4])   '
+         "# 4: the zone axis' 4-fold rotation"),
+        ("Score each pattern's symmetry, 1 for exact: here the 4-fold rotation and the mirrors "
+         'across the row and the column.',
+         "maps = scan.symmetryMaps((cc, cr), [4, 'm0', 'm90'])")],
+    'pixel_correlation': [
+        (S_OPEN, OPEN), (S_BEAM, FIND_BEAM),
+        ('Make an image of the scan, such as an annular dark field image.',
+         'center = tuple(float(v) for v in np.nanmean(centers, axis=0))\n'
+         'ret, adf = scan.generateBDF(center=center, rads=($adf_in, $adf_out), '
+         'scol=SCAN_SHAPE[1])\nadf = np.asarray(adf, float).reshape(SCAN_SHAPE)'),
+        ("Correlate it with every detector pixel across the scan: high where the image's "
+         'contrast comes from.', 'cmap = scan.pixelCorrelation(adf)')],
+    'database': [
+        ('Generate the database for a crystal around a zone axis; a CIF file works too.',
+         DATABASE)],
+    'index_pattern': [
+        ('Generate a diffraction pattern database for the crystal.', DATABASE),
+        ('Open the pattern.', OPEN_ONE),
+        ('Index it: give the camera constant (pixels per 1/Å), the spots\' width (sigma) and '
+         'the pattern center, in pixels.',
+         'scan.indexImage(db, cc=29.0, sigma=3.0, img_center=(99.923, 99.919), rmin=10, '
+         'search_box=10.0, scaling_option=(1, 2), filter_threshold=0.0, peak_threshold=0.8)\n'
+         'StackImage.showMatchedDBDP()                    # the best-matching database pattern')],
+    'orientation_map': [
+        ('Generate a diffraction pattern database for the crystal.', DATABASE),
+        (S_OPEN, OPEN),
+        ('Index every pattern and map the orientation: give the camera constant (pixels per '
+         '1/Å), the spots\' width (sigma) and the pattern center.',
+         f'm = scan.mapOrientation(db, {INDEX}, peak_threshold=0.6, min_snr=3.0, '
+         'scan_shape=SCAN_SHAPE)\nprint(m)\n'
+         'print(m.beam_indices()[m.reliable()])          # zone axes of the reliable patterns')],
+    'phase_map': [
+        ('Generate a database for each phase.',
+         'databases = {}\n'
+         "for name in ('Aluminium', 'Copper_FCC'):\n"
+         '    ret, databases[name] = Crystal.from_builtin(name).generateDPDB(\n'
+         '        emc=EMC(zone=(0, 0, 1)), xa=(2, 0, 0), res=200)'),
+        (S_OPEN, OPEN),
+        ('Map the phases: each pattern gets the phase whose database matches it best, with a '
+         'confidence.',
+         f'pm = scan.mapPhases(databases, {INDEX}, scan_shape=SCAN_SHAPE)\nprint(pm)')],
+}
+
+NAMES = ['EMC', 'Crystal', 'StackImage', 'radial_profile', 'symmetry_center', 'write_im3']
+
+
+def imports(code):
+    """The import lines the code needs."""
+    lines = []
+    if 'importlib' in code:
+        lines.append('import importlib.util')
+    if re.search(r'\bos\.', code):
+        lines.append('import os')
+    if lines:
+        lines.append('')
+    lines.append('import numpy as np')
+    if re.search(r'\bpyemaps\.', code):
+        lines.append('import pyemaps')
+    used = [n for n in NAMES if re.search(rf'\b{n}\b', code)]
+    if used:
+        lines.append('from pyemaps import ' + ', '.join(used))
+    if 'sample_data(' in code:
+        lines.append('from pyemaps.fileutils import sample_data')
+    return '\n'.join(lines)
+
+
+def render(topic, values=None):
+    """The recipe's steps, [(text, code)], and its imports, with a scan's values (a dict with
+    GENERIC's keys: path_code and pattern_code are code that sets `path`) or the generic ones."""
+    v = dict(GENERIC, **(values or {}))
+    steps = [(text, Template(code).substitute(v)) for text, code in STEPS[topic]]
+    return steps, imports('\n'.join(c for _, c in steps))
