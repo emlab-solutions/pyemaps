@@ -280,10 +280,9 @@ def _banner_lines(stem4d):
                   'steps and the pyEMAPS code for every 4D-STEM feature.']
     lines += ['',
               'pyEMAPS does every calculation, listed as it runs; the model chooses them and',
-              "explains the results, and can get that wrong. A number that isn't from a",
-              "listed calculation is the model's own: check it. The notebook saves the code",
-              'of every calculation. The model runs on this computer and sees numbers, not',
-              'pictures.',
+              'explains the results. The model has limitations and can make mistakes: always',
+              'verify its answers. The notebook saves the code of every calculation. The',
+              'model runs on this computer and sees numbers, not pictures.',
               '',
               '/new starts over, /pictures turns the windows off or on, /save saves the',
               'notebook, /quit ends. The first answer takes longer while the model loads.']

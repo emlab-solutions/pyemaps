@@ -31,6 +31,12 @@ assistant.
 
 The line starting with ``> pyEMAPS`` is the calculation pyEMAPS ran; 3.13542 Å is its result.
 
+Checking an answer
+------------------
+
+The assistant uses a language model, which has limitations and can make mistakes. Always verify
+its answers, for example by running the code in the saved notebook.
+
 What you need
 -------------
 
