@@ -13,7 +13,7 @@ assistant.
    **pyEMAPS calculates; the model doesn't.** The model chooses which pyEMAPS calculation to
    run and explains its result, and it is told that every number it gives must come from one
    of them. Each calculation is listed as it runs, and the notebook has its code, so you can
-   check any number by running pyEMAPS yourself. See `Where the numbers come from`_.
+   check any number by running pyEMAPS yourself.
 
 .. warning::
 
@@ -30,27 +30,6 @@ assistant.
    The d-spacing of the silicon (111) planes is 3.13542 Å.
 
 The line starting with ``> pyEMAPS`` is the calculation pyEMAPS ran; 3.13542 Å is its result.
-
-Where the numbers come from
----------------------------
-
-The model has no calculator of its own: to calculate, it can only ask pyEMAPS, through the
-tools listed in `What it can do`_, and it is told never to give a number from what it learned in
-its training. The numbers it should report are pyEMAPS' results, or simple arithmetic on them,
-such as a ratio of two intensities.
-
-* **You see every calculation.** Each one is listed, dimmed, as it runs, with its inputs, such
-  as ``d_spacing(crystal='Silicon', hkl=[1, 1, 1])``.
-* **You can repeat every calculation.** The notebook saved at the end has the pyEMAPS code of
-  each one, and it runs without the assistant.
-* **The steps and code for "how do I ..." come from pyEMAPS**, tested with the samples, and are
-  shown word for word. The model writes only the lead-in.
-* **A number that isn't from a listed calculation is the model's own**, and you shouldn't trust
-  it. In pyEMAPS' tests, 5 of 321 answers had one: three restated how far the central beam
-  moves wrongly, one counted 18 4D-STEM features where pyEMAPS lists 17, and one suggested
-  "10 to 20 pixels" for a detector from the model's general knowledge. The tools now give the
-  first two themselves (how far the beam moves, in two named measures, and how many features
-  there are), and the model repeated them correctly in all 23 answers to those questions since.
 
 What you need
 -------------
