@@ -111,13 +111,21 @@ OPEN_ONE = '$pattern_code\nscan = StackImage.from_file(path)'
 FIND_BEAM = ('BEAM = $beam\n'
              'centers = scan.findBeamCenters(BEAM, $search, rmax=$rmax)   # (patterns, 2): column, '
              'row; search $search px around BEAM, centroid within $rmax px')
-PLANE = ('rows, cols = np.mgrid[0:SCAN_SHAPE[0], 0:SCAN_SHAPE[1]]\n'
-         'a = np.column_stack([np.ones(rows.size), cols.ravel(), rows.ravel()])\n'
-         'found = ~np.isnan(centers[:, 0])\n'
-         'plane = a @ np.linalg.lstsq(a[found], centers[found], rcond=None)[0]\n'
+FIT_PLANE = ('rows, cols = np.mgrid[0:SCAN_SHAPE[0], 0:SCAN_SHAPE[1]]\n'
+             'a = np.column_stack([np.ones(rows.size), cols.ravel(), rows.ravel()])\n'
+             'found = ~np.isnan(centers[:, 0])\n'
+             'plane = a @ np.linalg.lstsq(a[found], centers[found], rcond=None)[0]\n')
+PLANE = (FIT_PLANE +
          'target = plane.mean(axis=0)                     # where every beam goes\n'
          'centered = scan.shiftPatterns(target - plane)\n'
          'center = (float(target[0]), float(target[1]))')
+# after FIT_PLANE: how far the descan moves the beam (a plane's positions are farthest apart at
+# the scan's corners), and how far each pattern's beam sits off it (also beam_center's cell)
+DESCAN = ('corners = plane.reshape(*SCAN_SHAPE, 2)[[0, 0, -1, -1], [0, -1, 0, -1]]\n'
+          'descan = max(np.hypot(*(p - q)) for p in corners for q in corners)\n'
+          "print('descan, corner to corner:', descan)\n"
+          'off = np.hypot(*(centers[found] - plane[found]).T)   # each beam from the plane\n'
+          "print('distance from the descan: median', np.median(off), 'largest', off.max())")
 ONE_PATTERN = ('def one_pattern(scan, p):\n'
                '    labels = np.full(SCAN_SHAPE[0] * SCAN_SHAPE[1], -1)\n'
                '    labels[p] = 0\n'
@@ -147,9 +155,10 @@ STEPS = {
          '# rows 0-9, columns 0-9')],
     'beam_center': [
         (S_OPEN, OPEN), (S_BEAM, FIND_BEAM),
-        ('See how far it moves across the scan (the descan).',
-         "print('mean', np.nanmean(centers, axis=0))\n"
-         "print('from', np.nanmin(centers, axis=0), 'to', np.nanmax(centers, axis=0))")],
+        ('See how far it moves across the scan: the descan, a plane fitted to the centres, '
+         'from one corner of the scan to the other; and how far single patterns sit off it, '
+         'such as where strong diffraction near the beam pulls its measured position.',
+         "print('mean centre', np.nanmean(centers, axis=0))\n" + FIT_PLANE + DESCAN)],
     'center_patterns': [
         (S_OPEN, OPEN), (S_BEAM, FIND_BEAM), (S_PLANE, PLANE)],
     'average_neighbors': [

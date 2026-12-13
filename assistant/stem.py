@@ -294,25 +294,44 @@ def beam_center(scan):
     res = {'scan': name, 'patterns': int(len(centres)), 'beam_found_in': int(found.sum()),
            'mean_center_column': _round(np.nanmean(centres[:, 0]), 2),
            'mean_center_row': _round(np.nanmean(centres[:, 1]), 2),
-           'center_column_range': [_round(np.nanmin(centres[:, 0]), 2),
-                                   _round(np.nanmax(centres[:, 0]), 2)],
-           'center_row_range': [_round(np.nanmin(centres[:, 1]), 2),
-                                _round(np.nanmax(centres[:, 1]), 2)],
-           'beam_radius_px': _round(radius, 1),
-           'note': 'centres are (column, row) in pixels of the diffraction patterns; the '
-                   'ranges show how far the beam moves across the scan (descan)'}
+           'beam_radius_px': _round(radius, 1)}
+    code = (_OPEN_CODE[name] + f'\ncenters = scan.findBeamCenters({guess}, {search:g}, '
+            f'rmax={_rmax(radius):g})   # (patterns, 2): column, row\n'
+            "print('mean centre', np.nanmean(centers, axis=0))")
+    sr, sc = SCANS[name]['scan_shape']
     if found.sum() >= 3 and len(centres) >= 3:
-        sr, sc = SCANS[name]['scan_shape']
+        # How the beam moves, in two measures that don't mix. The models once took the lowest and
+        # highest centre found (11.8 x 10.0 px in adftest900, from a dozen patterns at grain
+        # boundaries) and the plane's largest shift from its mean (0.69 px) for the same thing,
+        # and made up numbers to reconcile them.
         rr, cc = np.mgrid[0:sr, 0:sc]
         a = np.column_stack([np.ones(rr.size), cc.ravel(), rr.ravel()])
         plane = a @ np.linalg.lstsq(a[found], centres[found], rcond=None)[0]
-        shift = np.hypot(*(plane - plane.mean(axis=0)).T)
-        res['largest_descan_shift_px'] = _round(shift.max(), 2)
-    code = (_OPEN_CODE[name] + f'\ncenters = scan.findBeamCenters({guess}, {search:g}, '
-            f'rmax={_rmax(radius):g})   # (patterns, 2): column, row\n'
-            'print(np.nanmean(centers, axis=0), np.nanmin(centers, axis=0), '
-            'np.nanmax(centers, axis=0))')
+        off = np.hypot(*(centres[found] - plane[found]).T)
+        res.update(descan_px=_round(_descan(plane, sr, sc), 2),
+                   median_distance_from_descan_px=_round(np.median(off), 2),
+                   largest_distance_from_descan_px=_round(off.max(), 2),
+                   note="How the beam moves across the scan. descan_px: how far the descan, the "
+                        "beam's smooth drift that a plane fitted to the centres follows, moves "
+                        'it from one corner of the scan to the opposite one. Single patterns '
+                        'also sit off that plane: median_distance_from_descan_px is the typical '
+                        'distance and largest_distance_from_descan_px the largest, for instance '
+                        "where strong diffraction near the beam pulls its measured position. "
+                        'Give these numbers as they are, each with its meaning; work out no '
+                        'others from them. Centres are (column, row), in pixels of the patterns.')
+        code += ('\n# the descan: a plane fitted to the centres across the scan\n'
+                 f'SCAN_SHAPE = ({sr}, {sc})\n' + recipes.FIT_PLANE + recipes.DESCAN)
+    elif len(centres) > 1:
+        res['note'] = ('too few patterns with the beam found to say how it moves; centres are '
+                       '(column, row), in pixels of the patterns')
     return res, code
+
+
+def _descan(plane, sr, sc):
+    """How far a plane of beam positions moves the beam across a scan: the largest distance
+    between its corners (a plane's positions are farthest apart at the corners)."""
+    corners = plane.reshape(sr, sc, 2)[[0, 0, -1, -1], [0, -1, 0, -1]]
+    return float(max(np.hypot(*(p - q)) for p in corners for q in corners))
 
 
 def virtual_image(scan, inner_radius_px, outer_radius_px, center_column=None, center_row=None):
@@ -717,9 +736,10 @@ def list_4dstem_features():
     feats = [{'topic': k, 'feature': f['title'], 'what': f['what'],
               'assistant_tool_that_runs_it': f['runs'] or 'none: how_to gives the steps and code'}
              for k, f in recipes.FEATURES.items()]
-    res = {'features': feats,
-           'note': "pyEMAPS' 4D-STEM features; all need an activated pyEMAPS license. how_to "
-                   "gives each one's steps and code.",
+    # the count is given, since the model once counted the list itself and said 18
+    res = {'features': feats, 'number_of_features': len(feats),
+           'note': f"pyEMAPS' {len(feats)} 4D-STEM features; all need an activated pyEMAPS "
+                   "license. how_to gives each one's steps and code.",
            'shown_to_user': _SHOWN_LIST}
     md = ('**pyEMAPS 4D-STEM features** (all need an activated pyEMAPS license; ask "how do '
           'I ..." for the steps and the code of any of them)\n\n' + '\n'.join(
@@ -771,7 +791,8 @@ SCHEMAS = [
     schema('scan_info', 'Size of a 4D-STEM scan: scan positions, pattern size in pixels, and the '
         'counts in its average pattern.', {'scan': _SCAN}, ['scan']),
     schema('beam_center', 'Find the central (direct) beam in every pattern of a scan: its mean '
-        'centre (column, row), its radius, and how far it moves across the scan (descan).',
+        'centre (column, row), its radius, how far the descan moves it across the scan, and '
+        'how far single patterns sit off the descan.',
         {'scan': _SCAN}, ['scan']),
     schema('virtual_image', 'Make a virtual detector image of a scan, one pixel per scan position: '
         'bright field, dark field or annular dark field, from a ring detector with inner and '

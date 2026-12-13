@@ -46,9 +46,11 @@ such as a ratio of two intensities.
 * **The steps and code for "how do I ..." come from pyEMAPS**, tested with the samples, and are
   shown word for word. The model writes only the lead-in.
 * **A number that isn't from a listed calculation is the model's own**, and you shouldn't trust
-  it. In pyEMAPS' tests, 4 of 243 answers had one: three restated how far the central beam
-  moves wrongly, and one suggested "10 to 20 pixels" for a detector from the model's general
-  knowledge. The final test runs, 81 answers, had none.
+  it. In pyEMAPS' tests, 5 of 321 answers had one: three restated how far the central beam
+  moves wrongly, one counted 18 4D-STEM features where pyEMAPS lists 17, and one suggested
+  "10 to 20 pixels" for a detector from the model's general knowledge. The tools now give the
+  first two themselves (how far the beam moves, in two named measures, and how many features
+  there are), and the model repeated them correctly in all 23 answers to those questions since.
 
 What you need
 -------------
