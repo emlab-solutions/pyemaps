@@ -174,10 +174,48 @@ def structure_factor(crystal, hkl, kv=200):
     return res, code
 
 
-def bloch_beams(crystal, zone, thickness_nm, kv=200, top=12):
+def _asked_beam(cr, h, zone, index, inten):
+    '''One of the beams bloch_beams was asked for. A beam outside the calculation, such as (1, 1,
+    1) along [1, 1, 0], is reported with the beams of the same kind that are in it, such as (1,
+    -1, 1): the same indices up to sign and order, and the same d-spacing.'''
+    if h in index:
+        return {'hkl': list(h), 'intensity': round(float(inten[index[h]]), 5)}
+    res = {'hkl': list(h), 'intensity': None}
+    dot = sum(a * b for a, b in zip(h, zone))
+    name = '(' + ', '.join(str(v) for v in h) + ')'
+    res['note'] = (f'{name} itself is not in the zone: h*u + k*v + l*w = {dot}, not 0' if dot
+                   else 'not one of the beams in the calculation')
+    key = sorted(abs(v) for v in h)
+    g = cr.vlen(h, 1) if any(h) else 0.0
+    same = [k for k in index if k != (0, 0, 0) and sorted(abs(v) for v in k) == key and
+            abs(cr.vlen(k, 1) - g) <= 1e-4 * g]
+    if same:
+        same.sort(key=lambda k: (-inten[index[k]], [-v for v in k]))
+        res['same_kind_in_calculation'] = [
+            {'hkl': list(k), 'intensity': round(float(inten[index[k]]), 5)} for k in same[:4]]
+        # Qwen3.5 reported only that (1, 1, 1) was not in zone [1, 1, 0], ignoring the list:
+        # the note gives the beam and its intensity, as a reader of "(111)" means the kind
+        k = same[0]
+        res['note'] += ('. Beams of the same kind are in it, listed in same_kind_in_calculation: '
+                        f"answer with those, such as ({', '.join(str(v) for v in k)}), intensity "
+                        f'{inten[index[k]]:.5f}, saying which beam it is')
+    return res
+
+
+def bloch_beams(crystal, zone, thickness_nm, kv=200, top=12, beams=None):
     name, cr = _crystal(crystal)
     zone = _ints(zone, 'zone')
     kv = _kv(kv)
+    wanted = []
+    if beams:
+        if isinstance(beams, str) or (isinstance(beams, (list, tuple)) and beams and
+                                      not isinstance(beams[0], (list, tuple, str))):
+            beams = [beams]         # one beam, given alone
+        try:
+            wanted = [_ints(b, 'each of beams') for b in beams][:10]
+        except TypeError:
+            raise ToolError('beams must be a list of Miller indices, such as [[1, 1, 1]]') \
+                from None
     try:
         t = float(thickness_nm)
     except (TypeError, ValueError):
@@ -191,25 +229,38 @@ def bloch_beams(crystal, zone, thickness_nm, kv=200, top=12):
     ang = int(round(t * 10))
     cr.beginBloch(em_controls=EMC(zone=zone, vt=kv))
     try:
-        n, scm, ev, beams = cr.getSCMatrix(ib_coords=(0, 0), sample_thickness=ang)
+        n, scm, ev, hkls = cr.getSCMatrix(ib_coords=(0, 0), sample_thickness=ang)
     finally:
         cr.endBloch()
-    if tuple(beams[0]) != (0, 0, 0):
+    if tuple(hkls[0]) != (0, 0, 0):
         raise ToolError('unexpected beam order')
     inten = np.abs(scm[:, 0]) ** 2
     order = np.argsort(-inten)[:top]
     res = {'crystal': name, 'zone': list(zone), 'kv': kv, 'thickness_nm': t,
            'beams_in_calculation': int(n),
            'note': 'intensities as fractions of the incident beam, at the zone axis',
-           'strongest_beams': [{'hkl': [int(v) for v in beams[i]],
+           'strongest_beams': [{'hkl': [int(v) for v in hkls[i]],
                                 'intensity': round(float(inten[i]), 5)} for i in order],
            'total_intensity': round(float(inten.sum()), 5)}
+    if wanted:
+        index = {tuple(int(v) for v in h): i for i, h in enumerate(hkls)}
+        res['beams_asked_for'] = [_asked_beam(cr, h, zone, index, inten) for h in wanted]
     code = (f"cr = Crystal.from_builtin('{name}')\n"
             f'cr.beginBloch(em_controls=EMC(zone={zone}, vt={kv:g}))\n'
             f'n, scm, ev, beams = cr.getSCMatrix(ib_coords=(0, 0), sample_thickness={ang})'
             '   # in Å\ncr.endBloch()\n'
             'intensity = np.abs(scm[:, 0]) ** 2   # beam 0 is the incident beam\n'
             f'for i in np.argsort(-intensity)[:{top}]:\n    print(beams[i], intensity[i])')
+    if wanted:
+        shown = []
+        for b in res['beams_asked_for']:
+            for k in [b] + b.get('same_kind_in_calculation', []):
+                if k['intensity'] is not None and tuple(k['hkl']) not in shown:
+                    shown.append(tuple(k['hkl']))
+        if shown:
+            code += ('\nfor i, hkl in enumerate(beams):\n'
+                     f'    if tuple(int(v) for v in hkl) in {shown}:\n'
+                     '        print(hkl, intensity[i])')
     return res, code
 
 
@@ -245,7 +296,10 @@ SCHEMAS = [
            {'crystal': _CRYSTAL, 'zone': _ZONE,
             'thickness_nm': {'type': 'number', 'description': 'sample thickness in nm'},
             'kv': _KV,
-            'top': {'type': 'integer', 'description': 'how many beams to list (default 12)'}},
+            'top': {'type': 'integer', 'description': 'how many beams to list (default 12)'},
+            'beams': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'integer'}},
+                      'description': 'optional: particular beams to report too, whether among '
+                                     'the strongest or not, such as [[1, 1, 1], [0, 0, 2]]'}},
            ['crystal', 'zone', 'thickness_nm']),
 ]
 

@@ -49,7 +49,9 @@ SYSTEM = (
     'diffraction by running real pyEMAPS calculations through your tools.\n'
     '- Never invent a number: every number in your answer must come from a tool result, or '
     'simple arithmetic on tool results.\n'
-    '- Crystals are pyEMAPS built-in names; call list_builtin_crystals if you are unsure.\n'
+    '- Crystals are pyEMAPS built-in names; call list_builtin_crystals if you are unsure. If '
+    "the crystal the user names isn't built in, say so and stop: don't give another crystal's "
+    'numbers in its place.\n'
     '- Miller indices and zone axes are three integers, such as [1, 1, 0].\n'
     '- If a tool returns an error, correct the call or tell the user what is wrong.\n'
     "- Only you can call your tools; the user can't. If you need something from the user, such "
@@ -73,7 +75,14 @@ HOWTO_NOTE = ('\n\n(pyEMAPS app: this is a "how do I" question. Call how_to for 
 HOWTO_NUDGE = ('You answered without calling how_to. If one of its topics fits my question, call '
                'how_to now and write a short lead-in to its steps; if none fits, answer my '
                'question as before.')
-NUDGES = (EMPTY_NUDGE, HOWTO_NUDGE)
+# A reply that says it will call a tool and stops there: Qwen3.5 once ended "Let me call
+# structure_factor for silicon with [1, 1, 1] ..." without calling it.
+CALL_RE = re.compile(r"\b(?:let\s+me|i\s*(?:'ll|will))\s+(?:now\s+|first\s+|also\s+)?"
+                     r"(?:call|use|run|check|calculate|compute|look\s+up)\b", re.I)
+#: Sent once after such a reply.
+CALL_NUDGE = ('You said you would call a tool but did not call it. Call it now, then answer my '
+              'question in full.')
+NUDGES = (EMPTY_NUDGE, HOWTO_NUDGE, CALL_NUDGE)
 
 
 class AssistantError(Exception):
@@ -125,6 +134,16 @@ def strip_thinking(text):
 def is_howto(question):
     '''Whether *question* asks how to do something ("how do I ...", "what are the steps ...").'''
     return bool(HOWTO_RE.search(question))
+
+
+def announces_call(reply, tool_names):
+    '''Whether *reply* ends by saying it will call one of the tools ("Let me call
+    structure_factor ...").'''
+    tail = reply[-400:]
+    for m in CALL_RE.finditer(tail):
+        if any(re.search(rf'\b{re.escape(n)}\b', tail[m.start():]) for n in tool_names):
+            return True
+    return False
 
 
 def cards(cells):
@@ -231,11 +250,17 @@ class Conversation:
         howto = content != question
         cells, calls = [], []
         empties = requests = 0
-        nudged = False
+        nudged = call_nudged = False
+        interim = []        # replies that only announced a tool call: left out afterwards
         t = time.perf_counter()
         try:
             for _ in range(MAX_ROUNDS):
-                resp = self.send(self.model, self.messages, self.toolset.schemas)
+                schemas = self.toolset.schemas
+                if howto and any(c['tool'] == 'how_to' and not c['error'] for c in calls):
+                    # the steps are there: only how_to from now on, so the model doesn't run
+                    # the analysis as well (Qwen3.5 once did, after the note said not to)
+                    schemas = [s for s in schemas if s['function']['name'] == 'how_to']
+                resp = self.send(self.model, self.messages, schemas)
                 requests += 1
                 msg = resp['choices'][0]['message']
                 tool_calls = msg.get('tool_calls') or []
@@ -245,6 +270,13 @@ class Conversation:
                         empties += 1
                         self._progress('the reply was empty: asking again')
                         self.messages.append({'role': 'user', 'content': EMPTY_NUDGE})
+                        continue
+                    if not call_nudged and announces_call(reply, self.toolset.functions):
+                        call_nudged = True
+                        self._progress('the model said it would run pyEMAPS: asking it to')
+                        said = {'role': 'assistant', 'content': msg.get('content') or ''}
+                        interim.append(said)
+                        self.messages += [said, {'role': 'user', 'content': CALL_NUDGE}]
                         continue
                     done = any(c['tool'] == 'how_to' and not c['error'] for c in calls)
                     if howto and not nudged and not done:
@@ -279,7 +311,8 @@ class Conversation:
             raise
         finally:
             self.messages[:] = [m for m in self.messages
-                                if not (m['role'] == 'user' and m['content'] in NUDGES)]
+                                if not (m['role'] == 'user' and m['content'] in NUDGES) and
+                                not any(m is i for i in interim)]
         a = Answer(question, reply, cells, calls, time.perf_counter() - t, requests, stopped)
         self.answers.append(a)
         return a

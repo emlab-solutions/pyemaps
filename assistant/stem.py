@@ -717,6 +717,11 @@ _SCAN = {'type': 'string', 'description': "a scan's name from list_scans or open
                                            "'adftest900'"}
 _CR = {'type': 'string', 'description': "a built-in crystal name, such as 'Aluminium'"}
 
+_TOPIC_HINTS = {
+    'virtual_image': ' (every bright field, dark field or ADF image)',
+    'masked_image': (' (only for a detector a disk or ring cannot make; not for bright field, '
+                     'dark field or ADF)')}
+
 SCHEMAS = [
     schema('list_4dstem_features', 'List all of pyEMAPS\' 4D-STEM features, and which of them '
         'your tools can run.'),
@@ -724,8 +729,12 @@ SCHEMAS = [
         'question; the app shows them to the user after your reply. With a scan (a sample, one '
         "opened with open_scan, or the path of the user's file) the code uses its file and beam "
         'position; without one, placeholders the user changes.',
+        # each topic with its title: given the bare names, a model once took masked_image for
+        # an annular dark field image, and with the titles alone it still did once in 3
         {'topic': {'type': 'string', 'enum': list(recipes.FEATURES),
-                   'description': 'the task'},
+                   'description': 'the task, one of: ' + '; '.join(
+                       f"{k} = {f['title']}{_TOPIC_HINTS.get(k, '')}"
+                       for k, f in recipes.FEATURES.items())},
          'scan': {'type': 'string', 'description': "optional: a scan's name, or the full path "
                                                    "of the user's file"},
          'scan_rows': {'type': 'integer', 'description': "optional: scan rows, for a file that "
@@ -798,6 +807,7 @@ SYSTEM_EXTRA = (
     "only a short lead-in, never code of your own, and don't run the analysis unless the user "
     'asks you to.\n'
     '- A bright field image needs a detector inside the central beam; a dark field one must '
-    'leave the central beam out. Find the beam with beam_center first.\n'
+    'leave the central beam out. Find the beam with beam_center first, and choose the radii '
+    "from the beam's radius yourself rather than asking the user for them.\n"
     '- Work only on the scan the user names. If it is not available, or the analysis does not '
     'suit it, say so and stop: never run the analysis on another scan in its place.')

@@ -16,11 +16,11 @@ chat ends, it is saved as a Jupyter notebook whose code runs without the assista
 
 .. code-block:: text
 
-   pyEMAPS> What is the d-spacing of Silicon (111)?
+   pyEMAPS> What is the d-spacing of the silicon (111) planes, in Å?
      > pyEMAPS d_spacing(crystal='Silicon', hkl=[1, 1, 1])
 
-   ── Assistant · 5.6 s ─────────────────────────────────────────────────
-   The d-spacing of Silicon (111) is 3.13542 Å.
+   Assistant · 2.4 s ─────────────────────────────────────────────
+   The d-spacing of the silicon (111) planes is 3.13542 Å.
 
 What you need
 -------------
@@ -36,7 +36,8 @@ program (MIT license) that serves language models on your own computer. For answ
 
 Below that, the assistant still runs, after a warning, but each answer takes minutes: the model
 then runs partly or wholly on the CPU. On a 2019 laptop with a 4 GB GPU, answers took about
-100 seconds. With 8 GB of GPU memory or more, they took 2 to 10 seconds.
+100 seconds. On a desktop with an NVIDIA GeForce RTX 5070 Ti (16 GB), most took 2 to 4 seconds,
+and the slowest under 20.
 
 The 4D-STEM tools need an activated pyEMAPS license, like the 4D-STEM features themselves (see
 :doc:`../free_and_licensed`). The crystal tools are free.
@@ -134,8 +135,9 @@ when a question needs something else.
      - A reflection's electron and X-ray structure factors, and whether it is kinematically
        forbidden.
    * - Bloch beams
-     - The strongest beams of a Bloch-wave calculation at a zone axis for a thickness; the
-       Bloch image opens in a window.
+     - The strongest beams of a Bloch-wave calculation at a zone axis for a thickness, and any
+       beams you name (for one outside the zone, such as (111) along [110], the beams of its
+       kind that are in it); the Bloch image opens in a window.
    * - 4D-STEM features (licensed)
      - The list of pyEMAPS' 4D-STEM features, and for each one, the steps and code
        ("how do I ...").
@@ -177,20 +179,25 @@ position, a ring's radius, and so on.
 Limitations
 -----------
 
-* **It can be wrong.** In pyEMAPS' tests on an RTX 5070 Ti, three tries of each question, Qwen3.5
-  9B answered 31 of 33 crystal questions and 47 of 48 4D-STEM questions correctly. The misses
-  included an empty answer, a detector too large for a bright field image, and a reflection
-  written as text, "(111)", which the tools now read too. It can also add a wrong remark to a
-  right number, such as that a d-spacing was "calculated at 200 kV".
+* **It can be wrong.** pyEMAPS' tests ask 11 crystal and 16 4D-STEM questions, three times each.
+  On an RTX 5070 Ti, Qwen3.5 9B answered 30 or 31 of the 33 crystal questions and 46 or 47 of
+  the 48 4D-STEM questions correctly in its first runs, and all of them once the tools and
+  instructions were changed for those misses. The misses included an empty answer, a detector
+  too large for a bright field image, a "how do I" question answered by running the analysis,
+  another crystal's numbers given for one that isn't built in, and the (111) beam along [110]
+  reported as missing instead of by the {111} beams that are in that zone. Questions unlike the
+  tests can still go wrong in such ways. It can also add a wrong remark to a right number, such
+  as that a d-spacing was "calculated at 200 kV".
 * **It sees numbers, not pictures.** It doesn't look at the pattern windows, your images or the
   plots; it can't tell you what a picture shows beyond the numbers its tools return.
 * **Only what its tools do.** Built-in crystals only, not CIF files; patterns and Bloch beams at
-  a zone axis, not tilted; at most 30 Bloch beams and 1000 nm. Orientation maps run on the
+  a zone axis, not tilted; up to the 30 strongest Bloch beams, and up to ten named ones, for
+  samples up to 1000 nm thick. Orientation maps run on the
   sample scans only: your own need the camera constant, the spots' width and the pattern
   centre, so ask how to make one instead. Anything else, ask for the steps and code.
 * **A short memory.** The model reads up to 16,384 tokens, so in a long chat it loses the
   start; ``/new`` starts afresh.
-* **Speed depends on the GPU.** The model needs about 6.5 GB of GPU memory. Programs that use the
+* **Speed depends on the GPU.** The model takes about 6 GB of GPU memory. Programs that use the
   GPU at the same time, such as Bloch images on the GPU (see :doc:`dynamic`), leave it less,
   and then part of the model runs on the CPU: the chat says so, and answers are slower.
 * **Tested in English**, on Windows, with Ollama 0.40 and the two models above. Other models may

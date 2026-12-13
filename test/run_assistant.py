@@ -117,6 +117,21 @@ def c_crystal_tools():
     # below 1: the absorption takes some of the electrons
     assert 0.5 < r['total_intensity'] <= 1, r['total_intensity']
     assert r['strongest_beams'][0]['intensity'] >= r['strongest_beams'][-1]['intensity']
+    # beams asked for by name, whether among the strongest or not
+    r2, _ = tools.bloch_beams('Silicon', [1, 1, 0], 50, top=1,
+                              beams=[[1, -1, 1], [0, 0, 2], [9, 9, 9]])
+    asked = {tuple(b['hkl']): b['intensity'] for b in r2['beams_asked_for']}
+    assert asked[(1, -1, 1)] > 0 and asked[(0, 0, 2)] > 0 and asked[(9, 9, 9)] is None, asked
+    r3, _ = tools.bloch_beams('Silicon', [1, 1, 0], 50, beams=[1, -1, 1])     # one beam alone
+    assert r3['beams_asked_for'][0]['intensity'] == asked[(1, -1, 1)], r3['beams_asked_for']
+    # (1, 1, 1) isn't in zone [1, 1, 0]: the beams of its kind that are come with it
+    r4, code = tools.bloch_beams('Silicon', [1, 1, 0], 50, beams=[[1, 1, 1]])
+    b = r4['beams_asked_for'][0]
+    same = {tuple(s['hkl']): s['intensity'] for s in b['same_kind_in_calculation']}
+    assert b['intensity'] is None and 'not in the zone' in b['note'], b
+    assert same.get((1, -1, 1)) == asked[(1, -1, 1)] and len(same) == 4, same
+    assert '(1, -1, 1)' in code, code
+    assert 'same_kind_in_calculation' not in r2['beams_asked_for'][2], 'no (9, 9, 9) kind'
     try:
         tools.crystal_info('Silicn')
         raise AssertionError('no error for a misspelt crystal')
@@ -136,7 +151,9 @@ def c_crystal_cells():
              ('d_spacing', {'crystal': 'Copper_FCC', 'hkl': [2, 2, 0], 'kv': 300}),
              ('kinematic_pattern', {'crystal': 'Silicon', 'zone': [1, 1, 0]}),
              ('structure_factor', {'crystal': 'Silicon', 'hkl': [1, 1, 1]}),
-             ('bloch_beams', {'crystal': 'Silicon', 'zone': [0, 0, 1], 'thickness_nm': 20})]
+             ('bloch_beams', {'crystal': 'Silicon', 'zone': [0, 0, 1], 'thickness_nm': 20}),
+             ('bloch_beams', {'crystal': 'Silicon', 'zone': [1, 1, 0], 'thickness_nm': 20,
+                              'beams': [[1, -1, 1], [0, 0, 2]]})]
     for name, args in calls:
         _, cell = tools.TOOLS[name](**args)
         run_code(cell, name, tools.IMPORTS)
@@ -194,6 +211,7 @@ class Model:
 
     def __call__(self, model, messages, schemas):
         self.sent.append([dict(m) for m in messages])
+        self.offered = getattr(self, 'offered', []) + [[s['function']['name'] for s in schemas]]
         r = self.replies.pop(0)
         if isinstance(r, Exception):
             raise r
@@ -205,6 +223,8 @@ class HowToTools(Toolset):
 
     def __init__(self):
         super().__init__(stem4d=False)
+        self.schemas.append(tools.schema('how_to', 'Steps and code.',
+                                         {'topic': {'type': 'string'}}, ['topic']))
         self.functions['how_to'] = lambda topic: (
             {'topic': topic}, {'markdown': f'**How to: {topic}**\n\n1. Step', 'card': 'how_to:x'})
 
@@ -247,7 +267,24 @@ def c_conversation():
     m = Model(*[call('list_builtin_crystals', {}, i) for i in range(agent.MAX_ROUNDS)])
     a = agent.Conversation('m', Toolset(stem4d=False), send=m).ask('List them.')
     assert a.stopped == 'rounds' and a.requests == agent.MAX_ROUNDS, a.stopped
-    return 'tool rounds, empty replies, failures and runaway tool calls'
+
+    # a reply that says it will call a tool, and doesn't, is asked once to call it
+    said = 'The (002) beam is 0.12287. Let me call structure_factor for silicon [1, 1, 1].'
+    m = Model(reply(said), call('structure_factor', {'crystal': 'Silicon', 'hkl': [1, 1, 1]}),
+              reply('Both in full.'))
+    conv = agent.Conversation('m', Toolset(stem4d=False), send=m)
+    a = conv.ask('How strong is (002) against (111)?')
+    assert a.reply == 'Both in full.' and m.sent[1][-1]['content'] == agent.CALL_NUDGE, a.reply
+    assert m.sent[1][-2]['content'] == said, 'the model sees what it said'
+    assert not any(x['content'] in (said,) + agent.NUDGES for x in conv.messages), conv.messages
+    m = Model(reply(said), reply(said))
+    a = agent.Conversation('m', Toolset(stem4d=False), send=m).ask('Again?')
+    assert a.requests == 2 and a.reply == said, 'asked only once'
+    names = Toolset(stem4d=False).functions
+    for text in ('Let me know if you need more.', 'I will check it with you tomorrow.',
+                 'Let me call it a day.', 'Use structure_factor first; let me know.'):
+        assert not agent.announces_call(text, names), text
+    return 'tool rounds, empty replies, failures, runaway and announced tool calls'
 
 
 def c_howto():
@@ -268,6 +305,11 @@ def c_howto():
     assert m.sent[1][-1]['content'] == agent.HOWTO_NUDGE, m.sent[1][-1]
     assert a.text == 'Here are the steps.\n\n**How to: virtual_image**\n\n1. Step', a.text
     assert not any(x['content'] in agent.NUDGES for x in conv.messages)
+    # after how_to, only how_to is offered, so the model doesn't run the analysis too
+    assert len(m.offered[0]) > 1 and m.offered[2] == ['how_to'], m.offered
+    m = Model(call('d_spacing', {'crystal': 'Silicon', 'hkl': [1, 1, 1]}), reply('3.1 Å.'))
+    agent.Conversation('m', HowToTools(), send=m).ask('What is d(111) of Silicon?')
+    assert m.offered[0] == m.offered[1], 'all tools for other questions'
     # never more than once, and not without how_to
     m = Model(reply('Use generateBDF.'), reply('Still no.'))
     a = agent.Conversation('m', HowToTools(), send=m).ask(yes[1])
