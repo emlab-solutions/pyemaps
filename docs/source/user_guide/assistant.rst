@@ -3,16 +3,23 @@ Assistant (experimental)
 
 ``pyemaps -a`` starts a chat in the terminal with a language model that runs on your computer.
 Ask it about crystals and electron diffraction, or about your 4D-STEM scans, and it answers by
-running real pyEMAPS calculations: every number in an answer comes from pyEMAPS, not from the
-model's memory. For a "how do I ..." question about a 4D-STEM feature, it shows the steps and
-the pyEMAPS code to do it, tested code from pyEMAPS rather than code the model writes. When the
-chat ends, it is saved as a Jupyter notebook whose code runs without the assistant.
+running real pyEMAPS calculations. For a "how do I ..." question about a 4D-STEM feature, it
+shows the steps and the pyEMAPS code to do it, tested code from pyEMAPS rather than code the
+model writes. When the chat ends, it is saved as a Jupyter notebook whose code runs without the
+assistant.
+
+.. important::
+
+   **pyEMAPS calculates; the model doesn't.** The model chooses which pyEMAPS calculation to
+   run and explains its result, and it is told that every number it gives must come from one
+   of them. Each calculation is listed as it runs, and the notebook has its code, so you can
+   check any number by running pyEMAPS yourself. See `Where the numbers come from`_.
 
 .. warning::
 
-   The assistant is experimental. A language model can misread a question or describe a result
-   wrongly even when the numbers are right. Check anything that matters with pyEMAPS itself:
-   the notebook has the code of every calculation. See `Limitations`_.
+   The assistant is experimental. A language model can misread a question, restate a number
+   wrongly or describe a result wrongly. Check anything that matters with pyEMAPS itself: the
+   notebook has the code of every calculation. See `Limitations`_.
 
 .. code-block:: text
 
@@ -22,6 +29,27 @@ chat ends, it is saved as a Jupyter notebook whose code runs without the assista
    Assistant · 2.4 s ─────────────────────────────────────────────
    The d-spacing of the silicon (111) planes is 3.13542 Å.
 
+The line starting with ``> pyEMAPS`` is the calculation pyEMAPS ran; 3.13542 Å is its result.
+
+Where the numbers come from
+---------------------------
+
+The model has no calculator of its own: to calculate, it can only ask pyEMAPS, through the
+tools listed in `What it can do`_, and it is told never to give a number from what it learned in
+its training. The numbers it should report are pyEMAPS' results, or simple arithmetic on them,
+such as a ratio of two intensities.
+
+* **You see every calculation.** Each one is listed, dimmed, as it runs, with its inputs, such
+  as ``d_spacing(crystal='Silicon', hkl=[1, 1, 1])``.
+* **You can repeat every calculation.** The notebook saved at the end has the pyEMAPS code of
+  each one, and it runs without the assistant.
+* **The steps and code for "how do I ..." come from pyEMAPS**, tested with the samples, and are
+  shown word for word. The model writes only the lead-in.
+* **A number that isn't from a listed calculation is the model's own**, and you shouldn't trust
+  it. In pyEMAPS' tests, 4 of 243 answers had one: three restated how far the central beam
+  moves wrongly, and one suggested "10 to 20 pixels" for a detector from the model's general
+  knowledge. The final test runs, 81 answers, had none.
+
 What you need
 -------------
 
@@ -30,7 +58,8 @@ program (MIT license) that serves language models on your own computer. For answ
 
 * an **NVIDIA GPU with 8 GB of memory** or more, with a current NVIDIA driver;
 * **16 GB of memory** in the computer;
-* about **7 GB of free disk space** for the model;
+* about **10 GB of free disk space**: 6.6 GB for the model, and about 3.4 GB for Ollama, most
+  of it GPU libraries;
 * 64-bit Windows, as for pyEMAPS, and an internet connection once, to download Ollama and the
   model. After that, the assistant works offline.
 
@@ -47,7 +76,10 @@ Install
 
 #. Install the ``assistant`` extra, which formats the chat: a command-line prompt with
    examples and history, and answers with headings, lists and coloured code. It adds the
-   packages rich (MIT) and prompt_toolkit (BSD). Without it the chat works in plain text.
+   packages rich (MIT) and prompt_toolkit (BSD) and the packages they use, about 10 MB, less
+   if IPython or Jupyter is installed, since they use some of the same ones. Without the
+   extra the chat works in plain text. The assistant itself is part of pyEMAPS, and adds
+   about 50 KB to it.
 
    .. code-block:: console
 

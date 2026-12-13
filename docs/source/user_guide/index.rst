@@ -50,7 +50,7 @@ follow the links into the :doc:`../api/index`.
       :link-type: doc
 
       Ask in plain words, and a language model on your computer answers by running pyEMAPS:
-      ``pyemaps -a``.
+      ``pyemaps -a``. pyEMAPS does the calculations; the model explains them.
 
    .. grid-item-card:: Using results in other tools
       :link: third_party

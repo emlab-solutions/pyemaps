@@ -55,7 +55,8 @@ To read EMD files (``.emd``) from Thermo Fisher Velox or in the Berkeley EMD for
 See :doc:`user_guide/stem4d/data`.
 
 To chat with the pyEMAPS assistant (experimental), a language model on your computer that
-answers by running pyEMAPS, install the ``assistant`` extra and Ollama, then run
+answers by running pyEMAPS (pyEMAPS does the calculations; the model chooses and explains
+them), install the ``assistant`` extra and Ollama, then run
 ``pyemaps -a setup``. It needs an NVIDIA GPU with 8 GB of memory and 16 GB of RAM to answer in
 seconds; see :doc:`user_guide/assistant`.
 

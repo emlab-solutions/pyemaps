@@ -110,7 +110,9 @@ rest stay on the CPU. See
 [Dynamic diffraction on an NVIDIA GPU](https://emlab-solutions.github.io/pyemaps/getting_started.html#install-gpu).
 
 **The pyEMAPS assistant (experimental)** is a chat in the terminal with a language model that
-runs on your computer and answers by running pyEMAPS. It needs [Ollama](https://ollama.com), an
+runs on your computer and answers by running pyEMAPS: pyEMAPS does the calculations, and the
+model chooses them and explains their results. Every calculation is listed as it runs and saved
+as code in a notebook, so you can check any number. It needs [Ollama](https://ollama.com), an
 NVIDIA GPU with 8 GB of memory and 16 GB of RAM:
 
 ```
