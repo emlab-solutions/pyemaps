@@ -17,8 +17,9 @@ questions on the up arrow, and the rest of a question asked before offered in gr
 colour-highlighted code. Without the extra, with ``--plain``, or when the input is piped, the
 prompt is ``You:`` and the answers plain text.
 
-A diffraction pattern or Bloch calculation also opens pyEMAPS' picture of it in a window of its
-own (:py:mod:`.pictures`), and the chat is saved as a notebook when it ends.
+A diffraction pattern, Bloch calculation, virtual image, orientation map or indexed pattern also
+opens pyEMAPS' picture of it in a window of its own (:py:mod:`.pictures`), and the chat is saved
+as a notebook when it ends.
 '''
 import contextlib
 import json
@@ -217,27 +218,39 @@ class _Pictures:
         self.ui = ui
         self.show = True
         self.log = os.path.join(log_folder, 'pictures.log')
+        self.folder = os.path.join(log_folder, 'pictures')      # images and maps for them
+        pictures.clean(self.folder)
 
     def __call__(self, name, line, result, ok):
-        '''Conversation's on_tool: shows the call and, for a pattern or a Bloch calculation,
-        opens its picture. Returns the notebook cell that draws it.'''
+        '''Conversation's on_tool: shows the call and, for a pattern, a Bloch calculation, a
+        virtual image, an orientation map or an indexed pattern, opens its picture. Returns
+        the notebook cell that draws it, if the tool's own doesn't.'''
         self.ui.tool(line, ok)
+        data = None
+        stem = sys.modules.get('pyemaps.assistant.stem')    # loaded if a 4D-STEM tool ran
+        if name in pictures.STEM_TOOLS and stem is not None:
+            data = stem.PICTURES.pop(name, None)
         if not ok:
             return None
         if name == 'kinematic_pattern':
-            job = {'kind': 'pattern'}
+            job = {'kind': 'pattern', 'crystal': result['crystal'], 'zone': result['zone'],
+                   'kv': result['kv']}
             code = pictures.pattern_code(result['crystal'])
-            what = 'the diffraction pattern'
         elif name == 'bloch_beams':
             ang = int(round(result['thickness_nm'] * 10))     # as bloch_beams rounds it
-            job = {'kind': 'bloch', 'thickness_angstrom': ang}
+            job = {'kind': 'bloch', 'thickness_angstrom': ang, 'crystal': result['crystal'],
+                   'zone': result['zone'], 'kv': result['kv']}
             code = pictures.bloch_code(result['crystal'], result['zone'], result['kv'], ang)
-            what = 'the Bloch image'
+        elif data is not None:
+            job = None          # made below, only when the windows are on
+            code = pictures.stem_code(data)
         else:
             return None
+        opens = pictures.OPENS[job['kind'] if job else data['kind']]
         if self.show:
-            job.update(crystal=result['crystal'], zone=result['zone'], kv=result['kv'])
             try:
+                if job is None:
+                    job = pictures.prepare(data, self.folder)
                 os.makedirs(os.path.dirname(self.log), exist_ok=True)
                 with open(self.log, 'a', encoding='utf-8') as log:
                     subprocess.Popen([sys.executable, '-m', 'pyemaps.assistant.pictures',
@@ -247,9 +260,9 @@ class _Pictures:
                                      # Ctrl+C in the chat leaves the windows open
                                      creationflags=getattr(subprocess,
                                                            'CREATE_NEW_PROCESS_GROUP', 0))
-                self.ui.progress(f'{what} opens in its own window')
-            except OSError as e:
-                self.ui.progress(f'{what} could not open: {e}')
+                self.ui.progress(opens)
+            except (OSError, ValueError) as e:
+                self.ui.progress(f'the picture could not open: {e}')
         return code
 
 
@@ -262,8 +275,9 @@ def _banner_lines(stem4d):
                   '4D-STEM (needs an activated pyEMAPS license): the sample scans adftest900,',
                   "al_grains and al_pattern, or your own: give its file's path (and the scan",
                   "rows and columns if the file doesn't record them). Beam centre, virtual",
-                  'images, rings, FEM, PCA, orientation maps; "how do I ..." gives the steps',
-                  'and the pyEMAPS code for every 4D-STEM feature.']
+                  'images, rings, FEM, PCA, orientation maps and indexing; virtual images,',
+                  'maps and indexed patterns open in windows too. "how do I ..." gives the',
+                  'steps and the pyEMAPS code for every 4D-STEM feature.']
     lines += ['',
               'The model runs on this computer and sees only numbers, not pictures. It can be',
               'wrong: check what matters with pyEMAPS itself (the notebook has the code).',

@@ -609,6 +609,89 @@ def c_stem_cells():
     return f'{len(calls)} cells ran on their own'
 
 
+def c_stem_pictures():
+    '''The pictures of virtual images, orientation maps and indexed patterns: each drawn in a
+    process of its own, as the chat draws them, but saved instead of shown; and the notebook
+    cells that draw them run.'''
+    st = stem()
+    from pyemaps.assistant import pictures
+    st.PICTURES.clear()
+    jobs = []
+    with tempfile.TemporaryDirectory() as tmp:
+        _, cell = st.virtual_image('al_grains', 0, 6)
+        data = st.PICTURES.pop('virtual_image')
+        assert data['image'].shape == (12, 12) and 'Disk Detector, Radius 6 px' in data['title']
+        assert pictures.stem_code(data) is None and 'bShow=True' in cell, 'the cell draws it'
+        jobs.append(pictures.prepare(data, tmp))
+        for scan, kind in (('al_grains', 'orientation_map'), ('al_pattern', 'indexing')):
+            _, cell = st.orientation_map(scan, 'Aluminium')
+            data = st.PICTURES.pop('orientation_map')
+            assert data['kind'] == kind, (scan, data['kind'])
+            run_code(cell + '\n' + pictures.stem_code(data), f'{kind} picture', st.IMPORTS)
+            jobs.append(pictures.prepare(data, tmp))
+        import matplotlib.pyplot as plt
+        plt.close('all')            # the figures the cells drew
+        saved = {}
+        for job in jobs:
+            job.update(test=True, save_to=tmp)
+            r = subprocess.run([sys.executable, '-m', 'pyemaps.assistant.pictures',
+                                json.dumps(job)], capture_output=True, text=True,
+                               encoding='utf-8', errors='replace', timeout=300)
+            assert r.returncode == 0, f"{job['kind']}: {r.stdout[-1500:]}{r.stderr[-1500:]}"
+            saved[job['kind']] = len([f for f in os.listdir(tmp)
+                                      if f.startswith(job['kind'] + '-') and f.endswith('.png')])
+            if 'file' in job:
+                assert not os.path.exists(job['file']), f'{job["file"]} was left behind'
+    # indexing: the database's map, the pattern, the indexed pattern, the matches, the best match
+    assert saved == {'image': 1, 'orientation_map': 1, 'indexing': 5}, saved
+
+    # the chat's side: what it starts for each tool call, with the windows on and off
+    from pyemaps.assistant import chat
+
+    class UI:
+        def __init__(self):
+            self.notes = []
+
+        def tool(self, line, ok):
+            pass
+
+        def progress(self, text):
+            self.notes.append(text)
+
+    started = []
+    popen = chat.subprocess.Popen
+    chat.subprocess.Popen = lambda args, **kw: started.append(json.loads(args[-1]))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            ts = Toolset(stem4d=True)
+            ui = UI()
+            pics = chat._Pictures(ui, tmp)
+
+            def call(name, args):
+                result, cell, line, error = ts.run(name, json.dumps(args))
+                assert error is None, error
+                return pics(name, line, result, True)
+
+            code = call('kinematic_pattern', {'crystal': 'Silicon', 'zone': [1, 1, 0]})
+            assert code.startswith("dpl = DPList('Silicon')"), code
+            assert started[-1] == {'kind': 'pattern', 'crystal': 'Silicon', 'zone': [1, 1, 0],
+                                   'kv': 200}, started[-1]
+            code = call('virtual_image', {'scan': 'al_grains', 'inner_radius_px': 0,
+                                          'outer_radius_px': 6})
+            job = started[-1]
+            assert code is None and job['kind'] == 'image' and os.path.isfile(job['file']), job
+            assert ui.notes[-1] == pictures.OPENS['image'], ui.notes
+            call('scan_info', {'scan': 'al_grains'})
+            assert len(started) == 2, 'scan_info has no picture'
+            pics.show = False
+            code = call('orientation_map', {'scan': 'al_pattern', 'crystal': 'Aluminium'})
+            assert len(started) == 2 and 'showMatchedDBDP' in code, (started, code)
+            assert 'orientation_map' not in st.PICTURES, 'the picture data is taken anyway'
+    finally:
+        chat.subprocess.Popen = popen
+    return ', '.join(f'{k} {v}' for k, v in saved.items()) + ' pictures; cells ran; chat side'
+
+
 def c_recipes():
     # the steps and code need no license; running them does
     if not tools.has_stem4d():
@@ -670,6 +753,7 @@ def main():
                      ('4D-STEM tools', c_stem_tools),
                      ("4D-STEM on a scan of the user's own", c_stem_user_scan),
                      ('4D-STEM tools: the code runs', c_stem_cells),
+                     ('4D-STEM pictures', c_stem_pictures),
                      ('4D-STEM steps and code (how_to)', c_recipes)):
         t = time.perf_counter()
         check(name, fn)

@@ -75,9 +75,10 @@ Chat
    pyemaps -a
 
 Type a question and press Enter. While the model works, each pyEMAPS calculation it asks for is
-listed, dimmed. A diffraction pattern or Bloch calculation also opens pyEMAPS' picture of it in
-a window of its own; the chat goes on meanwhile. The first answer takes longer while Ollama
-loads the model into the GPU.
+listed, dimmed. A diffraction pattern, Bloch calculation, virtual image or orientation map also
+opens pyEMAPS' picture of it in a window of its own, and indexing a pattern opens the indexing's
+pictures one after another, as the *al_ediom.py* sample does; the chat goes on meanwhile. The
+first answer takes longer while Ollama loads the model into the GPU.
 
 .. list-table::
    :header-rows: 1
@@ -97,7 +98,7 @@ loads the model into the GPU.
    * - ``/new``
      - Starts a new conversation: the model forgets the questions so far.
    * - ``/pictures``
-     - Turns the picture windows off or on.
+     - Turns the picture windows off or on. The notebook draws the pictures either way.
    * - ``/save``
      - Saves the notebook now.
    * - ``/help``
@@ -145,7 +146,9 @@ when a question needs something else.
      - Opens your own scan file (any format pyEMAPS reads, see :doc:`stem4d/data`), gives a
        scan's size, finds the central beam and how far it moves, makes bright field, dark field
        and annular dark field images, finds ring radii, the FEM variance spectrum, PCA, and
-       orientation maps of the sample scans.
+       orientation maps of the sample scans, or indexes the sample pattern *al.img*. Virtual
+       images, orientation maps and the indexing open in windows; the beam centre, rings, FEM
+       and PCA give numbers only.
 
 The sample scans are *adftest900*, the 4D-STEM test scan (472 MB; the *adf.py* sample
 downloads it), *al_grains*, the four aluminium grains of the *al_orientmap.py* sample, and

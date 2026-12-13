@@ -71,6 +71,11 @@ _INDEX = {
 
 _loaded, _centres, _databases = {}, {}, {}
 
+#: What the last call of a tool needs for its picture in pyEMAPS' own display, for the chat to
+#: take after the call (:py:func:`.pictures.prepare`): virtual_image's image, orientation_map's
+#: map, or for a single pattern, what indexes it.
+PICTURES = {}
+
 
 def _adf_path():
     try:
@@ -361,6 +366,11 @@ def virtual_image(scan, inner_radius_px, outer_radius_px, center_column=None, ce
            'contrast_std_over_mean': _round(flat.std() / flat.mean(), 4) if flat.mean() else None,
            'brightest_position_row_col': [int(v) for v in np.unravel_index(np.argmax(img), img.shape)],
            'darkest_position_row_col': [int(v) for v in np.unravel_index(np.argmin(img), img.shape)]}
+    # titled as generateBDF titles it, with the scan's name
+    detector = (f'Ring Detector, Radii {r1:g}-{r2:g} px' if r1 > 0 else
+                f'Disk Detector, Radius {r2:g} px')
+    PICTURES['virtual_image'] = {'kind': 'image', 'image': img,
+                                 'title': f'{name}: {detector}, Center ({c[0]:g}, {c[1]:g})'}
     code = (_OPEN_CODE[name] + f'\nret, image = scan.generateBDF(center={c}, rads=({r1:g}, {r2:g}), '
             f'scol={sc}, bShow=True)\nimage = np.asarray(image, float).reshape({sr}, {sc})\n'
             'print(image.mean(), image.std() / image.mean())')
@@ -582,6 +592,12 @@ def orientation_map(scan, crystal):
            'orientations_found': out,
            'note': 'reliable = reliability index >= 5 and at least 3 peaks indexed; beam '
                    'directions grouped by the nearest low-index zone axis (cubic families)'}
+    if SCANS[name]['scan_shape'] == (1, 1):     # one pattern: indexImage shows the indexing
+        PICTURES['orientation_map'] = {'kind': 'indexing', 'image': _path(name),
+                                       'database': db, 'params': dict(p)}
+    else:
+        PICTURES['orientation_map'] = {'kind': 'orientation_map', 'map': m,
+                                       'title': f'{name}: orientation map (beam direction)'}
     args = ', '.join(f'{k}={v!r}' for k, v in p.items())
     code = (_OPEN_CODE[name] +
             f"\ncr = Crystal.from_builtin('{cname}')\n"
