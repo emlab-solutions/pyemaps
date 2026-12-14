@@ -39,6 +39,10 @@ def add_dif(target):
         """
         Load the crystal's data into the simulation backend.
 
+        The backend uses each atom's occupancy, including zero. An omitted
+        occupancy means a fully occupied site. After editing a loaded crystal,
+        call :py:meth:`~pyemaps.crystals.Crystal.unload` before simulating again.
+
         The data stays in the backend's memory until :py:meth:`~pyemaps.crystals.Crystal.unload` is called or another crystal
         is loaded. The backend holds one crystal at a time for the whole process: using one
         crystal after another is fine, since each loads itself again when it's used next, but
@@ -79,7 +83,10 @@ def add_dif(target):
             previous._loaded = False
         _in_backend['crystal'] = None
 
-        ret = dif.loadcrystal(diff_cell, diff_atoms, atn, diff_spg, ndw=self._dw, cty=cty)
+        # Atom.prepare() includes occupancy, defaulting to 1 when omitted.
+        # Older emaps versions ignore that column unless nocc=0 is explicit.
+        ret = dif.loadcrystal(diff_cell, diff_atoms, atn, diff_spg,
+                              ndw=self._dw, nocc=0, cty=cty)
 
         if ret != 0:
             dif.crystaldelete() #remove any memory from backend module
