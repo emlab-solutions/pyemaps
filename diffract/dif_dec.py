@@ -51,8 +51,8 @@ def add_dif(target):
 
         :param cty: 0 for simulations, 1 for the crystal constructor (:py:meth:`~pyemaps.crystals.Crystal.generateMxtal`).
         :type cty: int, optional
-        :raise ~pyemaps.errors.CrystalClassError: if an atom symbol is longer than 10 characters, or the backend
-            can't load the crystal.
+        :raise ~pyemaps.errors.CrystalClassError: if the thermal factor types disagree,
+            an atom symbol is longer than 10 characters, or the backend can't load the crystal.
 
         .. note::
 
@@ -67,13 +67,25 @@ def add_dif(target):
         num_atoms = len(self._atoms)
         atn = farray(np.empty((num_atoms, 10), dtype='c'))
         
-        atnarr = [at.symb for at in self._atoms]
-        for i, an in enumerate(atnarr):
+        for i, atom in enumerate(self._atoms):
+            # B and U tensors have the same width. The backend receives just
+            # one type for the whole table and cannot detect a unit mismatch.
+            if atom.atype != self._dw:
+                raise CrystalClassError(
+                    f'Atom {i+1} has thermal factor type {atom.atype}, expected {self._dw}')
+            an = atom.symb
             if len(an) > 10:
                 raise CrystalClassError(f"Atomic symbol {an} length cannot exceed 10")
             atn[i] = an.ljust(10)
 
         diff_atoms = farray([at.prepare() for at in self._atoms], dtype=float)
+        ndw = self._dw
+        if ndw == 2:
+            # Send CIF B as U. Native mode 2 expects dimensionless beta
+            # in the corrected engine and was treated as U in emaps 2.12.0.
+            # Only convert the backend copy, leaving occupancy unchanged.
+            diff_atoms[:, 3:9] /= 8 * np.pi**2
+            ndw = 3
         
         diff_spg = self._spg.prepare()
 
@@ -86,7 +98,7 @@ def add_dif(target):
         # Atom.prepare() includes occupancy, defaulting to 1 when omitted.
         # Older emaps versions ignore that column unless nocc=0 is explicit.
         ret = dif.loadcrystal(diff_cell, diff_atoms, atn, diff_spg,
-                              ndw=self._dw, nocc=0, cty=cty)
+                              ndw=ndw, nocc=0, cty=cty)
 
         if ret != 0:
             dif.crystaldelete() #remove any memory from backend module

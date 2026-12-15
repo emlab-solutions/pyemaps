@@ -21,8 +21,10 @@ file i/o accoridng to the rule set in :ref:`Environment Variables <Environment V
 
 
 from pathlib import Path
+from decimal import Decimal
 import os
 import re
+import warnings
 
 # ------------------pyemaps data file and locations-------------
 #             set by PYEMAPS_DATAHOME 
@@ -328,6 +330,7 @@ from .spg.spg_dec import *
 
 from . import (XTLError, SPGError, CIFError, 
                SPGSettingNotInRangeError,SPGITMumberNotInRangeError)
+from .errors import PyemapsWarning
 
 
 cell_keys=['a','b','c','alpha','beta','gamma']
@@ -357,6 +360,7 @@ def _float_eq(a,b):
 # isotropic U, under its standard name and a variant some programs write
 U_ISO_KEYS = ('_atom_site_U_iso_or_equiv', '_atom_site_Uiso_or_equiv')
 ANISO_KEYS = ('11', '22', '33', '12', '13', '23')
+_ADP_NUMBER = re.compile(rf'({NUMERIC_PATTERN})(?:\(\d+\))?', re.VERBOSE)
 
 
 def _as_list(v):
@@ -581,6 +585,170 @@ def _validAtomSiteLabel(l):
     return False, l
 
     
+def _tensor_factors(cell):
+    """Isotropic-to-tensor and beta-to-B factors in CIF order 11,22,33,12,13,23."""
+    a, b, c, alpha, beta, gamma = (float(cell[k]) for k in cell_keys)
+    angles = np.array([alpha, beta, gamma])
+    if (not np.isfinite([a, b, c, *angles]).all() or min(a, b, c) <= 0
+            or np.any((angles <= 0) | (angles >= 180))):
+        raise ValueError('invalid cell for displacement parameters')
+    ca, cb, cg = np.where(angles == 90, 0., np.cos(np.radians(angles)))
+    metric = np.array([[a*a, a*b*cg, a*c*cb],
+                       [a*b*cg, b*b, b*c*ca],
+                       [a*c*cb, b*c*ca, c*c]])
+    if not np.isfinite(metric).all() or np.linalg.slogdet(metric)[0] != 1:
+        raise ValueError('invalid cell for displacement parameters')
+    reciprocal = np.linalg.inv(metric)
+    lengths = np.sqrt(reciprocal.diagonal())
+    products = np.outer(lengths, lengths)
+    indices = ([0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2])
+    # An isotropic displacement in a non-orthogonal cell has nonzero
+    # cross terms. The normalized reciprocal metric gives the cosines.
+    isotropic = reciprocal / products
+    np.fill_diagonal(isotropic, 1.0)
+    return isotropic[indices], 4.0 / products[indices]
+
+
+def _adp_row(columns, row, scale, filename, site):
+    """Read a scalar or tensor, reconciling redundant units at their printed precision."""
+    result = None
+    for unit, fields in columns.items():
+        # Mixed-unit loops can leave a whole set of columns unused for a site.
+        if all(col[row] in ('.', '?') for col in fields.values()):
+            continue
+        values, rounding = [], []
+        for tag, col in fields.items():
+            token = col[row]
+            match = _ADP_NUMBER.fullmatch(token) if isinstance(token, str) else None
+            value = float(match[1]) if match else np.nan
+            if not np.isfinite(value):
+                raise CIFError(filename, f'{site}, {tag} = {token!r}. Supply a finite displacement value.')
+            values.append(value)
+            if len(columns) > 1:
+                # Half a unit in the last printed place, separate from any
+                # parenthesized experimental uncertainty. Keep exact zeros.
+                exponent = Decimal(match[1]).as_tuple().exponent
+                rounding.append(0.5 * 10.0**exponent if value else 0.0)
+        if len(values) == 3:
+            warnings.warn(f'{site}, assuming zero {unit} cross terms because all three '
+                          'cross-term columns are omitted', PyemapsWarning, stacklevel=3)
+            values.extend([0.0] * 3)
+            rounding.extend([0.0] * 3)
+        converted = np.array(values) * scale[unit]
+        if not np.isfinite(converted).all():
+            raise CIFError(filename, f'{site}, {unit} displacement conversion overflowed')
+        if len(columns) == 1:
+            return converted
+        tolerance = np.array(rounding) * scale[unit]
+        if result is None:
+            result, error, source = converted, tolerance, unit
+        elif not np.allclose(result, converted, rtol=1e-12, atol=error + tolerance):
+            raise CIFError(filename, f'{site}, conflicting {source} and {unit} displacements')
+    return result
+
+
+def _adp_labels(block, tag, filename):
+    """Index a CIF table once, without guessing how ambiguous rows correspond."""
+    if tag not in block:
+        raise CIFError(filename, f'data_{block.name} requires {tag} to match displacement tensors')
+    index = {}
+    for i, label in enumerate(_as_list(block[tag])):
+        if not isinstance(label, str) or label in ('', '?', '.'):
+            raise CIFError(filename, f'data_{block.name}, invalid {tag} in row {i+1}')
+        if label in index:
+            raise CIFError(filename, f'data_{block.name}, duplicate {tag} {label!r}')
+        index[label] = i
+    return index
+
+
+def _adp_columns(block, filename):
+    """Collect complete tensor columns in CIF order. Only a whole unit may be absent."""
+    label = '_atom_site_aniso_label'
+    loop = next((tags for tags in block.loops if label in tags), ())
+    columns = {}
+    for unit in ('U', 'B', 'beta'):
+        tags = [f'_atom_site_aniso_{unit}_{k}' for k in ANISO_KEYS]
+        if not any(tag in block for tag in tags):
+            continue
+        if label not in block:
+            raise CIFError(filename, f'data_{block.name} requires {label} for anisotropic displacements')
+        if not any(tag in block for tag in tags[3:]):
+            tags = tags[:3]
+        for tag in tags:
+            if tag not in block:
+                raise CIFError(filename, f'data_{block.name}, incomplete tensor. Supply {tag}.')
+            if (loop and tag.lower() not in loop) or (not loop and isinstance(block[tag], list)):
+                raise CIFError(filename, f'data_{block.name}, {tag} must be in the same table as {label}')
+        columns[unit] = {tag: _as_list(block[tag]) for tag in tags}
+    if not columns and label in block:
+        raise CIFError(filename, f'data_{block.name}, missing anisotropic U, B or beta components')
+    return columns
+
+
+def _cif_displacements(block, cell, atoms, filename):
+    """Keep a common convention per crystal, matching tensor rows by site label."""
+    columns = _adp_columns(block, filename)
+    b_key = '_atom_site_B_iso_or_equiv'
+    u_key = next((key for key in U_ISO_KEYS if key in block), None)
+    if not columns and not u_key and b_key not in block:
+        for atom in atoms:
+            atom['d-w'] = 0.05
+        return 'iso'
+
+    labels = (_as_list(block['_atom_site_label']) if '_atom_site_label' in block
+              else [f'row {i+1}' for i in range(len(atoms))])
+    if len(labels) != len(atoms):
+        raise CIFError(filename, f'data_{block.name}, incorrect number of _atom_site_label values')
+    scalars = {}
+    for unit, key in [('U', u_key), ('B', b_key)]:
+        if key and key in block:
+            values = _as_list(block[key])
+            if len(values) != len(atoms):
+                raise CIFError(filename, f'data_{block.name}, incorrect number of values for {key}')
+            scalars[unit] = {key: values}
+
+    rows = {}
+    if columns:
+        by_label = _adp_labels(block, '_atom_site_label', filename)
+        rows = _adp_labels(block, '_atom_site_aniso_label', filename)
+        for label in rows:
+            if label not in by_label:
+                print(f'Warning: anisotropic displacement parameters for {label}, which isn\'t '
+                      'in the atom site list, are ignored')
+
+    # Preserve scalar B as iso, U-only imports as uij and B or beta tables as bij.
+    if 'U' in (columns or scalars):
+        dw = 'uij'
+        scale = {'U': 1.0, 'B': 1 / (8*np.pi**2)}
+    else:
+        dw = 'bij' if columns else 'iso'
+        scale = {'U': 8*np.pi**2, 'B': 1.0}
+    if dw != 'iso':
+        try:
+            isotropic, beta_to_b = _tensor_factors(cell)
+        except (ValueError, np.linalg.LinAlgError) as exc:
+            raise CIFError(filename, str(exc)) from exc
+        scale['beta'] = beta_to_b * scale['B']
+
+    for i, (label, atom) in enumerate(zip(labels, atoms)):
+        site = f'data_{block.name}, {label}'
+        if rows and label in rows:
+            tensor = _adp_row(columns, rows[label], scale, filename, site)
+            if tensor is None:
+                raise CIFError(filename, f'{site}, supply a complete displacement tensor')
+        else:
+            scalar = _adp_row(scalars, i, scale, filename, site)
+            if scalar is None:
+                raise CIFError(filename, f'{site}, supply a displacement tensor or isotropic B or U value')
+            if dw == 'iso':
+                atom['d-w'] = float(scalar[0])
+                continue
+            tensor = scalar[0] * isotropic
+        for key, value in zip(ANISO_KEYS, tensor):
+            atom['b' + key] = float(value)
+    return dw
+
+
 def loadCrystalCIFData(fn):
     """
     Read crystal data from a CIF file.
@@ -728,65 +896,7 @@ def loadCrystalCIFData(fn):
 
     atoms = [dict(symb=atlabels[i], x=xx[i], y=yy[i], z=zz[i], occ=occ[i]) for i in range(at_len)]
 
-    # Displacement parameters. Each atom starts from its isotropic value in the atom site
-    # table; an anisotropic table, which often lists only some atoms (no hydrogens, for
-    # example), then replaces the values of the atoms it lists, matched by label.
-    u_iso_key = next((k for k in U_ISO_KEYS if k in c_dict), None)
-    aniso_u = [k for k in ANISO_KEYS if f'_atom_site_aniso_U_{k}' in c_dict]
-    aniso_b = [k for k in ANISO_KEYS if f'_atom_site_aniso_B_{k}' in c_dict]
-
-    if '_atom_site_aniso_label' in c_dict:
-        if not aniso_u and not aniso_b:
-            raise CIFError(cfn, 'missing required unit cell keys such as _atom_site_aniso_U_NN or _atom_site_aniso_B_NN')
-        dw = 'uij' if aniso_u else 'bij'
-        letter, comps = ('U', aniso_u) if aniso_u else ('B', aniso_b)
-        iso_key = u_iso_key if letter == 'U' else (
-            '_atom_site_B_iso_or_equiv' if '_atom_site_B_iso_or_equiv' in c_dict else None)
-        iso = _getCIFFloats(_as_list(c_dict[iso_key])) if iso_key else [0.0] * at_len
-        if len(iso) != at_len:
-            iso = [0.0] * at_len
-        for i in range(at_len):
-            atoms[i]['b11'] = atoms[i]['b22'] = atoms[i]['b33'] = iso[i]
-            atoms[i]['b12'] = atoms[i]['b13'] = atoms[i]['b23'] = 0.0
-
-        aniso_labels = _as_list(c_dict['_atom_site_aniso_label'])
-        site_labels = _as_list(c_dict['_atom_site_label']) if '_atom_site_label' in c_dict else None
-        values = {k: _getCIFFloats(_as_list(c_dict[f'_atom_site_aniso_{letter}_{k}']))
-                  for k in comps}
-        for r, label in enumerate(aniso_labels):
-            if site_labels is None:
-                i = r                       # no site labels to match: same order assumed
-            elif label in site_labels:
-                i = site_labels.index(label)
-            else:
-                print(f'Warning: anisotropic displacement parameters for {label}, which isn\'t '
-                      'in the atom site list, are ignored')
-                continue
-            if i >= at_len:
-                continue
-            for k in comps:
-                if r < len(values[k]):
-                    atoms[i]['b' + k] = values[k][r]
-
-    elif u_iso_key:
-        dw = 'uij'
-        bxx = _getCIFFloats(_as_list(c_dict[u_iso_key]))
-        for i, b in enumerate(bxx):
-            atoms[i]['b11'] = atoms[i]['b22'] = atoms[i]['b33'] = b
-            atoms[i]['b12'] = atoms[i]['b13'] = atoms[i]['b23'] = 0.0
-
-
-    elif '_atom_site_B_iso_or_equiv' in c_dict:
-        dw = 'iso'
-
-        d_w = _getCIFFloats(_as_list(c_dict['_atom_site_B_iso_or_equiv']), 0.05)
-        for i, d in enumerate(d_w):
-            atoms[i]['d-w'] = d
-    else:
-        # assuming iso with default values of d-w
-        dw = 'iso'
-        for i in range(at_len):
-            atoms[i]['d-w'] = 0.05
+    dw = _cif_displacements(c_dict, cell, atoms, cfn)
 
     vatoms = []
     for at in atoms:  
@@ -979,7 +1089,7 @@ def loadCrystalCIFData(fn):
     return name, data
  
 _XTL_HEADER = re.compile(
-    r'crystal\s+([^:]+?)\s*:\s*dw\s*=\s*(iso|uij|bij)'
+    r'crystal\s+([^:]+?)\s*:\s*dw\s*=\s*(iso|uij|bij|beta)'
     r'(?:\s+occ\s*=\s*(1|par))?', re.IGNORECASE)
 
 
@@ -1004,6 +1114,13 @@ def _xtl_atom(fields, keys, per_site, filename, line_no):
         raise XTLError(filename, f'{where}: wrong number of fields in atom row')
 
     atom = dict(zip(keys, fields))
+    for key in keys[4:-1]:
+        try:
+            value = float(atom[key])
+        except ValueError as exc:
+            raise XTLError(filename, f'{where}: invalid displacement {atom[key]!r}') from exc
+        if not np.isfinite(value):
+            raise XTLError(filename, f'{where}: displacement values must be finite')
     atom['occ'] = occupancy
     return atom
 
@@ -1044,8 +1161,8 @@ def loadCrystalData(fn, cn=None):
                         raise XTLError(fn, f'line {line_no}: duplicate crystal header')
                     header = _XTL_HEADER.fullmatch(line.partition('#')[0].strip())
                     if not header:
-                        raise XTLError(fn, f'line {line_no}: expected crystal name, dw = iso, '
-                                       'uij or bij and optional occ = 1 or occ = par')
+                        raise XTLError(fn, f'line {line_no}: expected crystal name, dw = iso, uij, '
+                                       'bij or beta and optional occ = 1 or occ = par')
                     name, dw, occ = header.groups()
                     if cn and name.lower() != cn.lower():
                         raise XTLError(fn, 'mismatch of input name with builtin crystal name, only in builtin files')
@@ -1105,6 +1222,21 @@ def loadCrystalData(fn, cn=None):
             for key in required_keys:
                 if key not in data:
                     raise XTLError(fn, str(f'missing data for {key}'))
+
+            # The original XTL reader uses "bij" for dimensionless beta.
+            # Python's DW.bij stores CIF B in square angstroms.
+            if data['dw'] in ('bij', 'beta'):
+                try:
+                    _, beta_to_b = _tensor_factors(data['cell'])
+                    for atom in new_atoms:
+                        for key, factor in zip(ANISO_KEYS, beta_to_b):
+                            value = float(atom['b' + key]) * float(factor)
+                            if not np.isfinite(value):
+                                raise ValueError('beta displacement conversion overflowed')
+                            atom['b' + key] = value
+                except (ValueError, np.linalg.LinAlgError) as exc:
+                    raise XTLError(fn, str(exc)) from exc
+                data['dw'] = 'bij'
 
     except (FileNotFoundError,IOError) as e:
         raise XTLError(fn, str(e))

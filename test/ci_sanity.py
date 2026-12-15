@@ -43,6 +43,7 @@ SUITES = [
     ('unittests', 'run_unittests.py', r'Unit tests SUCCEEDED', 1),
     ('switching', 'run_crystal_switch.py', r'Crystal switching checks SUCCEEDED', 1),
     ('occupancy', 'run_occupancy.py', r'(?m)^OK$', 1),
+    ('displacements', 'run_displacements.py', r'(?m)^OK$', 1),
     ('images', 'run_expimage.py', r'Image reading checks SUCCEEDED', 1),
     ('cif', 'run_cifreader.py', r'CIF reader checks SUCCEEDED', 1),
     ('orientmap', 'run_orientmap.py', r'Orientation map checks SUCCEEDED', 1),

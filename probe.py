@@ -149,16 +149,14 @@ def _isotropic_b(atom, lattice):
     loc = [float(v) for v in atom.loc]
     if atom.atype == 1:
         return loc[3]
-    # U_eq = (1/3) sum_ij U_ij a*_i a*_j (a_i . a_j)
+    # B_eq = (1/3) sum_ij B_ij a*_i a*_j (a_i . a_j)
     rec = np.linalg.norm(np.linalg.inv(lattice).T, axis=1)     # a*, b*, c*
     g = lattice @ lattice.T
     t = loc[3:9]
     m = np.array([[t[0], t[3], t[4]], [t[3], t[1], t[5]], [t[4], t[5], t[2]]])
-    if atom.atype == 2:
-        # beta_ij = 2 pi^2 a*_i a*_j U_ij
-        m = m / (2.0 * math.pi ** 2 * np.outer(rec, rec))
-    ueq = float(np.sum(m * np.outer(rec, rec) * g)) / 3.0
-    return 8.0 * math.pi ** 2 * ueq
+    if atom.atype == 3:
+        m *= 8.0 * math.pi**2
+    return float(np.sum(m * np.outer(rec, rec) * g)) / 3.0
 
 
 def _site_orbit(crystal, atom, lattice):

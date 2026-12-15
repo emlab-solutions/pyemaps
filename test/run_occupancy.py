@@ -47,7 +47,7 @@ class XTLOccupancyTest(unittest.TestCase):
                 self.assertEqual([a.loc[-1] for a in cr.atoms], [1.0, 1.0])
 
     def test_per_site_occupancy(self):
-        for dw in ('iso', 'uij', 'bij'):
+        for dw in ('iso', 'uij', 'bij', 'beta'):
             with self.subTest(dw=dw):
                 thermal = '0.5' if dw == 'iso' else '0.01 0.02 0.03 0 0 -0.001'
                 self.write(f'dw={dw} OCC = PAR', f'Si#1 0 0 0 {thermal} 0',

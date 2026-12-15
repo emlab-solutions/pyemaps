@@ -19,6 +19,60 @@ The Li2MnO3, limno2 and LeadZirconateTitanate built-ins and both copies of
 SiAlONa (the dynamic sample and the stress test fixture) now declare their
 existing site occupancies explicitly.
 
+Thermal displacement parameters
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Diffraction and probe simulations now use the same
+`CIF displacement conventions <https://it.iucr.org/Gb/ch4o2v0001/Iatom_site_aniso.u_11.html>`_.
+In Python, ``DW.bij`` and ``DW.uij`` store B and U in Å², with Bᵢⱼ = 8π² Uᵢⱼ.
+Earlier diffraction calculations treated both tensors as U, while the probe
+calculation interpreted ``DW.bij`` as dimensionless β. Recheck results obtained
+with ``bij``, particularly high-angle reflections.
+
+When reading CIFs, sites without a tensor retain their isotropic displacement
+even if the two tables use different units. In an oblique cell, the
+`reciprocal angles <https://it.iucr.org/Gb/ch4o2v0001/Icell.convert_uiso_to_uij.html>`_
+determine the cross terms of an isotropic displacement in the CIF basis.
+The reader matches tensors by unique site label. If a site has both a
+tensor and an equivalent isotropic value, the tensor takes precedence.
+If the entire file omits displacement data, the default remains
+B = 0.05 Å². Otherwise every site needs a displacement value.
+
+Supply all six tensor components in a CIF. The reader still accepts three
+diagonal columns alone and warns that it assumes zero cross terms. Missing
+components in a partially filled tensor, non-finite values, duplicate labels
+and inconsistent B and U representations now raise an import error. When
+multiple units are present in a loop, leave the entire unused set of columns
+empty for that site using CIF ``.`` markers.
+
+Check the source units before using an older XTL file.
+
+- In the original XTL format, ``dw = bij`` means dimensionless β. The reader
+  accepts ``dw = beta`` as a synonym. On import it stores the corresponding
+  CIF Bᵢⱼ = 4βᵢⱼ / (aᵢ* aⱼ*) in Python, with reciprocal lengths in Å⁻¹.
+- Use ``dw = uij`` for U in Å². If an XTL file contains CIF B in Å²,
+  divide the six components by 8π² and use ``dw = uij``. Keep the occupancy
+  column unchanged. XTL displacement values must be finite.
+- For direct calls to the corrected ``emaps.dif.loadcrystal``, ``ndw=2``
+  copies dimensionless β unchanged. Use ``ndw=3`` for U in Å². pyEMAPS
+  sends U to both the corrected engine and emaps 2.12.0 for compatibility.
+
+Two built-in structures used mixed displacement conventions. Reload these
+crystals from the updated library and recalculate any saved simulations.
+Changing the header alone cannot repair older copies.
+
+- **Pentacene** now uses the 293 K structure of
+  `Mattheus et al. (2001) <https://doi.org/10.1107/S010827010100703X>`_
+  (`COD 2012157 <https://www.crystallography.net/cod/2012157.html>`_).
+  Inversion symmetry (``spg 2 1``) generates 44 carbon and 28 hydrogen atoms
+  per cell from 36 independent sites. Carbon uses the reported U tensors.
+  Hydrogen retains the reported isotropic U in the triclinic basis.
+- **LeadZirconateTitanate** uses the room-temperature monoclinic displacement
+  parameters from the Frantti *Cm* column and footnote d of
+  `Cox et al. (2005), Table V <https://doi.org/10.1103/PhysRevB.71.134110>`_.
+  These values use the precision published in that table. The original
+  cell, coordinates and site occupancies are unchanged.
+
 Version 2.15.0 Stable
 ---------------------
 
