@@ -1127,17 +1127,34 @@ class Crystal:
 
         **Fields:**
 
-        1. ``crystal``: the crystal name, then the Debye-Waller factor type after ``dw =``:
-           ``iso`` (the default), ``bij`` or ``uij``.
+        1. ``crystal`` gives the name, the Debye-Waller factor type
+           (``dw = iso``, ``bij`` or ``uij``) and optionally the occupancy mode.
         2. ``cell``: the six cell constants a, b, c (Å) and alpha, beta, gamma (degrees).
         3. ``atom``: one line per atom: the element symbol, then its values.
         4. ``spg``: the space group number and setting.
 
         **Atom values:**
 
-        - ``iso``: at least 4 numbers, x, y, z and d-w, then optionally occ (default 1.0).
-        - ``bij`` or ``uij``: at least 9 numbers, x, y, z, b11, b22, b33, b12, b13 and b23, then
-          optionally occ.
+        - For ``iso`` give x, y, z and d-w.
+        - For ``bij`` and ``uij`` give x, y, z and six components in the order
+          11, 22, 33, 12, 13, 23.
+
+        **Site occupancy**
+
+        If the header omits ``occ`` or specifies ``occ = 1``, every site is fully
+        occupied. The last column may be omitted or set to 1.0.
+
+        For partial occupancy, add ``occ = par`` after the ``dw`` setting.
+        End every atom row with its occupancy, including 1.0 for a full site.
+        Each value must be finite and between 0.0 and 1.0 inclusive.
+
+        .. code-block:: text
+
+            crystal Mixed: dw = iso occ = par
+            cell 4 4 4 90 90 90
+            atom Si 0.125 0.25 0.375 0.5 0.72
+            atom Al 0.125 0.25 0.375 0.5 0.28
+            spg 1 1
 
         **Where the file is looked for:**
 
