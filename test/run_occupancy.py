@@ -18,6 +18,7 @@ import numpy as np
 
 os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
 
+import pyemaps
 from pyemaps import Crystal, CrystalClassError, EMC
 from pyemaps.errors import XTLError
 from pyemaps.fileutils import loadCrystalData
@@ -76,13 +77,23 @@ class XTLOccupancyTest(unittest.TestCase):
                         with self.assertRaisesRegex(CrystalClassError, 'line 4'):
                             Crystal.from_xtl(str(self.path))
 
-    def test_builtin_partial_sites(self):
-        expected = {'SiAlONa': [0.72, 0.28], 'LeadZirconateTitanate': [0.52, 0.48],
+    def test_bundled_partial_sites(self):
+        expected = {'LeadZirconateTitanate': [0.52, 0.48],
                     'Li2MnO3': [0.875, 0.125, 0.875, 0.125], 'limno2': [0.48, 0.89]}
         for name, values in expected.items():
             with self.subTest(crystal=name):
                 cr = Crystal.from_builtin(name)
                 self.assertEqual([a.loc[-1] for a in cr.atoms if a.loc[-1] != 1], values)
+
+        # SiAlONa ships as a dynamic sample. The source tree also has a
+        # copy in cdata for the Bloch stress test, excluded from the wheel.
+        source = Path(__file__).resolve().parents[1]
+        package = Path(pyemaps.__file__).resolve().parent
+        for path in (source / 'cdata' / 'SiAlONa.xtl',
+                     package / 'samples' / 'dynamic' / 'SiAlONa.xtl'):
+            with self.subTest(path=path):
+                cr = Crystal.from_xtl(str(path))
+                self.assertEqual([a.loc[-1] for a in cr.atoms if a.loc[-1] != 1], [0.72, 0.28])
 
 
 class OccupancyTest(unittest.TestCase):
