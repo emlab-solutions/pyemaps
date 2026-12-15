@@ -87,7 +87,7 @@ class XTLOccupancyTest(unittest.TestCase):
 
         # SiAlONa ships as a dynamic sample. The source tree also has a
         # copy in cdata for the Bloch stress test, excluded from the wheel.
-        source = Path(__file__).resolve().parents[1]
+        source = Path(__file__).resolve().parents[2]
         package = Path(pyemaps.__file__).resolve().parent
         for path in (source / 'cdata' / 'SiAlONa.xtl',
                      package / 'samples' / 'dynamic' / 'SiAlONa.xtl'):

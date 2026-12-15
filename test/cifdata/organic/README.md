@@ -10,7 +10,7 @@ and compares the results with baselines, leaves them out: their Bloch runs take 
 | `2104364.cif` | paracetamol form I, C8 H9 N O2 (Acta Cryst. B, 2009) | P 1 21/n 1 (14, setting 2) | `run_cifreader.py`, the docs |
 | `7105574.cif` | paracetamol form II, C8 H9 N O2 (Chem. Commun., 2010) | P b c a (61, setting 1) | `run_cifreader.py` |
 
-- `run_cifreader.py` checks that glycine and paracetamol form II load with the right space
+- [`run_cifreader.py`](../../regression/run_cifreader.py) checks that glycine and paracetamol form II load with the right space
   group setting. They write their symmetry operators in upper case with an explicit `+`
   (`+X,+Y,+Z`, `1/2-X,1/2+Y,1/2-Z`), which pyEMAPS 2.9 couldn't match to its space group
   database. It also checks paracetamol form I's displacement parameters by atom label: its

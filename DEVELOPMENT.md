@@ -43,7 +43,8 @@ pyemaps
 ├─ samples        the sample scripts that ship with pyEMAPS, in a folder for each feature
 ├─ scattering     scattering factor data
 ├─ spg            space group data
-├─ test           the test suites and their baselines. Keep adding tests!
+├─ test           the test suites and their baselines
+│  └─ regression  crystal import, site occupancy and thermal displacement checks
 ├─ *.py           the package modules: crystals.py, display.py, stackimg.py and others
 └─ build_pyemaps  the build script
 </pre>
@@ -92,6 +93,15 @@ The suites can also be run on their own:
 python test\run_samples.py -bc all
 python test\run_features.py -bc all
 python test\run_unittests.py -bc all
+```
+
+The sanity suite also runs the crystal regression tests. Run them individually
+from the repository root with the following commands.
+
+```
+python test/regression/run_occupancy.py
+python test/regression/run_displacements.py
+python test/regression/run_cifreader.py
 ```
 
 More checks, which CI doesn't run:

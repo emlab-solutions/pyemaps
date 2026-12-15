@@ -11,7 +11,7 @@
 Checks for pyEMAPS' CIF reader (pyemaps/cifreader.py), on small CIF texts that each exercise
 one CIF 1.1 syntax rule, and on CIF errors.
 
-    python run_cifreader.py        # any arguments (such as ci_sanity's "-bc all") are ignored
+    python test/regression/run_cifreader.py
 
 Needs no license; runs in CI. Exits 1 if any check fails. Reading real crystal files is
 checked by run_features.py, whose CIF corpus results are compared with a baseline.
@@ -19,7 +19,9 @@ checked by run_features.py, whose CIF corpus results are compared with a baselin
 import os
 import sys
 import tempfile
+from pathlib import Path
 
+TEST_DIR = Path(__file__).resolve().parents[1]
 RESULTS = []
 
 
@@ -208,8 +210,7 @@ def c_file():
 
 def c_from_cif():
     from pyemaps import Crystal
-    here = os.path.dirname(os.path.abspath(__file__))
-    si = Crystal.from_cif(os.path.join(here, 'cifdata', '1010100.cif'))
+    si = Crystal.from_cif(TEST_DIR / 'cifdata' / '1010100.cif')
     assert si.name == '1010100', si.name
     return f'{si.name}: {len(si.atoms)} atoms'
 
@@ -375,8 +376,8 @@ def c_symop_match():
 
 # Real structures: cifcases holds the displacement-parameter cases; cifdata/organic the organic
 # (molecular) crystals, outside the run_features.py corpus, which reads only cifdata itself
-CIFCASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cifcases')
-ORGANIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cifdata', 'organic')
+CIFCASES = TEST_DIR / 'cifcases'
+ORGANIC = TEST_DIR / 'cifdata' / 'organic'
 
 
 def c_symop_cod():
