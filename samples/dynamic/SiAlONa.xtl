@@ -2,7 +2,7 @@
 
 # define crystal here
 
-crystal SiAlONa: dw = iso 
+crystal SiAlONa: dw = iso occ = par
 
 cell 24.54980 24.54980 24.54980 90.0 90.0 90.0
 

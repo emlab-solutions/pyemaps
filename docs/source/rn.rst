@@ -1,6 +1,24 @@
 Release Notes
 =============
 
+Unreleased
+----------
+
+Site occupancy in XTL files
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The XTL reader now checks each atom against the header. A missing ``occ``
+setting and ``occ = 1`` both mean full occupancy. In either case, omit the
+occupancy column or supply 1.0.
+
+If an older file contains any fractional or zero occupancies, add
+``occ = par`` after ``dw``, as in ``crystal SiAlONa: dw = iso occ = par``.
+Supply a finite value from 0.0 through 1.0 at the end of every atom row.
+The reader reports the file and line for invalid declarations or site values.
+The Li2MnO3, limno2 and LeadZirconateTitanate built-ins and both copies of
+SiAlONa (the dynamic sample and the stress test fixture) now declare their
+existing site occupancies explicitly.
+
 Version 2.15.0 Stable
 ---------------------
 

@@ -978,14 +978,35 @@ def loadCrystalCIFData(fn):
 
     return name, data
  
-def _get_atom_len(dw):
-    if dw == 'iso':
-        return len(at_iso_keys)
-    
-    if dw == 'uij' or dw == 'bij':
-        return len(at_noniso_keys)
-    
-    return -1 #error
+_XTL_HEADER = re.compile(
+    r'crystal\s+([^:]+?)\s*:\s*dw\s*=\s*(iso|uij|bij)'
+    r'(?:\s+occ\s*=\s*(1|par))?', re.IGNORECASE)
+
+
+def _xtl_atom(fields, keys, per_site, filename, line_no):
+    """Validate the site weight before the XTL row becomes an Atom."""
+    where = f'line {line_no}'
+    if len(fields) == len(keys) - 1:
+        if per_site:
+            raise XTLError(filename, f'{where}: occ = par requires an occupancy on every atom row')
+        occupancy = 1.0
+    elif len(fields) == len(keys):
+        try:
+            occupancy = float(fields[-1])
+        except ValueError as exc:
+            raise XTLError(filename, f'{where}: invalid occupancy {fields[-1]!r}') from exc
+        if not 0.0 <= occupancy <= 1.0:
+            raise XTLError(filename, f'{where}: occupancy must be finite and between 0 and 1')
+        if not per_site and occupancy != 1.0:
+            raise XTLError(filename, f'{where}: full occupancy requires 1.0. '
+                           'Use occ = par in the crystal header for partial occupancies')
+    else:
+        raise XTLError(filename, f'{where}: wrong number of fields in atom row')
+
+    atom = dict(zip(keys, fields))
+    atom['occ'] = occupancy
+    return atom
+
 
 def loadCrystalData(fn, cn=None):
     """
@@ -1009,56 +1030,28 @@ def loadCrystalData(fn, cn=None):
 
     data = {}
     
-    name=""
+    name = ""
+    atom_keys = None
+    per_site = False
     
     try:
         with open(fn) as f:
-            lines = f.readlines()
             atoms = []
-            for line in lines:
+            for line_no, line in enumerate(f, 1):
                 ln = line.strip().lower()
                 if ln.startswith('crystal'):
-                    token = line.split(':')
-                    
-                    cname = re.split(' +', token[0].strip())[1].strip()
-                    name = cname
-                    
+                    if atom_keys is not None:
+                        raise XTLError(fn, f'line {line_no}: duplicate crystal header')
+                    header = _XTL_HEADER.fullmatch(line.partition('#')[0].strip())
+                    if not header:
+                        raise XTLError(fn, f'line {line_no}: expected crystal name, dw = iso, '
+                                       'uij or bij and optional occ = 1 or occ = par')
+                    name, dw, occ = header.groups()
                     if cn and name.lower() != cn.lower():
                         raise XTLError(fn, 'mismatch of input name with builtin crystal name, only in builtin files')
-                    
-                    # parsing for dw and occ data
-                    dwocc = re.split(' =+', token[1].strip())
-                    owlen = len(dwocc)
-                    
-                    # dw = iso or
-                    # dw = iso occ = 1
-
-                    if owlen > 3 or owlen < 2:
-                        raise XTLError(fn, 'invalid dw and occ data input')
-
-                    dwkey = dwocc[0].strip().lower()
-                    if dwkey != 'dw':
-                        raise XTLError(fn, 'missing dye-waller factor key')
-
-                    dw = re.split(' +', dwocc[1].strip())[0]
-
-                    occ = 1.0 #default
-                    if owlen == 3:
-                        occkey = re.split(' +', dwocc[1].strip())[1].lower()
-                        if occkey and occkey != 'occ':
-                            raise XTLError(fn, 'missing occupancy key')
-                        
-                        occ = int(dwocc[2].strip())
-
-                    # validating dw:
-                    if dw != 'iso' and dw != 'uij' and dw != 'bij': 
-                        raise XTLError(fn, 'invalid dye-Waller facttor data: must be one of iso, bij and uij')
-
-                    data['dw'] = dw
-
-                    # if len(dwocc) == 3:
-                    #     occ = dwocc[2].strip()
-
+                    data['dw'] = dw.lower()
+                    atom_keys = at_iso_keys if data['dw'] == 'iso' else at_noniso_keys
+                    per_site = (occ or '1').lower() == 'par'
 
                 if ln.startswith('cell'):
                     
@@ -1073,25 +1066,9 @@ def loadCrystalData(fn, cn=None):
                     data['cell'] = cell
 
                 if ln.startswith('atom'):
-                    
-                    atomStr = ln[4:].strip()
-
-                    token = [n for n in re.split(' +', atomStr)]
-
-                    alen = _get_atom_len(data['dw'])
-                    tokenlen = len(token)
-                    if tokenlen < alen - 1 or tokenlen > alen:
-                        raise XTLError(fn, 'invalid unit cell input')
-
-                    if tokenlen == alen - 1:
-                        token.append(occ)
-
-                    atom = {}
-                    keys = at_iso_keys if data['dw']== 'iso' else at_noniso_keys
-                    
-                    for k, t in zip(np.array(keys), token):
-                        atom[k] = t
-                    atoms.append(atom)
+                    if atom_keys is None:
+                        raise XTLError(fn, f'line {line_no}: crystal header required before atom rows')
+                    atoms.append(_xtl_atom(ln[4:].split(), atom_keys, per_site, fn, line_no))
 
                 if ln.startswith('spg'):
 
