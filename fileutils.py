@@ -427,7 +427,13 @@ CIF_ALIASES = {
     '_atom_site_fract_y': '_atom_site.fract_y',
     '_atom_site_fract_z': '_atom_site.fract_z',
     '_atom_site_occupancy': '_atom_site.occupancy',
+    '_atom_site_calc_flag': '_atom_site.calc_flag',
 }
+
+# The values of _atom_site_calc_flag (cif_core): d, determined from the diffraction data;
+# calc (or c), calculated, as from the molecular geometry; dum, a dummy site, whose
+# coordinates have no meaning. Matched ignoring case.
+CALC_FLAGS = ('d', 'calc', 'c', 'dum')
 
 
 def _cif_text(value):
@@ -522,6 +528,41 @@ def _cif_floats(block, tag, values, filename, sites=None, what='value'):
                        '? if it is unknown.')
         raise CIFError(filename, f'{_cif_where(block, tag, token, site)}: {problem}')
     return out
+
+
+def _site_rows(block, columns, sites, filename):
+    '''
+    The rows of the atom site table that are atoms: every row but the dummy sites
+    (_atom_site_calc_flag dum), whose coordinates have no meaning. Their other values aren't
+    read, and one PyemapsWarning names them. A site with no flag, or ? or ., is an atom.
+
+    :raise CIFError: for a flag that isn't one of CALC_FLAGS, or if every site is a dummy.
+    '''
+    if '_atom_site_calc_flag' not in columns:
+        return list(range(len(sites)))
+    tag, flags = columns['_atom_site_calc_flag']
+    keep, dummies = [], []
+    for i, flag in enumerate(flags):
+        known = isinstance(flag, str) and flag.lower() in CALC_FLAGS
+        null = _cif_number(flag) in (UNKNOWN, INAPPLICABLE)
+        if not (known or null):
+            raise CIFError(filename, f'{_cif_where(block, tag, flag, sites[i])}: not a '
+                           f'calculation flag. Use {", ".join(CALC_FLAGS)}, or ? if unknown.')
+        (dummies if known and flag.lower() == 'dum' else keep).append(i)
+    if not keep:
+        raise CIFError(filename, f'data_{block.name}: every atom site is a dummy site ({tag} '
+                       'dum), so there are no atoms to simulate.')
+    if dummies:
+        names = ', '.join(sites[i] for i in dummies)
+        if len(dummies) == 1:
+            what = (f'site {names} ({tag} dum). Its coordinates have no meaning, so the model '
+                    'has no atom for it.')
+        else:
+            what = (f'sites {names} ({tag} dum). Their coordinates have no meaning, so the '
+                    'model has no atoms for them.')
+        warnings.warn(f'data_{block.name}: leaving out dummy {what}', PyemapsWarning,
+                      stacklevel=3)
+    return keep
 
 
 def _cif_int(block, tag, filename):
@@ -793,8 +834,14 @@ def _adp_columns(block, filename):
     return columns
 
 
-def _cif_displacements(block, cell, atoms, filename):
-    """Keep a common convention per crystal, matching tensor rows by site label."""
+def _cif_displacements(block, cell, atoms, filename, site_rows=None, nsites=None):
+    """
+    Keep a common convention per crystal, matching tensor rows by site label. *site_rows*
+    gives each atom's row in the site table of *nsites* rows (default: one atom per row), so
+    left-out sites, such as dummy sites, don't shift the scalar columns.
+    """
+    if site_rows is None:
+        site_rows, nsites = list(range(len(atoms))), len(atoms)
     columns = _adp_columns(block, filename)
     b_key = '_atom_site_B_iso_or_equiv'
     u_key = next((key for key in U_ISO_KEYS if key in block), None)
@@ -805,14 +852,14 @@ def _cif_displacements(block, cell, atoms, filename):
 
     _, labels = _cif_field(block, '_atom_site_label', filename)
     labels = (_as_list(labels) if labels is not None
-              else [f'row {i+1}' for i in range(len(atoms))])
-    if len(labels) != len(atoms):
+              else [f'row {i+1}' for i in range(nsites)])
+    if len(labels) != nsites:
         raise CIFError(filename, f'data_{block.name}, incorrect number of _atom_site_label values')
     scalars = {}
     for unit, key in [('U', u_key), ('B', b_key)]:
         if key and key in block:
             values = _as_list(block[key])
-            if len(values) != len(atoms):
+            if len(values) != nsites:
                 raise CIFError(filename, f'data_{block.name}, incorrect number of values for {key}')
             scalars[unit] = {key: values}
 
@@ -840,7 +887,8 @@ def _cif_displacements(block, cell, atoms, filename):
         scale['beta'] = beta_to_b * scale['B']
 
     diagonal = []
-    for i, (label, atom) in enumerate(zip(labels, atoms)):
+    for i, atom in zip(site_rows, atoms):
+        label = labels[i]
         site = f'data_{block.name}, {label}'
         if rows and label in rows:
             tensor = _adp_row(columns, rows[label], scale, filename, site, diagonal)
@@ -878,11 +926,16 @@ def loadCrystalCIFData(fn):
         :py:meth:`~pyemaps.crystals.Crystal.from_dict`.
     :rtype: tuple
     :raise ~pyemaps.errors.CIFError: if the file can't be found or read, or the data is missing
-        or invalid.
+        or invalid, including a site whose element pyEMAPS doesn't know.
     :raise ~pyemaps.errors.SPGError: if the space group can't be identified uniquely.
 
     The space group is matched against pyEMAPS' space group database, from the symmetry
     operators, the Hermann-Mauguin symbol or the space group number in the file.
+
+    Dummy sites, flagged ``dum`` by ``_atom_site_calc_flag``, have coordinates without
+    meaning, so they are left out, with a :py:class:`~pyemaps.errors.PyemapsWarning` that
+    names them; their values aren't read. Sites flagged ``d``, ``calc`` or ``c``, or not
+    flagged, are atoms.
     """
     from .cifreader import read_cif, CifSyntaxError
 
@@ -944,7 +997,8 @@ def loadCrystalCIFData(fn):
     # Atom sites: every column of the site table must have one value per site
     columns = {}
     for tag in ('_atom_site_label', '_atom_site_type_symbol', '_atom_site_fract_x',
-                '_atom_site_fract_y', '_atom_site_fract_z', '_atom_site_occupancy'):
+                '_atom_site_fract_y', '_atom_site_fract_z', '_atom_site_occupancy',
+                '_atom_site_calc_flag'):
         found, value = _cif_field(c_dict, tag, cfn)
         if found is not None:
             columns[tag] = (found, _as_list(value))
@@ -974,35 +1028,43 @@ def loadCrystalCIFData(fn):
     else:
         sites = [f'{s} (row {i+1})' for i, s in enumerate(atlabels)]
 
-    xx, yy, zz = (_cif_floats(c_dict, columns[t][0], columns[t][1], cfn, sites, 'coordinate')
+    # Classify the sites before reading their values: dummy sites are left out, and only
+    # the rows that are atoms are read and checked from here on
+    keep = _site_rows(c_dict, columns, sites, cfn)
+    kept_sites = [sites[i] for i in keep]
+
+    # Every atom's element must be known: none is dropped
+    elements = []
+    for i in keep:
+        valid, element = _validAtomSiteLabel(str(atlabels[i]))
+        if not valid:
+            where = _cif_where(c_dict, columns[species_tag][0], atlabels[i],
+                               sites[i] if species_tag == '_atom_site_type_symbol' else None)
+            raise CIFError(cfn, f'{where}: not a chemical element pyEMAPS knows. Give the '
+                           'element symbol, which an ion\'s charge may follow (as in Fe3+), in '
+                           '_atom_site_type_symbol; if the site isn\'t an atom, flag it '
+                           '_atom_site_calc_flag dum.')
+        elements.append(element)
+
+    def kept(tag):
+        found, values = columns[tag]
+        return found, [values[i] for i in keep]
+
+    xx, yy, zz = (_cif_floats(c_dict, *kept(t), cfn, kept_sites, 'coordinate')
                   for t in ('_atom_site_fract_x', '_atom_site_fract_y', '_atom_site_fract_z'))
 
     # Occupancy: 1 for every site if the column is omitted
-    occ = [1.0]*at_len
+    occ = [1.0]*len(keep)
     if '_atom_site_occupancy' in columns:
-        found, values = columns['_atom_site_occupancy']
-        occ = _cif_floats(c_dict, found, values, cfn, sites, 'occupancy')
+        occ = _cif_floats(c_dict, *kept('_atom_site_occupancy'), cfn, kept_sites, 'occupancy')
 
-    atoms = [dict(symb=str(atlabels[i]), x=xx[i], y=yy[i], z=zz[i], occ=occ[i])
-             for i in range(at_len)]
+    atoms = [dict(symb=elements[k], x=xx[k], y=yy[k], z=zz[k], occ=occ[k])
+             for k in range(len(keep))]
 
-    dw = _cif_displacements(c_dict, cell, atoms, cfn)
-
-    vatoms = []
-    for at in atoms:  
-        symb = at['symb']  
-        v, vsymb = _validAtomSiteLabel(symb)        
-        if not v:
-            print(f'Warning: unrecognized unit cell site label: {symb}, removing the corresponding unit cell')
-        else:
-            at['symb'] = vsymb
-            vatoms.append(at)
-
-    if len(vatoms) == 0:
-        raise CIFError(cfn, 'invalid unit cells')
+    dw = _cif_displacements(c_dict, cell, atoms, cfn, keep, at_len)
 
     data['dw'] = dw
-    data['atoms'] = vatoms  
+    data['atoms'] = atoms
     
         
     spgInCIF = False
