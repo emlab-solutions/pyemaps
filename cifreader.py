@@ -32,7 +32,9 @@ J. Appl. Cryst. 49 (2016) 277-284), which changes or adds:
 - ``[``, ``]``, ``{`` and ``}`` can't appear in unquoted values: they end them.
 
 Values are returned as strings, as written (without their delimiters): ``?`` and ``.`` are
-the strings ``'?'`` and ``'.'``. Looped values are lists of strings. A CIF 2.0 list is a
+the strings ``'?'`` and ``'.'``. Each is a :py:class:`CifValue`, a ``str`` that also records
+whether it was quoted (or a text field) and its line, so a quoted ``'?'``, which is text, can
+be told from the null marker ``?``. Looped values are lists of strings. A CIF 2.0 list is a
 :py:class:`CifList` (a tuple) and a table a :py:class:`CifTable` (a dict), so they're never
 mistaken for looped values.
 
@@ -49,6 +51,23 @@ class CifSyntaxError(ValueError):
     '''A file that doesn't follow the CIF syntax, with the line number and the reason.'''
 
 
+class CifValue(str):
+    '''
+    A value as written, without its delimiters. It is a ``str``, with two more attributes:
+    ``quoted``, true for a quoted value or a text field, and ``line``, the line it starts on
+    (0 if unknown).
+    '''
+
+    def __new__(cls, text, quoted=False, line=0):
+        value = super().__new__(cls, text)
+        value.quoted = quoted
+        value.line = line
+        return value
+
+    def __getnewargs__(self):
+        return (str(self), self.quoted, self.line)
+
+
 class CifList(tuple):
     '''A CIF 2.0 list value: its values, which are strings, lists or tables.'''
 
@@ -60,11 +79,13 @@ class CifTable(dict):
 class CifBlock:
     '''
     One data block: its data items by name. Names are case-insensitive. A value is a string,
-    or a list of strings for a looped data name.
+    or a list of strings for a looped data name. ``source`` is the file (or text) it was read
+    from.
     '''
 
-    def __init__(self, name):
+    def __init__(self, name, source=None):
         self.name = name
+        self.source = source
         self._items = {}
         self._names = []                       # data names as written, in order
         self.loops = []                        # each loop's data names, lower case
@@ -152,7 +173,7 @@ def _tokens(text, source):
             if n == len(lines):
                 raise CifSyntaxError(f'{source}, line {start + 1}: a text field (";") is '
                                      'never closed')
-            out.append((VALUE, '\n'.join(body), start + 1))
+            out.append((VALUE, CifValue('\n'.join(body), True, start + 1), start + 1))
             rest = lines[n][1:]
             n += 1
             _line_tokens(rest, n, source, out)
@@ -182,7 +203,7 @@ def _line_tokens(line, lineno, source, out):
                 if j + 1 == size or line[j + 1] in ' \t':    # CIF 1.1: quote + space ends it
                     break
                 j += 1
-            out.append((VALUE, line[i + 1:j], lineno))
+            out.append((VALUE, CifValue(line[i + 1:j], True, lineno), lineno))
             i = j + 1
             continue
         j = i
@@ -195,7 +216,7 @@ def _line_tokens(line, lineno, source, out):
         elif low.startswith(RESERVED):
             out.append((WORD, word, lineno))
         else:
-            out.append((VALUE, word, lineno))
+            out.append((VALUE, CifValue(word, False, lineno), lineno))
         i = j
 
 
@@ -219,7 +240,7 @@ def _tokens_cif2(text, source):
             end = text.find('\n;', i)
             if end < 0:
                 raise CifSyntaxError(f'{source}, line {line}: a text field (";") is never closed')
-            out.append((VALUE, text[i + 1:end], line))
+            out.append((VALUE, CifValue(text[i + 1:end], True, line), line))
             line += text.count('\n', i, end + 1)
             i = end + 2
             at_line_start = False
@@ -260,7 +281,7 @@ def _tokens_cif2(text, source):
         elif word.lower().startswith(RESERVED):
             out.append((WORD, word, line))
         else:
-            out.append((VALUE, word, line))
+            out.append((VALUE, CifValue(word, False, line), line))
         i = j
     return out
 
@@ -270,7 +291,7 @@ def _string_token(text, i, value, line, out):
     if i < len(text) and text[i] == ':':
         out.append((KEY, value, line))
         return i + 1
-    out.append((VALUE, value, line))
+    out.append((VALUE, CifValue(value, True, line), line))
     return i
 
 
@@ -288,7 +309,7 @@ def _blocks(tokens, source):
             name = word[5:]
             if not name:
                 raise CifSyntaxError(f'{where}: a data block without a name')
-            block = CifBlock(name)
+            block = CifBlock(name, source)
             blocks.append(block)
             k += 1
         elif kind == WORD and (low.startswith('save_') or low == 'global_'):
