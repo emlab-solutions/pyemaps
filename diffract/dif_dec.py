@@ -26,6 +26,16 @@ def _crystal_in_backend():
     return ref() if ref is not None else None
 
 
+def _backend_key(crystal, cty):
+    # Everything load() sends to the backend. Comparing it with the key saved at the last load
+    # tells whether the crystal was edited since: a replaced cell, atom list or space group, or
+    # an in-place change such as cell.a = 6 or atoms[0].loc[3] = 0.5.
+    atoms = tuple((a.symb, a.atype, tuple(a.prepare())) for a in crystal._atoms)
+    spg = crystal._spg
+    return (cty, crystal._dw, tuple(crystal._cell.prepare()), atoms,
+            (spg._number, spg._setting))
+
+
 def add_dif(target):
     import numpy as np
     from numpy import asfortranarray as farray
@@ -40,8 +50,9 @@ def add_dif(target):
         Load the crystal's data into the simulation backend.
 
         The backend uses each atom's occupancy, including zero. An omitted
-        occupancy means a fully occupied site. After editing a loaded crystal,
-        call :py:meth:`~pyemaps.crystals.Crystal.unload` before simulating again.
+        occupancy means a fully occupied site. Editing the crystal after it's
+        loaded, by replacing its cell, atoms or space group or changing them in
+        place, makes the next simulation load it again.
 
         The data stays in the backend's memory until :py:meth:`~pyemaps.crystals.Crystal.unload` is called or another crystal
         is loaded. The backend holds one crystal at a time for the whole process: using one
@@ -57,9 +68,13 @@ def add_dif(target):
         .. note::
 
             The simulation methods call this themselves, and skip it when the crystal is already
-            loaded, so you don't need to call it directly.
+            loaded and unchanged, so you don't need to call it directly. A Bloch session
+            uses the crystal as it was at :py:meth:`~pyemaps.crystals.Crystal.beginBloch`.
         """
-        if self.loaded() and cty == self._ltype:
+        key = _backend_key(self, cty)
+        # A deep copy of a loaded crystal also says it's loaded, so check which one is.
+        if self.loaded() and _crystal_in_backend() is self and \
+                key == getattr(self, '_lkey', None):
             return
 
         diff_cell = self._cell.prepare() #cell constant
@@ -107,6 +122,7 @@ def add_dif(target):
 
         self._loaded = True
         self._ltype = cty
+        self._lkey = key
         _in_backend['crystal'] = weakref.ref(self)
 
     def unload(self):

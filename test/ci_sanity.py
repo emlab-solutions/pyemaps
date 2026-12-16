@@ -44,6 +44,7 @@ SUITES = [
     ('switching', 'run_crystal_switch.py', r'Crystal switching checks SUCCEEDED', 1),
     ('occupancy', 'regression/run_occupancy.py', r'(?m)^OK$', 1),
     ('displacements', 'regression/run_displacements.py', r'(?m)^OK$', 1),
+    ('crystal reload', 'regression/run_crystal_reload.py', r'(?m)^OK$', 1),
     ('images', 'run_expimage.py', r'Image reading checks SUCCEEDED', 1),
     ('cif', 'regression/run_cifreader.py', r'CIF reader checks SUCCEEDED', 1),
     ('orientmap', 'run_orientmap.py', r'Orientation map checks SUCCEEDED', 1),
