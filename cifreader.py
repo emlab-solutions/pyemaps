@@ -32,7 +32,7 @@ A file that isn't UTF-8 is read as Latin-1.
 Files that start with the CIF 2.0 code (``#\\#CIF_2.0``, then whitespace) follow CIF 2.0
 (Bernstein et al., J. Appl. Cryst. 49 (2016) 277-284), which changes or adds:
 
-- the file must be UTF-8;
+- the file must be UTF-8, with a byte-order mark (U+FEFF) only at its start (section 3.1);
 - a single- or double-quoted value ends at the next matching quote, on the same line;
 - triple-quoted values (between three single or three double quotes), which may span lines;
 - lists, ``[value value ...]``, and tables, ``{"key":value ...}`` (quoted keys, each followed
@@ -70,6 +70,7 @@ _RESERVED_LEAD = {'$': 'is reserved for save frame references',
                   '[': 'is reserved as a delimiter', ']': 'is reserved as a delimiter'}
 MAX_LINE = 2048         # characters in a line, its ending not counted: CIF 1.1 and 2.0
 MAX_NAME = 75           # characters in a CIF 1.1 data name, block code or frame code
+_BOM = chr(0xFEFF)      # the byte-order mark, as a character
 
 
 def _name_key(name):
@@ -170,18 +171,17 @@ def read_cif(path):
     path = os.fspath(path)
     with open(path, 'rb') as f:
         raw = f.read()
-    if raw.startswith(codecs.BOM_UTF8):
-        raw = raw[len(codecs.BOM_UTF8):]
+    body = raw[len(codecs.BOM_UTF8):] if raw.startswith(codecs.BOM_UTF8) else raw
     try:
-        text = raw.decode('utf-8')
+        text = raw.decode('utf-8')             # a byte-order mark stays, for _tokens to skip
     except UnicodeDecodeError as e:
-        if _is_cif2(raw[:16].decode('latin-1')):
+        if _is_cif2(body[:16].decode('latin-1')):
             before = raw[:e.start].decode('utf-8')
             line = before.replace('\r\n', '\n').replace('\r', '\n').count('\n') + 1
             raise CifSyntaxError(f'{path}, line {line}: a CIF 2.0 file must be UTF-8, but byte '
                                  f'0x{raw[e.start]:02x} isn\'t valid UTF-8 here. Save the file '
                                  'as UTF-8.') from None
-        text = raw.decode('latin-1')           # CIF 1.1 written in a single-byte encoding
+        text = body.decode('latin-1')          # CIF 1.1 written in a single-byte encoding
     return parse_cif(text, path)
 
 
@@ -201,7 +201,7 @@ OPENERS = {'[': ']', '{': '}'}
 def _tokens(text, source):
     '''(kind, text, line number) for every token, comments and whitespace removed.'''
     text = text.replace('\r\n', '\n').replace('\r', '\n')
-    if text.startswith('\ufeff'):                      # a byte-order mark, decoded
+    if text.startswith(_BOM):                          # one byte-order mark, decoded
         text = text[1:]
     lengths = [len(line) for line in text.split('\n')]
     if lengths and max(lengths) > MAX_LINE:
@@ -209,7 +209,14 @@ def _tokens(text, source):
         raise CifSyntaxError(f'{source}, line {n + 1}: the line has {lengths[n]} characters, but '
                              f'CIF allows at most {MAX_LINE}, not counting the line ending. '
                              'Break it into shorter lines.')
-    if _is_cif2(text):
+    if _is_cif2(text.lstrip(_BOM)):
+        stray = text.find(_BOM)
+        if stray >= 0:
+            line_start = text.rfind('\n', 0, stray) + 1
+            line = text.count('\n', 0, stray) + 1
+            raise CifSyntaxError(f'{source}, line {line}, column {stray - line_start + 1}: a '
+                                 'byte-order mark (U+FEFF, an invisible character) is allowed '
+                                 'only at the start of a CIF 2.0 file (section 3.1). Delete it.')
         return _tokens_cif2(text, source)
     lines = text.split('\n')
     out = []

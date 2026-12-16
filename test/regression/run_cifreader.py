@@ -306,6 +306,29 @@ def c_lengths():
            'refused at 76; CIF 2.0 names of any length'
 
 
+def c_cif2_bom():
+    '''A CIF 2.0 file may have a byte-order mark (U+FEFF) only at its start (section 3.1).'''
+    from pyemaps.cifreader import read_cif, CifSyntaxError
+    bom = chr(0xFEFF)
+    assert parse(bom + CIF2 + 'data_b\n_a [1]\n')[0]['_a'] == ('1',)
+    refused(CIF2 + f'data_b\n_a x{bom}y\n', 'line 3, column 5', 'U+FEFF', 'section 3.1')
+    refused(CIF2 + f"data_b\n_a 'x'\n_t\n;\n{bom}\n;\n", 'line 6, column 1')
+    refused(bom + bom + CIF2 + 'data_b\n_a 1\n', 'line 1, column 1')
+    assert parse(f'data_b\n_a x{bom}y\n')[0]['_a'] == f'x{bom}y'      # CIF 1.1: not checked
+    with tempfile.TemporaryDirectory() as tmp:                      # a file starting with two
+        fn = os.path.join(tmp, 'bom2.cif')
+        with open(fn, 'wb') as f:
+            f.write(b'\xef\xbb\xbf' * 2 + b'#\\#CIF_2.0\ndata_b\n_a 1\n')
+        try:
+            read_cif(fn)
+        except CifSyntaxError as e:
+            assert 'line 1, column 1' in str(e), e
+        else:
+            raise AssertionError('a CIF 2.0 file starting with two byte-order marks was read')
+    return 'one at the start read; one in a value, a text field or a second at the start ' \
+           'refused, with line and column; CIF 1.1 unchanged'
+
+
 def c_errors():
     msgs = [refused("data_e\n_a 'open\n", 'line 2', 'never closed'),
             refused('data_e\n_a\n;never closed\n', 'text field'),
@@ -815,6 +838,7 @@ def main():
                      ('Unicode data names', c_unicode_names),
                      ('data block names are unique in a file', c_block_names),
                      ('line and name length limits', c_lengths),
+                     ('CIF 2.0 byte-order mark only at the start', c_cif2_bom),
                      ('syntax errors are refused with their line', c_errors),
                      ('file encodings', c_file),
                      ('Crystal.from_cif reads a corpus file', c_from_cif),
