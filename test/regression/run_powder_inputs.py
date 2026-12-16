@@ -76,4 +76,5 @@ class PowderInputTest(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    unittest.main()
+    # ci_sanity passes -bc all, but these checks require no saved baseline.
+    unittest.main(argv=[__file__] if sys.argv[1:] == ['-bc', 'all'] else None)
