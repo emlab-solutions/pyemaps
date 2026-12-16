@@ -74,6 +74,7 @@ def add_bloch(target):
 
     BIMG_EXT = '.im3'
     MAX_BIMGFN = 256
+    MAX_IM3_IMAGES = 65535  # the .im3 header's image count is an unsigned 16-bit number
     CBED_MODE = DEF_MODE + 1
     GPU_UNAVAILABLE = -4    # getimage: the GPU can't make the images, and nothing was done
 
@@ -545,23 +546,28 @@ def add_bloch(target):
             det_size, ndep * (bloch.getncalcbeams() if nType == TY_LACBED else 1), thlist,
             requested)
 
-       # save the input as optional control attributes
-       imgfn =''
-       if bSave:
-            imgfn, bfn, l = self._getBlochFN()
-            if l > MAX_BIMGFN-1:
-                raise BlochError(f'File name must not exceed {MAX_BIMGFN-1}')
-
-            if bloch.openimgfile(det_size, ndep, bfn, l) != 0:
-                raise BlochError('Error opening file for write, check if you have write permission')
-
        isLACBED = (nType == TY_LACBED)
-    #    for th in thlist:
        nslices = ndep
        nout = 0
        if isLACBED:
            nout = bloch.getncalcbeams()
            nslices = ndep*nout
+
+       # save the input as optional control attributes
+       imgfn =''
+       if bSave:
+            # The file's header holds the image count in 16 bits. A LACBED run writes one
+            # image per beam and thickness, so the count is nslices, not ndep (#316).
+            if nslices > MAX_IM3_IMAGES:
+                raise BlochError(f'Cannot save {nslices:,} images to one file: its header '
+                                 f'holds at most {MAX_IM3_IMAGES:,}. Use fewer thicknesses '
+                                 f'or beams, or save the returned images yourself.')
+            imgfn, bfn, l = self._getBlochFN()
+            if l > MAX_BIMGFN-1:
+                raise BlochError(f'File name must not exceed {MAX_BIMGFN-1}')
+
+            if bloch.openimgfile(det_size, nslices, bfn, l) != 0:
+                raise BlochError('Error opening file for write, check if you have write permission')
 
        bimg = farray(np.zeros((det_size, det_size, nslices), dtype=np.float32))
        thl = farray(np.array(thlist), dtype=int)
