@@ -89,12 +89,38 @@ def add_powder(target):
             second the intensities. If the calculation fails, a message is printed and the array
             is all zeros.
         :rtype: numpy.ndarray
+        :raise ValueError: if *kv*, *t2max*, *smax* or *gamma* isn't a positive number, *eta*
+            isn't between 0 and 1, or, with *bg*, *bgamma* or *bmfact* isn't positive.
 
         To plot the result, pass it to :py:meth:`~pyemaps.crystals.Crystal.plotPowder`.
         """
+        import math
         import numpy as np
         from numpy import asfortranarray as farray
-        
+
+        # Invalid values used to reach a STOP in emaps, which ended the Python process (#119).
+        def number(name, v):
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                raise ValueError(f'{name} must be a number, not {v!r}') from None
+            if not math.isfinite(v):
+                raise ValueError(f'{name} must be finite, not {v}')
+            return v
+
+        for name, v in (('kv', kv), ('t2max', t2max), ('smax', smax), ('gamma', gamma)):
+            if number(name, v) <= 0:
+                raise ValueError(f'{name} must be positive, not {v}')
+        if float(gamma) <= 1e-17:       # emaps' own limit for the peak width
+            raise ValueError(f'gamma must be greater than 1e-17, not {gamma}')
+        if not 0 <= number('eta', eta) <= 1:
+            raise ValueError(f'eta must be between 0 and 1, not {eta}')
+        if bg:
+            for name, v in (('bamp', bamp), ('bgamma', bgamma), ('bmfact', bmfact)):
+                number(name, v)
+            if float(bgamma) <= 0 or float(bmfact) <= 0:
+                raise ValueError(f'bgamma and bmfact must be positive, not {bgamma} and {bmfact}')
+
         self.load()
           
         rawP = farray(np.zeros((2,1000), dtype=np.float32))
@@ -104,6 +130,9 @@ def add_powder(target):
                 isbgdon = bg, bamp = bamp, bgamma = bgamma, 
                 bmfact = bmfact)
 
+        if ret == 2:
+            # emaps 2.13.0 and later: an input the checks above didn't catch
+            raise ValueError(f'invalid powder input for {self.name}')
         if ret != 0:
             print(f'Error generating powder data for {self.name}')
 
