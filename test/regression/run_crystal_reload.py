@@ -92,10 +92,11 @@ class CrystalReloadTest(unittest.TestCase):
         self.check(factors, edit)
 
     def test_unchanged_crystal_does_not_reload(self):
-        factors(self.si)
-        key = self.si._lkey
-        factors(self.si)
+        # generateCSF unloads the crystal when it's done, so use calculations that don't.
         self.si.vlen((1, 0, 0))
+        key = self.si._lkey
+        self.si.vlen((1, 1, 0))
+        self.si.d2r((1.0, 0.0, 0.0))
         self.assertIs(self.si._lkey, key)
 
     def test_copy_of_loaded_crystal(self):
