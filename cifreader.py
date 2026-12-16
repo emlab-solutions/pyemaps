@@ -23,7 +23,9 @@ It follows the CIF 1.1 syntax (https://www.iucr.org/resources/cif/spec/version1.
 - ``#`` starts a comment, outside values; ``data_``, ``loop_``, ``save_``, ``global_`` and
   ``stop_`` are reserved words; save frames (dictionaries) and global blocks are skipped;
 - an unquoted value can't start with ``$`` (reserved for save frame references, paragraph
-  32), ``[`` or ``]`` (reserved for future delimiters, paragraph 19): quote it.
+  32), ``[`` or ``]`` (reserved for future delimiters, paragraph 19): quote it;
+- a line has at most 2048 characters, its ending not counted (paragraph 28), and a data
+  name, block code or save frame code at most 75 (paragraphs 29 and 30).
 
 A file that isn't UTF-8 is read as Latin-1.
 
@@ -41,7 +43,8 @@ Files that start with the CIF 2.0 code (``#\\#CIF_2.0``, then whitespace) follow
   decoded in text fields. CIF 1.1 text fields are read as written, since line folding is
   only a convention there, not part of the syntax;
 - data names and block names match by Unicode canonical caseless matching (section 3.4).
-  For the ASCII names of CIF 1.1, that is the same as ignoring case.
+  For the ASCII names of CIF 1.1, that is the same as ignoring case;
+- names may be any length; lines still have at most 2048 characters (sections 3.4 and 4).
 
 Values are returned as strings, as written (without their delimiters): ``?`` and ``.`` are
 the strings ``'?'`` and ``'.'``. Each is a :py:class:`CifValue`, a ``str`` that also records
@@ -65,6 +68,8 @@ _CIF2_HEADING = re.compile(r'#\\#CIF_2\.0(?=[ \t\r\n]|\Z)')
 # Characters an unquoted value can't start with, besides the quotes, "_" and "#"
 _RESERVED_LEAD = {'$': 'is reserved for save frame references',
                   '[': 'is reserved as a delimiter', ']': 'is reserved as a delimiter'}
+MAX_LINE = 2048         # characters in a line, its ending not counted: CIF 1.1 and 2.0
+MAX_NAME = 75           # characters in a CIF 1.1 data name, block code or frame code
 
 
 def _name_key(name):
@@ -196,8 +201,14 @@ OPENERS = {'[': ']', '{': '}'}
 def _tokens(text, source):
     '''(kind, text, line number) for every token, comments and whitespace removed.'''
     text = text.replace('\r\n', '\n').replace('\r', '\n')
-    if text.startswith('﻿'):                      # a byte-order mark, decoded
+    if text.startswith('\ufeff'):                      # a byte-order mark, decoded
         text = text[1:]
+    lengths = [len(line) for line in text.split('\n')]
+    if lengths and max(lengths) > MAX_LINE:
+        n = next(n for n, size in enumerate(lengths) if size > MAX_LINE)
+        raise CifSyntaxError(f'{source}, line {n + 1}: the line has {lengths[n]} characters, but '
+                             f'CIF allows at most {MAX_LINE}, not counting the line ending. '
+                             'Break it into shorter lines.')
     if _is_cif2(text):
         return _tokens_cif2(text, source)
     lines = text.split('\n')
@@ -254,8 +265,13 @@ def _line_tokens(line, lineno, source, out):
         word = line[i:j]
         low = word.lower()
         if c == '_':
+            _check_name_length('data name', word, word, 29, lineno, source)
             out.append((TAG, word, lineno))
         elif low.startswith(RESERVED):
+            if low.startswith('data_'):
+                _check_name_length('data block code', word[5:], word, 30, lineno, source)
+            elif low.startswith('save_'):
+                _check_name_length('save frame code', word[5:], word, 30, lineno, source)
             out.append((WORD, word, lineno))
         elif c in _RESERVED_LEAD:
             raise _reserved_lead(word, lineno, source)
@@ -268,6 +284,16 @@ def _reserved_lead(word, line, source):
     '''The error for an unquoted value that starts with a reserved character.'''
     return CifSyntaxError(f'{source}, line {line}: the unquoted value {word!r} starts with '
                           f'"{word[0]}", which {_RESERVED_LEAD[word[0]]}. Quote the value.')
+
+
+def _check_name_length(what, name, word, paragraph, line, source):
+    '''Refuse a CIF 1.1 data name, block code or frame code (*name*, part of *word*) that is
+    longer than MAX_NAME characters.'''
+    if len(name) > MAX_NAME:
+        shown = word if len(word) <= 40 else word[:37] + '...'
+        raise CifSyntaxError(f'{source}, line {line}: the {what} {shown} has {len(name)} '
+                             f'characters, but CIF 1.1 allows at most {MAX_NAME} (paragraph '
+                             f'{paragraph}). Shorten it.')
 
 
 def _tokens_cif2(text, source):
@@ -343,10 +369,10 @@ _FOLD = re.compile(r'\\[ \t]*(?:\n|\Z)')                    # fold separator
 
 
 def _text_field_cif2(content):
-    '''A CIF 2.0 text field's value, with the text prefix (§5.2) and line folding (§5.3) undone.
-
-    *content* is everything between the opening ";" and the closing newline-";". A field that
-    follows neither protocol is returned as written.
+    '''
+    A CIF 2.0 text field's value, with the text prefix (section 5.2) and line folding (5.3)
+    protocols undone. *content* is everything between the opening ";" and the closing
+    newline-";". A field that follows neither protocol is returned as written.
     '''
     lines = content.split('\n')
     m = _PREFIX_LINE.fullmatch(lines[0])

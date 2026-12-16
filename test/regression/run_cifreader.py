@@ -275,11 +275,35 @@ def c_block_names():
     '''No two data blocks may share a name: CIF 1.1 paragraphs 6 and 26, CIF 2.0 section 3.4.'''
     refused('data_Si\n_a 1\ndata_x\n_a 2\ndata_si\n_a 3\n', 'line 5', 'data_si', 'on line 1',
             'unique')
-    refused(CIF2 + 'data_café\n_a 1\ndata_CAFÉ\n_a 2\n', 'line 4', 'on line 2')
+    refused(CIF2 + 'data_caf\u00e9\n_a 1\ndata_CAFE\u0301\n_a 2\n', 'line 4', 'on line 2')
     blocks = parse('data_a\n_x 1\nsave_a\n_y 2\nsave_\ndata_b\n_x 2\n')
     assert [b.name for b in blocks] == ['a', 'b'], [b.name for b in blocks]
     return 'Si and si, and composed and decomposed names in CIF 2.0, refused; a save frame ' \
            'may share a block\'s name'
+
+
+def c_lengths():
+    '''Lines have at most 2048 characters in CIF 1.1 (paragraph 28) and 2.0 (section 4); data
+    names, block codes and frame codes at most 75 in CIF 1.1 (paragraphs 29, 30), any number
+    in CIF 2.0 (section 3.4).'''
+    name75, name76 = '_' + 'n' * 74, '_' + 'n' * 75
+    code75, code76 = 'c' * 75, 'c' * 76
+    value = 'v' * (2048 - 3)                                # "_a " + value: 2048 characters
+    for head in ('', CIF2):
+        b = parse(head + f'data_{code75}\n_a {value}\n{name75} 1\nsave_{code75}\n_x 1\nsave_\n'
+                  f'_t\n;\n{name76} in a text field is text\n;\n')[0]
+        assert b.name == code75 and b['_a'] == value and b[name75] == '1', b.keys()
+        line = 2 + bool(head)
+        refused(head + f'data_d\n_a {value}x\n', f'line {line}', 'has 2049 characters', '2048')
+        refused(head + f'data_d\r\n_t\r\n;\r\n{"t" * 2049}\r\n;\r\n', f'line {line + 2}', '2049')
+    refused(f'data_d\n{name76} 1\n', 'line 2', 'data name', '76 characters', 'paragraph 29')
+    refused(f'data_d\nloop_\n{name76}\n1\n', 'line 3', 'data name', '...')
+    refused(f'data_{code76}\n_a 1\n', 'line 1', 'data block code', '76 characters', 'paragraph 30')
+    refused(f'data_d\nsave_{code76}\n_x 1\nsave_\n', 'line 2', 'save frame code', 'paragraph 30')
+    b = parse(CIF2 + f'data_{code76 * 3}\n{name76 * 3} 1\nsave_{code76}\n_x 1\nsave_\n')[0]
+    assert len(b.name) == 228 and b[name76 * 3] == '1', b.keys()
+    return '2048-character lines in both, refused at 2049; 75-character names in CIF 1.1, ' \
+           'refused at 76; CIF 2.0 names of any length'
 
 
 def c_errors():
@@ -790,6 +814,7 @@ def main():
                      ('CIF 2.0 files are UTF-8', c_cif2_utf8),
                      ('Unicode data names', c_unicode_names),
                      ('data block names are unique in a file', c_block_names),
+                     ('line and name length limits', c_lengths),
                      ('syntax errors are refused with their line', c_errors),
                      ('file encodings', c_file),
                      ('Crystal.from_cif reads a corpus file', c_from_cif),
