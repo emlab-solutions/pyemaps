@@ -36,7 +36,10 @@ determine the cross terms of an isotropic displacement in the CIF basis.
 The reader matches tensors by unique site label. If a site has both a
 tensor and an equivalent isotropic value, the tensor takes precedence.
 If the entire file omits displacement data, the default remains
-B = 0.05 Å². Otherwise every site needs a displacement value.
+B = 0.05 Å². Otherwise every site needs a displacement value. A file that
+gives a site's displacement as unknown (``?``) or inapplicable (``.``), for
+example on a dummy site, now raises an import error. Earlier versions loaded
+it with 0 or 0.05 for that site.
 
 Supply all six tensor components in a CIF. The reader still accepts three
 diagonal columns alone and warns that it assumes zero cross terms. Missing

@@ -290,20 +290,23 @@ def c_aniso_b():
     text = ('data_b\n' + CELL +
             'loop_\n_atom_site_label\n_atom_site_fract_x\n_atom_site_fract_y\n'
             '_atom_site_fract_z\n_atom_site_B_iso_or_equiv\n'
-            'Fe 0 0 0 0.5\nO 0.5 0.5 0.5 0.7\n'
+            'Fe 0 0 0 0.5\nO 0.5 0.5 0.5 0.7\nN 0.25 0.25 0.25 0.6\n'
             'loop_\n_atom_site_aniso_label\n_atom_site_aniso_B_11\n_atom_site_aniso_B_22\n'
-            '_atom_site_aniso_B_33\nO 0.61 0.62 0.63\n')
+            '_atom_site_aniso_B_33\nO 0.61 0.62 0.63\nN 0.41 0.42 0.43\n')
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always', PyemapsWarning)
         _, data, _ = load(text)
-    assert any(w.category is PyemapsWarning and 'O, assuming zero B cross terms' in str(w.message)
-               for w in caught), caught
-    fe, o = data['atoms']
+    # One warning for the structure, naming every diagonal-only site
+    cross = [str(w.message) for w in caught
+             if w.category is PyemapsWarning and 'assuming zero cross terms' in str(w.message)]
+    assert len(cross) == 1 and 'for O, N:' in cross[0], caught
+    fe, o, n = data['atoms']
+    assert (n['b11'], n['b22'], n['b33'], n['b12']) == (0.41, 0.42, 0.43, 0), n
     assert data['dw'] == 'bij', data['dw']
     assert (o['b11'], o['b22'], o['b33']) == (0.61, 0.62, 0.63), o
     assert (o['b12'], o['b13'], o['b23']) == (0, 0, 0), o
     assert (fe['b11'], fe['b22'], fe['b33']) == (0.5, 0.5, 0.5), fe
-    return 'B tables matched by label too; Fe keeps its B_iso'
+    return 'B tables matched by label too; Fe keeps its B_iso; one cross-term warning for O and N'
 
 
 def c_single_atom():

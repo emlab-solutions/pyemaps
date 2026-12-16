@@ -609,8 +609,12 @@ def _tensor_factors(cell):
     return isotropic[indices], 4.0 / products[indices]
 
 
-def _adp_row(columns, row, scale, filename, site):
-    """Read a scalar or tensor, reconciling redundant units at their printed precision."""
+def _adp_row(columns, row, scale, filename, site, diagonal=None):
+    """
+    Read a scalar or tensor, reconciling redundant units at their printed precision.
+    A tensor given by its three diagonal columns alone is added to *diagonal*, so the
+    caller can warn once for the whole structure.
+    """
     result = None
     for unit, fields in columns.items():
         # Mixed-unit loops can leave a whole set of columns unused for a site.
@@ -630,8 +634,8 @@ def _adp_row(columns, row, scale, filename, site):
                 exponent = Decimal(match[1]).as_tuple().exponent
                 rounding.append(0.5 * 10.0**exponent if value else 0.0)
         if len(values) == 3:
-            warnings.warn(f'{site}, assuming zero {unit} cross terms because all three '
-                          'cross-term columns are omitted', PyemapsWarning, stacklevel=3)
+            if diagonal is not None and site not in diagonal:
+                diagonal.append(site)
             values.extend([0.0] * 3)
             rounding.extend([0.0] * 3)
         converted = np.array(values) * scale[unit]
@@ -730,10 +734,11 @@ def _cif_displacements(block, cell, atoms, filename):
             raise CIFError(filename, str(exc)) from exc
         scale['beta'] = beta_to_b * scale['B']
 
+    diagonal = []
     for i, (label, atom) in enumerate(zip(labels, atoms)):
         site = f'data_{block.name}, {label}'
         if rows and label in rows:
-            tensor = _adp_row(columns, rows[label], scale, filename, site)
+            tensor = _adp_row(columns, rows[label], scale, filename, site, diagonal)
             if tensor is None:
                 raise CIFError(filename, f'{site}, supply a complete displacement tensor')
         else:
@@ -746,6 +751,11 @@ def _cif_displacements(block, cell, atoms, filename):
             tensor = scalar[0] * isotropic
         for key, value in zip(ANISO_KEYS, tensor):
             atom['b' + key] = float(value)
+    if diagonal:
+        sites = ', '.join(s.split(', ', 1)[1] for s in diagonal)
+        warnings.warn(f'data_{block.name}, assuming zero cross terms for {sites}: all three '
+                      'cross-term columns are omitted. Supply explicit zeros to silence this '
+                      'warning.', PyemapsWarning, stacklevel=3)
     return dw
 
 
