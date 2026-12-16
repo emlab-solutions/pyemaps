@@ -121,6 +121,9 @@ explain the change in your pull request.
 
 ## Documentation
 
+The [CIF import specification and implementation plan](docs/CIF_IMPORT_PLAN.md)
+records the proposed validation rules and regression checks for crystal import.
+
 The documentation source is in `docs\source`. The API pages are generated from the docstrings, so
 the build imports pyEMAPS: install your build first. Then:
 
