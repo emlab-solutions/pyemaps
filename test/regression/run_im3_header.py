@@ -65,6 +65,8 @@ class Im3HeaderTest(unittest.TestCase):
     def check(self, thickness, kind):
         images, path = self.saved(thickness, kind)
         (ncol, nrow, ndepth, _), data = read_im3(path)
+        # The file name has a one-second time stamp: remove it, so the next save is new.
+        path.unlink()
         self.assertEqual((ncol, nrow), (DET, DET))
         self.assertEqual(ndepth, len(images))
         self.assertEqual(data.size, ndepth * DET * DET)
