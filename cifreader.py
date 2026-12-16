@@ -20,16 +20,27 @@ It follows the CIF 1.1 syntax (https://www.iucr.org/resources/cif/spec/version1.
   must be followed by whitespace or the end of the line), or text fields between lines that
   start with ``;``;
 - ``#`` starts a comment, outside values; ``data_``, ``loop_``, ``save_``, ``global_`` and
-  ``stop_`` are reserved words; save frames (dictionaries) and global blocks are skipped.
+  ``stop_`` are reserved words; save frames (dictionaries) and global blocks are skipped;
+- an unquoted value can't start with ``$`` (reserved for save frame references, paragraph
+  32), ``[`` or ``]`` (reserved for future delimiters, paragraph 19): quote it.
 
-Files that start with the CIF 2.0 code (``#\\#CIF_2.0``) follow CIF 2.0 (Bernstein et al.,
-J. Appl. Cryst. 49 (2016) 277-284), which changes or adds:
+A file that isn't UTF-8 is read as Latin-1.
 
+Files that start with the CIF 2.0 code (``#\\#CIF_2.0``, then whitespace) follow CIF 2.0
+(Bernstein et al., J. Appl. Cryst. 49 (2016) 277-284), which changes or adds:
+
+- the file must be UTF-8;
 - a single- or double-quoted value ends at the next matching quote, on the same line;
 - triple-quoted values (between three single or three double quotes), which may span lines;
 - lists, ``[value value ...]``, and tables, ``{"key":value ...}`` (quoted keys, each followed
   directly by ``:``), whose values may be lists and tables in turn, over several lines;
-- ``[``, ``]``, ``{`` and ``}`` can't appear in unquoted values: they end them.
+- ``[``, ``]``, ``{`` and ``}`` can't appear in unquoted values: they end them; an unquoted
+  value still can't start with ``$``;
+- the text prefix protocol (section 5.2) and the line-folding protocol (section 5.3) are
+  decoded in text fields. CIF 1.1 text fields are read as written, since line folding is
+  only a convention there, not part of the syntax;
+- data names match by Unicode canonical caseless matching (section 3.4). For the ASCII
+  names of CIF 1.1, that is the same as ignoring case.
 
 Values are returned as strings, as written (without their delimiters): ``?`` and ``.`` are
 the strings ``'?'`` and ``'.'``. Each is a :py:class:`CifValue`, a ``str`` that also records
@@ -41,10 +52,31 @@ mistaken for looped values.
 :py:func:`~pyemaps.fileutils.loadCrystalCIFData` uses this module, through
 :py:meth:`Crystal.from_cif <pyemaps.crystals.Crystal.from_cif>`.
 '''
+import codecs
 import os
+import re
+import unicodedata
 
 RESERVED = ('data_', 'loop_', 'save_', 'global_', 'stop_')
 CIF2_MAGIC = '#\\#CIF_2.0'
+# The CIF 2.0 code, then whitespace or the end of the file (section 3.3)
+_CIF2_HEADING = re.compile(r'#\\#CIF_2\.0(?=[ \t\r\n]|\Z)')
+# Characters an unquoted value can't start with, besides the quotes, "_" and "#"
+_RESERVED_LEAD = {'$': 'is reserved for save frame references',
+                  '[': 'is reserved as a delimiter', ']': 'is reserved as a delimiter'}
+
+
+def _name_key(name):
+    '''
+    The key that data names are matched by: Unicode canonical caseless matching,
+    NFD(casefold(NFD(name))), as CIF 2.0 requires. For ASCII names it is name.lower().
+    '''
+    return unicodedata.normalize('NFD', unicodedata.normalize('NFD', name).casefold())
+
+
+def _is_cif2(text):
+    '''Whether CIF text (after any byte-order mark) starts with the CIF 2.0 code.'''
+    return _CIF2_HEADING.match(text) is not None
 
 
 class CifSyntaxError(ValueError):
@@ -78,9 +110,9 @@ class CifTable(dict):
 
 class CifBlock:
     '''
-    One data block: its data items by name. Names are case-insensitive. A value is a string,
-    or a list of strings for a looped data name. ``source`` is the file (or text) it was read
-    from.
+    One data block: its data items by name. Names are case-insensitive (Unicode canonical
+    caseless matching). A value is a string, or a list of strings for a looped data name.
+    ``source`` is the file (or text) it was read from.
     '''
 
     def __init__(self, name, source=None):
@@ -88,16 +120,16 @@ class CifBlock:
         self.source = source
         self._items = {}
         self._names = []                       # data names as written, in order
-        self.loops = []                        # each loop's data names, lower case
+        self.loops = []                        # each loop's data names, as _name_key gives them
 
     def __contains__(self, tag):
-        return tag.lower() in self._items
+        return _name_key(tag) in self._items
 
     def __getitem__(self, tag):
-        return self._items[tag.lower()]
+        return self._items[_name_key(tag)]
 
     def get(self, tag, default=None):
-        return self._items.get(tag.lower(), default)
+        return self._items.get(_name_key(tag), default)
 
     def keys(self):
         return list(self._names)
@@ -106,7 +138,7 @@ class CifBlock:
         return len(self._items)
 
     def _set(self, tag, value, where):
-        key = tag.lower()
+        key = _name_key(tag)
         if key in self._items:
             raise CifSyntaxError(f'{where}: data name {tag} appears twice in data block '
                                  f'{self.name}')
@@ -126,17 +158,24 @@ def read_cif(path):
     :return: the data blocks, in file order.
     :rtype: list of CifBlock
     :raise OSError: if the file can't be read.
-    :raise CifSyntaxError: if the file doesn't follow the CIF syntax.
+    :raise CifSyntaxError: if the file doesn't follow the CIF syntax, including a CIF 2.0
+        file that isn't UTF-8.
     '''
     path = os.fspath(path)
     with open(path, 'rb') as f:
         raw = f.read()
-    for enc in ('utf-8-sig', 'latin-1'):
-        try:
-            text = raw.decode(enc)
-            break
-        except UnicodeDecodeError:
-            continue
+    if raw.startswith(codecs.BOM_UTF8):
+        raw = raw[len(codecs.BOM_UTF8):]
+    try:
+        text = raw.decode('utf-8')
+    except UnicodeDecodeError as e:
+        if _is_cif2(raw[:16].decode('latin-1')):
+            before = raw[:e.start].decode('utf-8')
+            line = before.replace('\r\n', '\n').replace('\r', '\n').count('\n') + 1
+            raise CifSyntaxError(f'{path}, line {line}: a CIF 2.0 file must be UTF-8, but byte '
+                                 f'0x{raw[e.start]:02x} isn\'t valid UTF-8 here. Save the file '
+                                 'as UTF-8.') from None
+        text = raw.decode('latin-1')           # CIF 1.1 written in a single-byte encoding
     return parse_cif(text, path)
 
 
@@ -156,7 +195,9 @@ OPENERS = {'[': ']', '{': '}'}
 def _tokens(text, source):
     '''(kind, text, line number) for every token, comments and whitespace removed.'''
     text = text.replace('\r\n', '\n').replace('\r', '\n')
-    if text.startswith(CIF2_MAGIC):
+    if text.startswith('﻿'):                      # a byte-order mark, decoded
+        text = text[1:]
+    if _is_cif2(text):
         return _tokens_cif2(text, source)
     lines = text.split('\n')
     out = []
@@ -215,9 +256,17 @@ def _line_tokens(line, lineno, source, out):
             out.append((TAG, word, lineno))
         elif low.startswith(RESERVED):
             out.append((WORD, word, lineno))
+        elif c in _RESERVED_LEAD:
+            raise _reserved_lead(word, lineno, source)
         else:
             out.append((VALUE, CifValue(word, False, lineno), lineno))
         i = j
+
+
+def _reserved_lead(word, line, source):
+    '''The error for an unquoted value that starts with a reserved character.'''
+    return CifSyntaxError(f'{source}, line {line}: the unquoted value {word!r} starts with '
+                          f'"{word[0]}", which {_RESERVED_LEAD[word[0]]}. Quote the value.')
 
 
 def _tokens_cif2(text, source):
@@ -240,7 +289,7 @@ def _tokens_cif2(text, source):
             end = text.find('\n;', i)
             if end < 0:
                 raise CifSyntaxError(f'{source}, line {line}: a text field (";") is never closed')
-            out.append((VALUE, CifValue(text[i + 1:end], True, line), line))
+            out.append((VALUE, CifValue(_text_field_cif2(text[i + 1:end]), True, line), line))
             line += text.count('\n', i, end + 1)
             i = end + 2
             at_line_start = False
@@ -280,10 +329,38 @@ def _tokens_cif2(text, source):
             out.append((TAG, word, line))
         elif word.lower().startswith(RESERVED):
             out.append((WORD, word, line))
+        elif c == '$':                      # "[" and "]" are list delimiters here
+            raise _reserved_lead(word, line, source)
         else:
             out.append((VALUE, CifValue(word, False, line), line))
         i = j
     return out
+
+
+_PREFIX_LINE = re.compile(r'([^\\\n]+)(\\{1,2})[ \t]*')      # prefix, one or two "\"
+_FOLD = re.compile(r'\\[ \t]*(?:\n|\Z)')                    # fold separator
+
+
+def _text_field_cif2(content):
+    '''A CIF 2.0 text field's value, with the text prefix (§5.2) and line folding (§5.3) undone.
+
+    *content* is everything between the opening ";" and the closing newline-";". A field that
+    follows neither protocol is returned as written.
+    '''
+    lines = content.split('\n')
+    m = _PREFIX_LINE.fullmatch(lines[0])
+    if m and not m.group(1).startswith(';'):
+        prefix = m.group(1)
+        if all(ln.startswith(prefix) for ln in lines[1:]):
+            lines = [ln[len(prefix):] for ln in lines]
+            if m.group(2) == '\\\\':        # "prefix\\": the first line stays, as a fold marker
+                lines[0] = lines[0][1:]
+            else:
+                lines = lines[1:]
+            content = '\n'.join(lines)
+    if _FOLD.match(content):
+        content = _FOLD.sub('', content)
+    return content
 
 
 def _string_token(text, i, value, line, out):
@@ -388,7 +465,7 @@ def _loop(tokens, k, block, source):
     where = f'{source}, line {line}'
     for c, name in enumerate(names):
         block._set(name, values[c::len(names)], where)
-    block.loops.append([n.lower() for n in names])
+    block.loops.append([_name_key(n) for n in names])
     return k
 
 
