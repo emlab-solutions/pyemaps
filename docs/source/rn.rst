@@ -1,11 +1,26 @@
 Release Notes
 =============
 
-Unreleased
-----------
+Version 2.16.0 Stable
+---------------------
 
-Site occupancy in XTL files
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+12-16-2026
+~~~~~~~~~~
+
+This release corrects the crystal data that reach the simulations, and several
+calculations. It requires emaps 2.13.0. Results change for crystals with partial
+or zero site occupancies, for anisotropic displacements given as ``bij``, for the
+structure factor lists of hexagonal and trigonal crystals, and for powder
+profiles. Recalculate any saved results for those.
+
+Site occupancy
+~~~~~~~~~~~~~~
+
+The simulations now use each site's occupancy. Earlier versions computed every
+site as fully occupied, whatever the crystal gave, so the results for crystals
+with partial or zero occupancies change: for example the Li2MnO3, limno2,
+LeadZirconateTitanate and SiAlONa built-ins, and CIF files with partial
+occupancies.
 
 The XTL reader now checks each atom against the header. A missing ``occ``
 setting and ``occ = 1`` both mean full occupancy. In either case, omit the
@@ -56,9 +71,10 @@ Check the source units before using an older XTL file.
 - Use ``dw = uij`` for U in Å². If an XTL file contains CIF B in Å²,
   divide the six components by 8π² and use ``dw = uij``. Keep the occupancy
   column unchanged. XTL displacement values must be finite.
-- For direct calls to the corrected ``emaps.dif.loadcrystal``, ``ndw=2``
-  copies dimensionless β unchanged. Use ``ndw=3`` for U in Å². pyEMAPS
-  sends U to both the corrected engine and emaps 2.12.0 for compatibility.
+- For direct calls to ``emaps.dif.loadcrystal`` in emaps 2.13.0, ``ndw=2``
+  copies dimensionless β unchanged. Use ``ndw=3`` for U in Å², which is what
+  pyEMAPS sends. Site occupancies are now used by default; ``nocc=1`` still
+  forces full occupancy.
 
 Two built-in structures used mixed displacement conventions. Reload these
 crystals from the updated library and recalculate any saved simulations.
@@ -75,6 +91,57 @@ Changing the header alone cannot repair older copies.
   `Cox et al. (2005), Table V <https://doi.org/10.1103/PhysRevB.71.134110>`_.
   These values use the precision published in that table. The original
   cell, coordinates and site occupancies are unchanged.
+
+Structure factors of hexagonal and trigonal crystals
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:py:meth:`~pyemaps.crystals.Crystal.generateCSF` lists one reflection from each
+family of symmetry-equivalent reflections. For hexagonal and trigonal crystals on
+hexagonal axes, earlier versions built some families wrongly: they listed some
+families twice and, as ``smax`` grew, left out others entirely. For zinc, the
+{1 0 0} and {1 0 1} families disappeared at ``smax = 0.6``. Each family now
+appears exactly once. The structure factor of each listed reflection is
+unchanged. Other crystal systems, and rhombohedral crystals on rhombohedral
+axes, were not affected.
+
+Angles between vectors
+~~~~~~~~~~~~~~~~~~~~~~
+
+:py:meth:`~pyemaps.crystals.Crystal.angle` returned wrong angles or NaN, for
+example 90° for two parallel vectors and NaN for [100] and [110] in silicon.
+It now returns the correct angle in real and reciprocal space for any cell.
+
+Editing a crystal after a calculation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Editing a crystal after using it, such as ``si.cell.a = 6.0`` or
+``si.atoms[0].loc[-1] = 0.5``, had no effect on later calculations until
+:py:meth:`~pyemaps.crystals.Crystal.unload` was called. A crystal now loads
+again whenever its cell, atoms, thermal factor type or space group has changed,
+whether it was replaced or changed in place. An unchanged crystal still isn't
+reloaded. A Bloch session uses the crystal as it was at
+:py:meth:`~pyemaps.crystals.Crystal.beginBloch`.
+
+Powder diffraction
+~~~~~~~~~~~~~~~~~~
+
+- Invalid inputs to :py:meth:`~pyemaps.crystals.Crystal.generatePowder` now
+  raise ``ValueError``. A zero peak width (``gamma``) used to end the Python
+  process with exit status 0. ``kv``, ``t2max``, ``smax`` and ``gamma`` must be
+  positive, ``eta`` between 0 and 1, and with ``bg``, ``bgamma`` and
+  ``bmfact`` positive.
+- The profile's 1,000 scattering angles now run from 0 to ``t2max`` inclusive.
+  They used to start one step above 0 and end one step past ``t2max``. The
+  profile is the same curve, sampled one step lower.
+
+Saved LACBED images
+~~~~~~~~~~~~~~~~~~~
+
+A LACBED image stack saved with ``bSave=True`` gave the number of thicknesses
+as its image count, although it holds one image per beam and thickness, so a
+program that trusted the header read only the first images. The header now
+gives the number of images saved. A stack with more than 65,535 images raises
+``BlochError`` instead of being saved.
 
 Version 2.15.0 Stable
 ---------------------
