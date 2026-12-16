@@ -7,7 +7,7 @@
 # See license-exception.txt for the exception permitting
 # combination with the separately licensed backend, emaps.
 
-"""Check that invalid powder inputs raise ValueError (#119).
+"""Check that invalid powder inputs raise ValueError (#319).
 
 With pyEMAPS 2.15.0, generatePowder(gamma=0) reached a STOP in emaps, which
 ended the Python process with exit status 0. Each case runs in a child
