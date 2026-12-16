@@ -379,17 +379,18 @@ class CifNumber(NamedTuple):
 
 def _cif_number(token):
     '''
-    Read a CIF numeric value strictly: the whole token must be one number.
+    Read a CIF numeric value strictly: the whole token must be one number, unquoted.
 
     Returns a :py:class:`CifNumber`, ``UNKNOWN`` or ``INAPPLICABLE`` for an unquoted ``?`` or
     ``.``, or None for anything else: text such as ``1/2``, ``0.5junk``, ``NaN`` or ``par``, a
-    quoted ``'?'``, or a number too large for a float (``1e999``). The uncertainty applies
-    to the last digits written: ``0.65(3)`` is 0.65 with 0.03, and ``3.45E1(12)`` is 34.5
-    with 1.2.
+    number too large for a float (``1e999``), or any quoted value or text field, such as
+    ``'0.5'`` or ``'?'``. The CIF 1.1 syntax (paragraphs 10 and 13), which CIF 2.0 keeps,
+    lets a number be quoted only if it is to be read as text. The uncertainty applies to the
+    last digits written: ``0.65(3)`` is 0.65 with 0.03, and ``3.45E1(12)`` is 34.5 with 1.2.
     '''
-    if not isinstance(token, str):
+    if not isinstance(token, str) or getattr(token, 'quoted', False):
         return None
-    if not getattr(token, 'quoted', False) and token in (UNKNOWN, INAPPLICABLE):
+    if token in (UNKNOWN, INAPPLICABLE):
         return str(token)
     match = _CIF_NUMBER.fullmatch(token)
     if not match:
@@ -513,6 +514,9 @@ def _cif_floats(block, tag, values, filename, sites=None, what='value'):
         elif number == INAPPLICABLE:
             problem = (f'{what} marked inapplicable (.), but the simulation needs it. Supply '
                        'a measured or explicitly assumed value.')
+        elif getattr(token, 'quoted', False):
+            problem = (f'a quoted value is text in CIF, not a number. Write the {what} '
+                       'without quotes.')
         else:
             problem = (f'not a number. Write the {what} as a number, such as 0.5 or 0.5(1), or '
                        '? if it is unknown.')
@@ -523,7 +527,10 @@ def _cif_floats(block, tag, values, filename, sites=None, what='value'):
 def _cif_int(block, tag, filename):
     '''An integer CIF value, or None if it is unknown (?) or inapplicable (.).'''
     token = block[tag]
-    if not getattr(token, 'quoted', False) and token in (UNKNOWN, INAPPLICABLE):
+    if getattr(token, 'quoted', False):
+        raise CIFError(filename, f'{_cif_where(block, tag, token)}: a quoted value is text in '
+                       'CIF, not a number. Write it without quotes.')
+    if token in (UNKNOWN, INAPPLICABLE):
         return None
     if not isinstance(token, str) or not _CIF_INTEGER.fullmatch(token):
         raise CIFError(filename, f'{_cif_where(block, tag, token)}: not an integer.')
@@ -718,6 +725,9 @@ def _adp_row(columns, row, scale, filename, site, diagonal=None):
             token = col[row]
             number = _cif_number(token)
             if not isinstance(number, CifNumber):
+                if getattr(token, 'quoted', False):
+                    raise CIFError(filename, f'{site}, {tag} = {token!r}: a quoted value is text in '
+                                   'CIF, not a number. Write it without quotes.')
                 raise CIFError(filename, f'{site}, {tag} = {token!r}. Supply a finite displacement value.')
             value = number.value
             values.append(value)

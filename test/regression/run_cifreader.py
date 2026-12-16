@@ -539,18 +539,18 @@ def c_numbers():
         n = _cif_number(CifValue(text))
         assert isinstance(n, CifNumber) and n.value == value, (text, n)
         assert (n.su is None) if su is None else abs(n.su - su) < 1e-15, (text, n)
-    n = _cif_number(CifValue('0.5', quoted=True))
-    assert isinstance(n, CifNumber) and n.value == 0.5, n     # quotes don't set the type
+    # CIF 1.1 syntax, paragraphs 10 and 13 (kept by CIF 2.0): a quoted number is text
+    for quoted in ('0.5', '12', '0.65(3)', '?', '.'):
+        assert _cif_number(CifValue(quoted, quoted=True)) is None, quoted
     for text in ('1/2', '0.5junk', 'NaN', 'nan', 'inf', 'par', '1e999', '-1e999', '0.5(', '0.5()',
                  '0.5(1)x', '(1)', '1,5', '', ' 0.5', '0x10', '1e', 'e5', '..5', '1.2.3'):
         assert _cif_number(CifValue(text)) is None, (text, _cif_number(CifValue(text)))
     assert _cif_number(CifValue('?')) == UNKNOWN and _cif_number(CifValue('.')) == INAPPLICABLE
     assert _cif_number('?') == UNKNOWN                                    # a plain str is bare
-    assert _cif_number(CifValue('?', quoted=True)) is None               # quoted: text
-    assert _cif_number(CifValue('.', quoted=True)) is None
     assert _cif_number(['1']) is None and _cif_number(None) is None
     return (f'{len(good)} numbers with their uncertainties; 1/2, 0.5junk, NaN, par, 1e999 and '
-            "others refused; bare ? and . are null markers, quoted ones text")
+            "others refused; bare ? and . are null markers; quoted values, such as '0.5' and "
+            "'?', are text")
 
 
 def c_site_values():
@@ -564,7 +564,21 @@ def c_site_values():
             load_refused('data_s\n' + CELL + SITES + row.format(x='0.5', occ='?'),
                          'O1', '_atom_site_occupancy = ?', 'unknown occupancy'),
             load_refused('data_s\n' + CELL + SITES + row.format(x='0.5', occ="'?'"),
-                         'O1', "_atom_site_occupancy = '?'", 'not a number'),
+                         'O1', "_atom_site_occupancy = '?'", 'quoted value is text'),
+            load_refused('data_s\n' + CELL + SITES + row.format(x='0.5', occ="'0.5'"),
+                         'O1', "_atom_site_occupancy = '0.5'", 'quoted value is text',
+                         'without quotes'),
+            load_refused('data_s\n' + CELL + SITES + row.format(x='"0.5"', occ='1'),
+                         'O1', "_atom_site_fract_x = '0.5'", 'quoted value is text'),
+            load_refused('data_s\n' + CELL + SITES + row.format(x='0.5', occ='\n;0.5\n;\n'),
+                         'O1', '_atom_site_occupancy', 'quoted value is text'),
+            load_refused('data_s\n' + CELL.replace('_cell_length_a 4.0', "_cell_length_a '4.0'") +
+                         SITES + row.format(x='0.5', occ='1'),
+                         "_cell_length_a = '4.0'", 'quoted value is text'),
+            load_refused('data_s\n' + CELL + SITES.replace('_atom_site_occupancy\n',
+                                                           '_atom_site_U_iso_or_equiv\n') +
+                         row.format(x='0.5', occ="'0.02'"),
+                         "_atom_site_U_iso_or_equiv = '0.02'", 'quoted value is text'),
             load_refused('data_s\n' + CELL + SITES + row.format(x='0.5', occ='.'),
                          'O1', '_atom_site_occupancy = .', 'inapplicable'),
             load_refused('data_s\n' + CELL + SITES + row.format(x='1/2', occ='1'),
@@ -648,9 +662,11 @@ def c_space_group_number():
     _, by_number, _ = load('data_g\n' + CELL + sites)
     _, unknown, _ = load('data_g\n' + CELL.replace('number 221', 'number ?') + hm + sites)
     assert unknown['spg'] == by_number['spg'] == {'number': 221, 'setting': 1}, unknown['spg']
-    msg = load_refused('data_g\n' + CELL.replace('number 221', 'number 221x') + hm + sites,
-                       '_symmetry_Int_Tables_number = 221x', 'not an integer')
-    return 'an unknown (?) number falls back to the H-M symbol; 221x refused'
+    load_refused('data_g\n' + CELL.replace('number 221', 'number 221x') + hm + sites,
+                 '_symmetry_Int_Tables_number = 221x', 'not an integer')
+    load_refused('data_g\n' + CELL.replace('number 221', "number '221'") + hm + sites,
+                 "_symmetry_Int_Tables_number = '221'", 'quoted value is text')
+    return "an unknown (?) number falls back to the H-M symbol; 221x and '221' refused"
 
 
 def main():
