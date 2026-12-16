@@ -15,6 +15,7 @@ trusts the header saw only the first images. Each case saves a stack, reads
 the raw file back and compares it with the returned images.
 """
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -92,4 +93,5 @@ class Im3HeaderTest(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    unittest.main()
+    # ci_sanity passes -bc all, but these checks require no saved baseline.
+    unittest.main(argv=[__file__] if sys.argv[1:] == ['-bc', 'all'] else None)
