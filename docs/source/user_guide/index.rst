@@ -45,6 +45,13 @@ follow the links into the :doc:`../api/index`.
       What a lens with aberrations does: Ronchigrams, STEM probes, the contrast transfer
       function and HREM images.
 
+   .. grid-item-card:: Assistant :bdg-warning:`experimental`
+      :link: assistant
+      :link-type: doc
+
+      Ask in plain words, and a language model on your computer answers by running pyEMAPS:
+      ``pyemaps -a``. pyEMAPS does the calculations; the model explains them.
+
    .. grid-item-card:: Using results in other tools
       :link: third_party
       :link-type: doc
@@ -66,5 +73,6 @@ follow the links into the :doc:`../api/index`.
    stereo
    stem4d/index
    probe/index
+   assistant
    third_party
    configuration

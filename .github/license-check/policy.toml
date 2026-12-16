@@ -12,7 +12,7 @@ skip = []
 # ---------------------------------------------------------------- dependencies
 
 # pip resolves pyEMAPS with these extras, so their packages are checked too.
-extras = ["emd", "gpu"]
+extras = ["emd", "gpu", "assistant"]
 
 # Licenses that the GPL v3 can be combined with (the FSF's list of GPL-compatible licenses).
 # A dependency must be under one of these (for "A OR B", one of them; for "A AND B", both),
@@ -64,6 +64,12 @@ name = "kiwisolver"
 license = "BSD-3-Clause"
 metadata = "License classifiers: BSD License"
 reason = "its LICENSE file is the Modified (3-clause) BSD license (checked 2026-12-04)"
+
+[[package]]
+name = "prompt-toolkit"
+license = "BSD-3-Clause"
+metadata = "License classifiers: BSD License"
+reason = "from the assistant extra; its LICENSE file is the 3-clause BSD license (checked 2026-12-13, version 3.0.53)"
 
 # ---------------------------------------------------------------- accepted text
 

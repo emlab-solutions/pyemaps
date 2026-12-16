@@ -71,6 +71,10 @@ check is offline.
 and every user account on that computer shares it. :ref:`License Activation` has the details,
 including where the license is kept and activating offline with a token.
 
+**Is the assistant free?** Yes: ``pyemaps -a`` and its crystal tools need no license. Its
+4D-STEM tools run the 4D-STEM features, so they need a license or the trial, as the features do.
+See :doc:`user_guide/assistant`.
+
 **Is it free for academic use?** The core features are free for everyone. For the advanced
 features, :ref:`write to us <contact:Licenses>` about your use: academic or commercial, and
 how many users or computers.

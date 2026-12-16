@@ -25,7 +25,9 @@ The stem4d checks (run_stem4d.py) need an activated license, so they aren't run 
 The image reading checks (run_expimage.py) need no license and no other package.
 The probe checks (run_probe.py) need no license; they're skipped with an emaps that has no
 probe module. The Bloch memory and long-run checks (run_bloch_resources.py) fake the free
-memory, so they behave the same on any runner.
+memory, so they behave the same on any runner. The assistant checks (run_assistant.py) need no
+model; without a license their 4D-STEM checks are skipped, and without the assistant extra the
+prompt's.
 '''
 import os
 import re
@@ -50,6 +52,8 @@ SUITES = [
     ('license messages', 'run_license_messages.py', r'License message checks SUCCEEDED', 1),
     # SKIPPED with an emaps that has no probe module (before emaps' first release with it)
     ('probe', 'run_probe.py', r'Probe checks (SUCCEEDED|SKIPPED)', 1),
+    # no model needed; the 4D-STEM checks are skipped without a license
+    ('assistant', 'run_assistant.py', r'Assistant checks SUCCEEDED', 1),
 ]
 FAILURE = re.compile(r'FAILED|There are failures|does not compare with baseline|'
                      r'Failed to load|test failed|Traceback', re.IGNORECASE)

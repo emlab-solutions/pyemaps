@@ -56,9 +56,13 @@ install_requires = [
 # Python 3.15 yet, so the extra installs nothing there, and reading EMD files says so.
 # pip install "pyemaps[gpu]": emaps' own gpu extra, NVIDIA's cuBLAS (about 650 MB), for Bloch
 # images on NVIDIA GPUs. Only emaps calls CUDA; see getting_started.rst for who should install it.
+# pip install "pyemaps[assistant]": rich (MIT) and prompt_toolkit (BSD), the formatted prompt and
+# answers of the assistant's chat, pyemaps -a. The chat works without them, in plain text; the
+# model itself runs in Ollama, which isn't a Python package (user_guide/assistant.rst).
 extras_require = {
     'emd': ['h5py >= 3.10; python_version < "3.15"'],
     'gpu': ['emaps[gpu] >= 2.9.0'],
+    'assistant': ['rich >= 13.0', 'prompt_toolkit >= 3.0.36'],
 }
 
 # The samples' folders, by feature; si_pyemaps.py (pyemaps -s) and README.md are at the top
@@ -195,9 +199,10 @@ setup(name                              ="pyemaps",
                                            'pyemaps.probe',
                                            'pyemaps.gpu'],
 
-      packages                         = ['pyemaps.diffract', 
-                                           'pyemaps.scattering', 
+      packages                         = ['pyemaps.diffract',
+                                           'pyemaps.scattering',
                                            'pyemaps.spg',
+                                           'pyemaps.assistant',
                                            ],
       
       package_dir                       = {'pyemaps':'',

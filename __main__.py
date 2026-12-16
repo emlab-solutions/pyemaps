@@ -164,6 +164,7 @@ def main():
         pyemaps -cp (--copy) [samples|notebooks]
         pyemaps -v (--version)
         pyemaps -d (--device)
+        pyemaps -a (--assistant) [setup] [--model NAME] [--plain]
         pyemaps -l (--license) <trial|info|license token>
 
         To get help on all options, use:
@@ -238,6 +239,29 @@ The token is obtained from EMLab Solutions, Inc. by writing to support@emlabsoft
                         help="show the CPU that dynamic diffraction (Bloch) images run on, and\n"
                              "the NVIDIA GPU, if there is one, and whether it can make them.",
                         required=False)
+    parser.add_argument("-a",
+                        "--assistant",
+                        nargs='?',
+                        const='chat',
+                        default=None,
+                        metavar='setup',
+                        help="chat with the pyEMAPS assistant (experimental): a language model\n"
+                             "on this computer that answers by running pyEMAPS. It needs\n"
+                             "Ollama, an NVIDIA GPU with 8 GB and 16 GB of memory. 'setup'\n"
+                             "checks them and downloads the model (about 6.6 GB). For the\n"
+                             "formatted chat: pip install \"pyemaps[assistant]\".",
+                        required=False)
+    parser.add_argument("--model",
+                        default=None,
+                        metavar='NAME',
+                        help="with -a: the model to use, as the model server names it\n"
+                             "(default qwen3-5-9b-16k).",
+                        required=False)
+    parser.add_argument("--plain",
+                        default=False,
+                        action='store_true',
+                        help="with -a: a plain prompt and plain text answers.",
+                        required=False)
 
     try:
         args = parser.parse_args()
@@ -247,6 +271,11 @@ The token is obtained from EMLab Solutions, Inc. by writing to support@emlabsoft
 
     if args.copy not in (None, 'all', *COPY_SETS):
         parser.error(f"argument -cp/--copy: expected 'samples' or 'notebooks', not '{args.copy}'")
+    if args.assistant not in (None, 'chat', 'setup'):
+        parser.error(f"argument -a/--assistant: expected 'setup' or nothing, "
+                     f"not '{args.assistant}'")
+    if args.assistant is None and (args.model or args.plain):
+        parser.error('--model and --plain go with -a/--assistant')
 
     ver = dist_version("pyemaps") + str(f" {rel_stage}").lower()
     
@@ -270,6 +299,14 @@ The token is obtained from EMLab Solutions, Inc. by writing to support@emlabsoft
         from .gpu import _device_lines
         print('\n'.join(_device_lines()))
         exit(0)
+    elif args.assistant:
+        from .assistant.agent import DEFAULT_MODEL
+        model = args.model or DEFAULT_MODEL
+        if args.assistant == 'setup':
+            from .assistant.ollama import setup
+            exit(setup(model))
+        from .assistant.chat import run
+        exit(run(model, plain=args.plain))
     elif args.copyright:
         print(scopyrit)
         exit(0)  
