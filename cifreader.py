@@ -13,7 +13,8 @@ only.
 
 It follows the CIF 1.1 syntax (https://www.iucr.org/resources/cif/spec/version1.1/cifsyntax):
 
-- a file holds data blocks, each started by ``data_<name>``;
+- a file holds data blocks, each started by ``data_<name>``; no two blocks may have the same
+  name, ignoring case (paragraphs 6 and 26);
 - a data item is a data name (a tag starting with ``_``, case-insensitive) and its value;
 - ``loop_`` starts a table: its data names, then their values, row by row;
 - values are unquoted (ending at whitespace), quoted with ``'`` or ``"`` (a closing quote
@@ -39,8 +40,8 @@ Files that start with the CIF 2.0 code (``#\\#CIF_2.0``, then whitespace) follow
 - the text prefix protocol (section 5.2) and the line-folding protocol (section 5.3) are
   decoded in text fields. CIF 1.1 text fields are read as written, since line folding is
   only a convention there, not part of the syntax;
-- data names match by Unicode canonical caseless matching (section 3.4). For the ASCII
-  names of CIF 1.1, that is the same as ignoring case.
+- data names and block names match by Unicode canonical caseless matching (section 3.4).
+  For the ASCII names of CIF 1.1, that is the same as ignoring case.
 
 Values are returned as strings, as written (without their delimiters): ``?`` and ``.`` are
 the strings ``'?'`` and ``'.'``. Each is a :py:class:`CifValue`, a ``str`` that also records
@@ -377,6 +378,7 @@ def _string_token(text, i, value, line, out):
 def _blocks(tokens, source):
     blocks = []
     block = None
+    first_line = {}                            # each block name's key: the line it starts on
     k, size = 0, len(tokens)
     while k < size:
         kind, word, line = tokens[k]
@@ -386,6 +388,12 @@ def _blocks(tokens, source):
             name = word[5:]
             if not name:
                 raise CifSyntaxError(f'{where}: a data block without a name')
+            key = _name_key(name)
+            if key in first_line:
+                raise CifSyntaxError(f'{where}: data block {word} has the same name as the block '
+                                     f'on line {first_line[key]}; block names must be unique '
+                                     'in a file')
+            first_line[key] = line
             block = CifBlock(name, source)
             blocks.append(block)
             k += 1

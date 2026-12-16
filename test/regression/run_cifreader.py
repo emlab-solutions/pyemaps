@@ -271,6 +271,17 @@ def c_unicode_names():
     return 'composed and decomposed, upper and lower case are one name; duplicates refused'
 
 
+def c_block_names():
+    '''No two data blocks may share a name: CIF 1.1 paragraphs 6 and 26, CIF 2.0 section 3.4.'''
+    refused('data_Si\n_a 1\ndata_x\n_a 2\ndata_si\n_a 3\n', 'line 5', 'data_si', 'on line 1',
+            'unique')
+    refused(CIF2 + 'data_café\n_a 1\ndata_CAFÉ\n_a 2\n', 'line 4', 'on line 2')
+    blocks = parse('data_a\n_x 1\nsave_a\n_y 2\nsave_\ndata_b\n_x 2\n')
+    assert [b.name for b in blocks] == ['a', 'b'], [b.name for b in blocks]
+    return 'Si and si, and composed and decomposed names in CIF 2.0, refused; a save frame ' \
+           'may share a block\'s name'
+
+
 def c_errors():
     msgs = [refused("data_e\n_a 'open\n", 'line 2', 'never closed'),
             refused('data_e\n_a\n;never closed\n', 'text field'),
@@ -778,6 +789,7 @@ def main():
                      ('CIF 2.0 text prefix and line folding', c_cif2_text_fields),
                      ('CIF 2.0 files are UTF-8', c_cif2_utf8),
                      ('Unicode data names', c_unicode_names),
+                     ('data block names are unique in a file', c_block_names),
                      ('syntax errors are refused with their line', c_errors),
                      ('file encodings', c_file),
                      ('Crystal.from_cif reads a corpus file', c_from_cif),
