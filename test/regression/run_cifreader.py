@@ -11,7 +11,7 @@
 Checks for pyEMAPS' CIF reader (pyemaps/cifreader.py), on small CIF texts that each exercise
 one CIF 1.1 syntax rule, and on CIF errors.
 
-    python run_cifreader.py        # any arguments (such as ci_sanity's "-bc all") are ignored
+    python test/regression/run_cifreader.py
 
 Needs no license; runs in CI. Exits 1 if any check fails. Reading real crystal files is
 checked by run_features.py, whose CIF corpus results are compared with a baseline.
@@ -19,7 +19,9 @@ checked by run_features.py, whose CIF corpus results are compared with a baselin
 import os
 import sys
 import tempfile
+from pathlib import Path
 
+TEST_DIR = Path(__file__).resolve().parents[1]
 RESULTS = []
 
 
@@ -208,8 +210,7 @@ def c_file():
 
 def c_from_cif():
     from pyemaps import Crystal
-    here = os.path.dirname(os.path.abspath(__file__))
-    si = Crystal.from_cif(os.path.join(here, 'cifdata', '1010100.cif'))
+    si = Crystal.from_cif(TEST_DIR / 'cifdata' / '1010100.cif')
     assert si.name == '1010100', si.name
     return f'{si.name}: {len(si.atoms)} atoms'
 
@@ -283,18 +284,29 @@ def c_aniso_by_label():
 
 
 def c_aniso_b():
+    import warnings
+    from pyemaps.errors import PyemapsWarning
+
     text = ('data_b\n' + CELL +
             'loop_\n_atom_site_label\n_atom_site_fract_x\n_atom_site_fract_y\n'
             '_atom_site_fract_z\n_atom_site_B_iso_or_equiv\n'
-            'Fe 0 0 0 0.5\nO 0.5 0.5 0.5 0.7\n'
+            'Fe 0 0 0 0.5\nO 0.5 0.5 0.5 0.7\nN 0.25 0.25 0.25 0.6\n'
             'loop_\n_atom_site_aniso_label\n_atom_site_aniso_B_11\n_atom_site_aniso_B_22\n'
-            '_atom_site_aniso_B_33\nO 0.61 0.62 0.63\n')
-    _, data, _ = load(text)
-    fe, o = data['atoms']
+            '_atom_site_aniso_B_33\nO 0.61 0.62 0.63\nN 0.41 0.42 0.43\n')
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always', PyemapsWarning)
+        _, data, _ = load(text)
+    # One warning for the structure, naming every diagonal-only site
+    cross = [str(w.message) for w in caught
+             if w.category is PyemapsWarning and 'assuming zero cross terms' in str(w.message)]
+    assert len(cross) == 1 and 'for O, N:' in cross[0], caught
+    fe, o, n = data['atoms']
+    assert (n['b11'], n['b22'], n['b33'], n['b12']) == (0.41, 0.42, 0.43, 0), n
     assert data['dw'] == 'bij', data['dw']
     assert (o['b11'], o['b22'], o['b33']) == (0.61, 0.62, 0.63), o
+    assert (o['b12'], o['b13'], o['b23']) == (0, 0, 0), o
     assert (fe['b11'], fe['b22'], fe['b33']) == (0.5, 0.5, 0.5), fe
-    return 'B tables matched by label too; Fe keeps its B_iso'
+    return 'B tables matched by label too; Fe keeps its B_iso; one cross-term warning for O and N'
 
 
 def c_single_atom():
@@ -367,8 +379,8 @@ def c_symop_match():
 
 # Real structures: cifcases holds the displacement-parameter cases; cifdata/organic the organic
 # (molecular) crystals, outside the run_features.py corpus, which reads only cifdata itself
-CIFCASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cifcases')
-ORGANIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cifdata', 'organic')
+CIFCASES = TEST_DIR / 'cifcases'
+ORGANIC = TEST_DIR / 'cifdata' / 'organic'
 
 
 def c_symop_cod():
@@ -432,6 +444,7 @@ def c_mxtal_axes():
 def c_real_cod():
     '''Real COD structures: every atom's displacement values, by its own label.'''
     import re
+    import math
     from pyemaps.cifreader import read_cif
     num = re.compile(r'[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?')
 
@@ -453,7 +466,18 @@ def c_real_cod():
         b = read_cif(fn)[0]
         labels = col(b, '_atom_site_label')
         iso = [value(v) for v in col(b, '_atom_site_U_iso_or_equiv')]
-        expected = [[x, x, x, 0.0, 0.0, 0.0] for x in iso]
+        # Compute reciprocal angles independently of the reader's metric inversion.
+        a, b_angle, g = (math.radians(value(b['_cell_angle_' + k]))
+                         for k in ('alpha', 'beta', 'gamma'))
+
+        def reciprocal_cos(x, y, z):
+            return ((math.cos(y)*math.cos(z) - math.cos(x)) /
+                    (math.sin(y)*math.sin(z)))
+
+        c12 = reciprocal_cos(g, a, b_angle)
+        c13 = reciprocal_cos(b_angle, a, g)
+        c23 = reciprocal_cos(a, b_angle, g)
+        expected = [[x, x, x, x*c12, x*c13, x*c23] for x in iso]
         aniso = col(b, '_atom_site_aniso_label')
         for r, lab in enumerate(aniso):
             for c, k in enumerate(('11', '22', '33', '12', '13', '23')):
@@ -461,7 +485,9 @@ def c_real_cod():
         _, data, _ = load(open(fn, encoding='utf-8').read())
         got = [[a[f'b{k}'] for k in ('11', '22', '33', '12', '13', '23')] for a in data['atoms']]
         assert data['dw'] == 'uij' and len(got) == len(labels), (name, data['dw'], len(got))
-        wrong = [labels[i] for i in range(len(labels)) if got[i] != expected[i]]
+        wrong = [labels[i] for i in range(len(labels))
+                 if any(not math.isclose(x, y, rel_tol=1e-13, abs_tol=1e-15)
+                        for x, y in zip(got[i], expected[i]))]
         assert not wrong, f'{name}: wrong displacement parameters for {wrong[:5]}'
         notes.append(f'{name[:-4]} ({len(aniso)} of {len(labels)} atoms anisotropic)')
     return ', '.join(notes)

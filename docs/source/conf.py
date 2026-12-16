@@ -205,7 +205,8 @@ redirects = {
 linkcheck_timeout = 30
 linkcheck_retries = 2
 # Sites that refuse automated requests although the pages exist: Gatan rate-limits them (429)
-# and Jmol's site answers them with 403.
-linkcheck_ignore = [r'https://www\.gatan\.com/', r'https://jmol\.sourceforge\.net/']
+# and Jmol's and the IUCr's sites answer them with 403.
+linkcheck_ignore = [r'https://www\.gatan\.com/', r'https://jmol\.sourceforge\.net/',
+                    r'https://(it|www)\.iucr\.org/']
 # DOIs forward to the publisher's page, as they should.
 linkcheck_allowed_redirects = {r'https://doi\.org/.*': r'https://link\.springer\.com/.*'}

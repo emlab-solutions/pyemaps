@@ -47,7 +47,7 @@ class XTLOccupancyTest(unittest.TestCase):
                 self.assertEqual([a.loc[-1] for a in cr.atoms], [1.0, 1.0])
 
     def test_per_site_occupancy(self):
-        for dw in ('iso', 'uij', 'bij'):
+        for dw in ('iso', 'uij', 'bij', 'beta'):
             with self.subTest(dw=dw):
                 thermal = '0.5' if dw == 'iso' else '0.01 0.02 0.03 0 0 -0.001'
                 self.write(f'dw={dw} OCC = PAR', f'Si#1 0 0 0 {thermal} 0',
@@ -87,7 +87,7 @@ class XTLOccupancyTest(unittest.TestCase):
 
         # SiAlONa ships as a dynamic sample. The source tree also has a
         # copy in cdata for the Bloch stress test, excluded from the wheel.
-        source = Path(__file__).resolve().parents[1]
+        source = Path(__file__).resolve().parents[2]
         package = Path(pyemaps.__file__).resolve().parent
         for path in (source / 'cdata' / 'SiAlONa.xtl',
                      package / 'samples' / 'dynamic' / 'SiAlONa.xtl'):

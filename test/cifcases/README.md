@@ -1,9 +1,9 @@
 # Real CIF test cases
 
-Real crystal structures, checked by `test/run_cifreader.py`: each atom's displacement
-parameters must be the file's values for that atom's own label. They're kept apart from
-`test/cifdata`, whose files are also simulated and compared with baselines by
-`run_features.py`.
+The [CIF regression tests](../regression/run_cifreader.py) check that each atom's
+displacement parameters match the values for its label in the file. These structures
+are kept apart from `test/cifdata`, whose files `run_features.py` also simulates and
+compares with baselines.
 
 Each has an anisotropic displacement table (`_atom_site_aniso_*`) that doesn't list the atoms
 the way the atom site table does, as in most published structures with hydrogen atoms:

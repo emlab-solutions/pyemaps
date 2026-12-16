@@ -27,9 +27,13 @@ class DW(Enum):
     """
     Debye-Waller (thermal) factor types that pyEMAPS supports.
 
-    * **iso**: isotropic Debye-Waller factor *B*
-    * **bij**: anisotropic temperature factors
-    * **uij**: anisotropic displacement factors
+    * **iso** stores the isotropic Debye-Waller factor B in Å².
+    * **bij** stores the CIF B tensor in Å².
+    * **uij** stores the CIF U tensor in Å².
+
+    Equivalent tensors satisfy Bᵢⱼ = 8π² Uᵢⱼ. Both use the component order
+    11, 22, 33, 12, 13, 23. In an oblique cell even an isotropic displacement
+    can have nonzero cross terms in this basis. Use **iso** for a scalar B.
     """
     iso = 1
     bij = 2
@@ -1128,16 +1132,19 @@ class Crystal:
         **Fields:**
 
         1. ``crystal`` gives the name, the Debye-Waller factor type
-           (``dw = iso``, ``bij`` or ``uij``) and optionally the occupancy mode.
+           (``dw = iso``, ``bij``, ``uij`` or ``beta``) and optionally the occupancy mode.
         2. ``cell``: the six cell constants a, b, c (Å) and alpha, beta, gamma (degrees).
         3. ``atom``: one line per atom: the element symbol, then its values.
         4. ``spg``: the space group number and setting.
 
         **Atom values:**
 
-        - For ``iso`` give x, y, z and d-w.
-        - For ``bij`` and ``uij`` give x, y, z and six components in the order
+        - For ``iso`` give x, y, z and the isotropic B factor in Å².
+        - For tensors give x, y, z and six components in the order
           11, 22, 33, 12, 13, 23.
+        - XTL ``uij`` takes U in Å². XTL ``bij`` and its alias ``beta`` take
+          dimensionless β. The reader converts β to the Python ``DW.bij``
+          representation (CIF B in Å²) using the reciprocal cell lengths.
 
         **Site occupancy**
 
@@ -1202,6 +1209,17 @@ class Crystal:
         pyEMAPS reads the unit cell, the space group (from the symmetry operators, the
         Hermann-Mauguin symbol or the number) and the atom sites with their occupancies and
         thermal factors. The crystal is named after the file's data block.
+
+        The reader matches anisotropic displacement tensors to unique atom site
+        labels, regardless of row order. Use the CIF components 11, 22, 33, 12,
+        13 and 23 of U or B in Å², or dimensionless beta. A tensor takes
+        precedence over an equivalent isotropic value for the same site.
+        If the entire file omits displacement data, pyEMAPS assumes isotropic
+        B = 0.05 Å². Otherwise, supply a tensor or an isotropic B or U for each site.
+
+        For compatibility, omitting all three cross-term columns specifies a
+        diagonal tensor and raises a warning. Supply explicit zeros to silence
+        this warning. Unknown components in a supplied tensor raise an error.
 
         Example files: the samples include three CIF files of refined crystal structures from the
         `Crystallography Open Database <https://www.crystallography.net>`_ (COD), as COD
