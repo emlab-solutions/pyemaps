@@ -324,7 +324,8 @@ class CIFDisplacementTypeTest(unittest.TestCase):
                 self.refused(self.text(si=kind),
                              f'data_oblique, Si1, _atom_site_adp_type = {kind} (line 20): the '
                              'site is declared anisotropic, but the tensor table',
-                             'has no row for it. Add the tensor, or set the type to Uiso')
+                             'has no row for it. Add the tensor, or set the type to Uiso or '
+                             'Biso to use the equivalent isotropic value.')
         # Without any tensor table, or any displacement values at all
         self.refused(self.text('Uani', 'Uani', table=''), 'Si1', 'The same holds for Al1.')
         self.refused(CELL + '_atom_site_adp_type\nSi1 0 0 0 1 Uani\n', 'declared anisotropic')

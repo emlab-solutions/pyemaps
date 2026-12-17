@@ -1070,7 +1070,8 @@ def _check_adp_types(block, types, site_rows, labels, rows, filename):
         first, also = where(tensor_needed)
         raise CIFError(filename, f'{first}: the site is declared anisotropic, but the tensor '
                        f'table (_atom_site_aniso_label) has no row for it.{also} Add the '
-                       'tensor, or set the type to Uiso to use the equivalent isotropic value.')
+                       'tensor, or set the type to Uiso or Biso to use the equivalent '
+                       'isotropic value.')
     if tensor_found:
         first, also = where(tensor_found)
         raise CIFError(filename, f'{first}: the site is declared isotropic, but the tensor '
