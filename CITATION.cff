@@ -18,7 +18,8 @@ abstract: >-
   factors, stereodiagrams, electron probes, Ronchigrams, contrast transfer functions and HREM
   images, imports CIF files, and reads experimental diffraction patterns. The core features are
   free; 4D-STEM analysis, diffraction pattern databases and multislice simulations need a
-  license.
+  license. pyEMAPS is licensed under GPL-3.0-or-later, with an additional permission to combine
+  it with its backend, emaps (license-exception.txt).
 keywords:
   - python
   - Transmission Electron Diffraction Simulation
