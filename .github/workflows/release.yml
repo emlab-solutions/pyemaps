@@ -12,7 +12,9 @@ name: Release
 #    To drop the candidate instead, cancel the run.
 #
 # The pyemaps GitHub Release (vX.Y.Z) is created afterwards, by hand, at the built commit. That
-# starts the Docs workflow, which deploys the docs for the release.
+# starts the Docs workflow, which deploys the docs for the release, and has Zenodo archive the
+# release with a DOI, with CITATION.cff as its metadata (when the repository is switched on in
+# Zenodo's GitHub settings).
 #
 # PyPI setup (once): the pyemaps project's trusted publisher is owner emlab-solutions,
 # repository pyemaps, workflow release.yml, environment pypi.
@@ -63,6 +65,16 @@ jobs:
           if ($releases.PSObject.Properties.Name -contains $env:VERSION) {
             Write-Error "pyemaps $env:VERSION is already on PyPI"; exit 1
           }
+
+      # Zenodo archives the GitHub Release made after publishing, at this commit, with
+      # CITATION.cff as its metadata, and publishes nothing from an invalid file. Release prep
+      # sets the version and date (citation.py set), so stop here if the file is invalid, names
+      # another version, or has a date more than 7 days from today.
+      - name: Check CITATION.cff
+        run: |
+          python -m pip install pyyaml==6.0.5
+          python .github\citation\citation.py check --version $env:VERSION --days 7
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Build the wheel and sdist
         run: |
