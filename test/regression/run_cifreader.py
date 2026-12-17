@@ -923,6 +923,167 @@ def c_symmetry_operators():
     return f'DDLm, older and both names read alike; {len(msgs)} refused'
 
 
+# Space group identification: exact operators, exact symbols, and named settings
+
+HM = '_symmetry_space_group_name_H-M'
+P21N = ['x,y,z', '-x+1/2,y+1/2,-z+1/2', '-x,-y,-z', 'x+1/2,-y+1/2,z+1/2']     # 14, setting 2
+P2M = ['x,y,z', '-x,y,-z', '-x,-y,-z', 'x,-y,z']                            # 10, unique axis b
+
+
+def spg_cif(number=None, symbols=(), ops=(), setting=None):
+    '''CIF text with this space group data, each part only if given, and one atom.'''
+    text = ('data_s\n_cell_length_a 5.1\n_cell_length_b 11.9\n_cell_length_c 5.5\n'
+            '_cell_angle_alpha 90\n_cell_angle_beta 111.7\n_cell_angle_gamma 90\n')
+    if number is not None:
+        text += f'_symmetry_Int_Tables_number {number}\n'
+    text += ''.join(f"{tag} '{symbol}'\n" for tag, symbol in symbols)
+    if setting is not None:
+        text += f'_symmetry_space_group_setting {setting}\n'
+    if ops:
+        text += 'loop_\n_symmetry_equiv_pos_as_xyz\n' + ''.join(f"'{op}'\n" for op in ops)
+    return text + ('loop_\n_atom_site_label\n_atom_site_fract_x\n_atom_site_fract_y\n'
+                   '_atom_site_fract_z\nC1 0.1 0.2 0.3\n')
+
+
+def spg(text):
+    '''The (number, setting) the loader finds.'''
+    data = load(text)[1]['spg']
+    return data['number'], data['setting']
+
+
+def spg_refused(text, *words):
+    '''The loader must refuse this CIF text with an SPGError (more than one setting) naming
+    every word.'''
+    from pyemaps.errors import SPGError
+    try:
+        load(text)
+    except SPGError as e:
+        missing = [w for w in words if w not in str(e)]
+        assert not missing, f'message lacks {missing}: {e}'
+        return str(e)
+    raise AssertionError(f'not refused: {words}')
+
+
+def centred(ops, *translations):
+    '''The operators, each again with each centring translation added.'''
+    out = list(ops)
+    for t in translations:
+        out += [','.join(f'{part}+{shift}' if shift else part
+                         for part, shift in zip(op.split(','), t)) for op in ops]
+    return out
+
+
+def c_space_group_symbol():
+    '''Without operators or a number, a symbol must be one of pyEMAPS' own.'''
+    # Symbols that begin a longer one crashed the old prefix match with an IndexError
+    for symbol, number in (('P 3', 143), ('I -4', 82), ('F m -3', 202), ('P 4', 75)):
+        assert spg(spg_cif(symbols=[(HM, symbol)])) == (number, 1), symbol
+    # Spaces, case, underscores and a suffix such as :b don't matter
+    for symbol in ('P 21/c', 'p21/C', 'P2_1/c', 'P 21/c :b'):
+        assert spg(spg_cif(symbols=[(HM, symbol)])) == (14, 1), symbol
+    # A full symbol isn't pyEMAPS' own. It used to give P 1 (No. 1) without a word
+    msgs = [load_refused(spg_cif(symbols=[(HM, 'P 1 21/c 1')]),
+                         f"data_s, {HM} = 'P 1 21/c 1' (line 8)",
+                         'not a space group symbol pyEMAPS knows', '_space_group_IT_number')]
+    # The next symbol that pyEMAPS knows is read
+    assert spg(spg_cif(symbols=[(HM, 'P 1 21/c 1'), ('_space_group_name_H-M_alt', 'P 21/c')])) \
+        == (14, 1)
+    assert spg(spg_cif(symbols=[('_space_group.name_H-M_ref', 'P 21/c')])) == (14, 1)
+    # A symbol of several settings needs the setting, or the operators
+    msgs.append(spg_refused(spg_cif(symbols=[(HM, 'P 21/n')]),
+                            'space group 14, settings 2 (P 21/n), 5 (P 21/n)',
+                            'Give the symmetry operators', '_symmetry_space_group_setting'))
+    msgs.append(spg_refused(spg_cif(symbols=[(HM, 'I 41/a')]), 'space group 88, settings 1'))
+    assert spg(spg_cif(symbols=[(HM, 'P 21/n')], setting=5)) == (14, 5)
+    assert spg(spg_cif(symbols=[(HM, 'I 41/a')], setting=2)) == (88, 2)
+    msgs.append(load_refused(spg_cif(symbols=[(HM, 'P 21/n')], setting=1),
+                             '_symmetry_space_group_setting = 1 (line 9)',
+                             'not one of the settings', 'settings 2 (P 21/n), 5 (P 21/n)'))
+    msgs.append(load_refused(spg_cif(symbols=[(HM, '?')]), 'data_s: no space group'))
+    msgs.append(load_refused(spg_cif(), 'data_s: no space group', '_space_group_IT_number',
+                             '_space_group_symop_operation_xyz', HM))
+    return (f'4 short symbols that crashed, 4 spellings of P 21/c and 2 later names read; '
+            f'{len(msgs)} refused, P 1 21/c 1 among them')
+
+
+def c_space_group_settings():
+    '''A number without operators: one setting, or a symbol or a setting to choose one.'''
+    msgs = [spg_refused(spg_cif(14), 'data_s: the space group data name space group 14, '
+                        'settings 1 (P 21/c), 2 (P 21/n), 3 (P 21/a), 4 (P 21/a), 5 (P 21/n), '
+                        '6 (P 21/b) in pyEMAPS')]
+    assert spg(spg_cif(14, symbols=[(HM, 'P 21/c')])) == (14, 1)
+    msgs.append(spg_refused(spg_cif(14, symbols=[(HM, 'P 21/n')]), 'settings 2 (P 21/n), 5'))
+    assert spg(spg_cif(14, symbols=[(HM, 'P 21/n')], setting=5)) == (14, 5)
+    assert spg(spg_cif(14, setting=3)) == (14, 3)
+    assert spg(spg_cif(221)) == (221, 1)
+    msgs.append(load_refused(spg_cif(221, setting=2), '_symmetry_space_group_setting = 2',
+                             'not one of the settings', 'space group 221, setting 1 (P m -3 m)'))
+    return f'a symbol or a setting chooses among the settings; {len(msgs)} refused'
+
+
+def c_symop_exact():
+    '''The operators decide, and must be exactly a setting's: with its centring translations,
+    nothing missing and nothing more.'''
+    half = '1/2'
+    cases = {'C 2/m': (centred(P2M, (half, half, 0)), (12, 1)),
+             'A 2/m': (centred(P2M, (0, half, half)), (12, 2)),
+             'I 2/m': (centred(P2M, (half, half, half)), (12, 3)),
+             'P 21/n': (P21N, (14, 2))}
+    for name, (ops, expected) in cases.items():
+        for number in (expected[0], '?'):        # with the number, and without
+            got = spg(spg_cif(number, ops=ops))
+            assert got == expected, f'{name}, number {number}: {got}'
+    # The full symbol isn't read, but the operators are
+    assert spg(spg_cif(symbols=[(HM, 'P 1 21/c 1')], ops=P21N)) == (14, 2)
+    msgs = [
+        # P -1's operators, under No. 14, and P 2/m's under No. 2
+        load_refused(spg_cif(14, ops=['x,y,z', '-x,-y,-z']),
+                     "data_s: the symmetry operators (_symmetry_equiv_pos_as_xyz) aren't those "
+                     'of space group 14, settings 1 (P 21/c)',
+                     'They are those of space group 2, setting 1 (P -1): check '
+                     '_symmetry_Int_Tables_number.'),
+        load_refused(spg_cif(2, ops=P2M), 'those of space group 10, setting 1 (P 2/m)'),
+        # A centring translation too few, and one too many
+        load_refused(spg_cif(12, ops=P2M), "aren't those of space group 12", 'P 2/m'),
+        load_refused(spg_cif(10, ops=centred(P2M, (half, half, half))),
+                     'those of space group 12, setting 3 (I 2/m)'),
+        # Another origin: the inversion centre at 1/8,0,0
+        load_refused(spg_cif('?', ops=['x,y,z', '-x+1/4,-y,-z']),
+                     "aren't those of any space group setting in pyEMAPS",
+                     "one of pyEMAPS' settings, with its axes, origin and centring"),
+        # _symmetry_space_group_setting must agree with the operators
+        load_refused(spg_cif(14, ops=P21N, setting=1),
+                     '_symmetry_space_group_setting = 1', 'the symmetry operators',
+                     'are those of space group 14, setting 2 (P 21/n)'),
+    ]
+    assert spg(spg_cif(14, ops=P21N, setting=2)) == (14, 2)
+    return (f'C, A and I centring and P 21/n, with and without the number; {len(msgs)} refused, '
+            'naming the setting the operators are')
+
+
+def c_space_group_cod():
+    '''The collection's files: 1010188 is I 2/m, and the four that fail say why.'''
+    import io
+    from contextlib import redirect_stdout
+    from pyemaps import Crystal
+    folder = TEST_DIR / 'cifdata'
+    # I 1 2/m 1 (No. 12) lists the I-centring translation; it used to load as C 2/m
+    assert spg(open(folder / '1010188.cif', encoding='utf-8').read()) == (12, 3)
+    with redirect_stdout(io.StringIO()):
+        assert (Crystal.from_cif(folder / '1010188.cif').spg.setting) == 3
+    failures = {'1010115': ('space group 31, setting 1 (P m n 21)',),
+                '1010195': ('space group 225, setting 1 (F m -3 m)',
+                            'the file lists 8 operators, and the setting has 192'),
+                '1010197': ('space group 74, setting 1 (I m m a)',),
+                '1010198': ('space group 74, setting 1 (I m m a)',)}
+    for name, words in failures.items():
+        load_refused(open(folder / f'{name}.cif', encoding='utf-8').read(),
+                     f"data_{name}: the symmetry operators (_symmetry_equiv_pos_as_xyz) aren't "
+                     'those of', *words)
+    return ('1010188 is setting 3 (I 2/m); 1010115 (P n m 21), 1010195 (8 of 192 operators), '
+            '1010197 and 1010198 (I m a m) refused, naming the setting')
+
+
 def dotted_names():
     '''The data names pyEMAPS reads, and their older DDL1 names, each with its own DDLm form.'''
     from pyemaps.fileutils import CIF_ALIASES, CIF_OLD_NAMES
@@ -1200,6 +1361,11 @@ def main():
                      ('a cell must exist', c_cell),
                      ('a site label names one site', c_duplicate_labels),
                      ('symmetry operators: valid, and alike under each name', c_symmetry_operators),
+                     ('space group symbols: pyEMAPS\' own, exactly', c_space_group_symbol),
+                     ('a space group number with several settings', c_space_group_settings),
+                     ('symmetry operators are exactly a setting\'s', c_symop_exact),
+                     ('the collection\'s files: 1010188 and the four that fail',
+                      c_space_group_cod),
                      ('every tracked CIF reads alike in DDLm names, as CIF 1.1 and 2.0',
                       c_ddlm_corpus),
                      ('dummy sites are left out, with one warning', c_dummy_sites),

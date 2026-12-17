@@ -61,7 +61,8 @@ stops and names both. Data names are case-insensitive.
      - ``_space_group.IT_number``
    * - Hermann-Mauguin symbol
      - ``_symmetry_space_group_name_H-M``, ``_space_group_name_H-M_alt``
-     - ``_space_group.name_H-M_full``, ``_space_group.name_H-M_alt``
+     - ``_space_group.name_H-M_full``, ``_space_group.name_H-M_alt``,
+       ``_space_group.name_H-M_ref``
    * - Symmetry operators
      - ``_space_group_symop_operation_xyz``, or the older ``_symmetry_equiv_pos_as_xyz``
      - ``_space_group_symop.operation_xyz``
@@ -131,11 +132,34 @@ for the same site. B and U given for one site must agree.
 Space group
 -----------
 
-pyEMAPS identifies the space group and its setting in its own database from the space group
-number and the symmetry operators, or from the Hermann-Mauguin symbol when the file has no
-number. The number must be from 1 to 230, and every operator must be one, written with
-``x``, ``y`` and ``z`` and fractions or decimals, such as ``-x+1/2,y,-z``. If several
-settings fit, ``_symmetry_space_group_setting`` (1 to 6) picks one.
+pyEMAPS simulates a crystal in one of the space group settings of its own database, so the
+import finds the setting that the file's data describe.
+
+* **Symmetry operators.** When the file lists them, they decide. They must be exactly the
+  operators of one of pyEMAPS' settings, with its axes, origin and centring translations:
+  each operator in the file must be one of the setting's, and each of the setting's must be
+  in the file. A CIF lists every operator, including the identity with each centring
+  translation, such as ``x+1/2,y+1/2,z+1/2`` in a body-centred cell. Each operator must be
+  written with ``x``, ``y`` and ``z`` and fractions or decimals, such as ``-x+1/2,y,-z``, in
+  any order, case and spacing, and its translation may differ by a lattice translation, as
+  ``x-1/2`` does from ``x+1/2``. The setting is looked for among those of the space group
+  number, if the file gives one, or else among all. If the operators belong to another space
+  group, the error says which.
+* **Number.** The number must be from 1 to 230. Without operators, a number that has one
+  setting in pyEMAPS needs nothing more.
+* **Symbol.** Without operators, the Hermann-Mauguin symbol chooses among the number's
+  settings, or names the space group when there's no number. It must be one of pyEMAPS' own
+  short symbols, such as ``P 21/c`` or ``F d -3 m``. Spaces, case, underscores and a suffix
+  such as ``:2`` don't matter. A full symbol, such as ``P 1 21/c 1``, isn't read: give the
+  number or the operators instead. The first symbol pyEMAPS knows is used, from
+  ``_symmetry_space_group_name_H-M``, ``_space_group_name_H-M_alt``,
+  ``_space_group.name_H-M_ref`` and ``_cod_original_sg_symbol_H-M``, in that order.
+* **Setting.** ``_symmetry_space_group_setting`` chooses among the settings that the other
+  data name, and must agree with the operators.
+
+If the data still name more than one setting, as the symbol ``P 21/n`` does (settings 2 and 5
+of space group 14), the import stops with a :py:class:`~pyemaps.errors.SPGError` that lists
+them: give the operators, or choose a setting.
 
 Warnings
 --------

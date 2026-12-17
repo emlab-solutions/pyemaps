@@ -1214,7 +1214,10 @@ class Crystal:
         the checks.
 
         The cell must exist (positive lengths, angles that make a cell), each site needs its
-        own label, and every symmetry operator must be one.
+        own label, and every symmetry operator must be one. The symmetry operators, when the
+        file lists them, must be exactly those of one of pyEMAPS' space group settings,
+        centring translations included. Without them, the number, or else a short
+        Hermann-Mauguin symbol such as ``P 21/c``, must name one setting.
 
         Each occupancy is used as written and must be from 0 to 1; none is clamped or
         rescaled. Without an occupancy column every site is fully occupied, with a warning.
