@@ -427,6 +427,7 @@ CIF_ALIASES = {
     '_atom_site_fract_y': '_atom_site.fract_y',
     '_atom_site_fract_z': '_atom_site.fract_z',
     '_atom_site_occupancy': '_atom_site.occupancy',
+    '_atom_site_occupancy_su': '_atom_site.occupancy_su',
     '_atom_site_calc_flag': '_atom_site.calc_flag',
 }
 
@@ -507,11 +508,16 @@ def _cif_floats(block, tag, values, filename, sites=None, what='value'):
     Read a column (or one value) of CIF numbers as floats. An unknown (?) or inapplicable
     (.) value, or one that isn't a finite number, raises CIFError, naming the site.
     '''
+    return [n.value for n in _cif_numbers(block, tag, values, filename, sites, what)]
+
+
+def _cif_numbers(block, tag, values, filename, sites=None, what='value'):
+    '''As _cif_floats, but each value as a CifNumber, with its uncertainty and its text.'''
     out = []
     for i, token in enumerate(values):
         number = _cif_number(token)
         if isinstance(number, CifNumber):
-            out.append(number.value)
+            out.append(number)
             continue
         site = sites[i] if sites else None
         if number == UNKNOWN:
@@ -563,6 +569,187 @@ def _site_rows(block, columns, sites, filename):
         warnings.warn(f'data_{block.name}: leaving out dummy {what}', PyemapsWarning,
                       stacklevel=3)
     return keep
+
+
+def _cif_occupancies(block, columns, keep, sites, filename):
+    '''
+    The occupancies of the sites in rows *keep* of the site table (named *sites*), as
+    CifNumber values. The uncertainty comes from the value, as in 0.65(3), or from
+    _atom_site_occupancy_su; if both give one, they must agree.
+
+    Without an occupancy column, every site is fully occupied (1.0, the default of the CIF
+    core dictionary), with one PyemapsWarning. A simulation needs a weight from 0 to 1, so
+    any other value raises CIFError, even one within 3 standard uncertainties of that range,
+    which the dictionary allows for a refined value (-3u <= x <= 1 + 3u). No value is
+    clamped or rescaled.
+    '''
+    if '_atom_site_occupancy' not in columns:
+        warnings.warn(f'data_{block.name}: no _atom_site_occupancy, so every site is taken as '
+                      'fully occupied (1.0, the CIF core dictionary\'s default). Give the '
+                      'occupancies if any site is partly occupied.', PyemapsWarning,
+                      stacklevel=3)
+        return [CifNumber(1.0, None, '1')] * len(keep)
+    tag, values = columns['_atom_site_occupancy']
+    tokens = [values[i] for i in keep]
+    occ = _cif_numbers(block, tag, tokens, filename, sites, 'occupancy')
+
+    if '_atom_site_occupancy_su' in columns:
+        su_tag, su_values = columns['_atom_site_occupancy_su']
+        for k, i in enumerate(keep):
+            token = su_values[i]
+            su = _cif_number(token)
+            if su in (UNKNOWN, INAPPLICABLE):
+                continue
+            if not isinstance(su, CifNumber) or su.value < 0:
+                raise CIFError(filename, f'{_cif_where(block, su_tag, token, sites[k])}: not a '
+                               'standard uncertainty. Give a number of 0 or more, or ? if it '
+                               'is unknown.')
+            inline = occ[k].su
+            if inline is not None and not math.isclose(inline, su.value, rel_tol=1e-9):
+                raise CIFError(filename, f'{_cif_where(block, tag, tokens[k], sites[k])} has '
+                               f'a standard uncertainty of {inline:g}, but {su_tag} = '
+                               f'{_cif_text(token)} gives {su.value:g}. Give one of them, or '
+                               'the same in both.')
+            occ[k] = occ[k]._replace(su=su.value)
+
+    for k, number in enumerate(occ):
+        x, u = number.value, number.su
+        if 0.0 <= x <= 1.0:
+            continue
+        if x > 1:
+            side, bound, fix = 'above 1', 1, 'Write 1 if the site is fully occupied.'
+        else:
+            side, bound, fix = 'below 0', 0, 'Write 0 if the site is empty, or leave it out.'
+        if u is not None and -3 * u <= x <= 1 + 3 * u:
+            problem = (f'the occupancy is {side}. That is within 3 standard uncertainties of '
+                       f'{bound}, which the CIF core dictionary allows for a refined value, '
+                       f'but a simulation needs a weight from 0 to 1. {fix}')
+        else:
+            beyond = ', by more than 3 standard uncertainties' if u is not None else ''
+            problem = f'the occupancy is {side}{beyond}; it must be from 0 to 1. {fix}'
+        raise CIFError(filename, f'{_cif_where(block, tag, tokens[k], sites[k])}: {problem}')
+    return occ
+
+
+# Sites whose fractional coordinates agree to within this, after a lattice translation or a
+# symmetry operator, are at one position. It allows for coordinates rounded as written, such
+# as 0.3333 for 1/3, not for split positions, which are tenths of an angstrom apart.
+SAME_POSITION_TOL = 2e-3
+
+
+def _rounding(number):
+    '''Half a unit in the last decimal place of a CIF number as written; 0 for an integer.'''
+    exponent = Decimal(number.text).as_tuple().exponent
+    return 0.5 * 10.0 ** exponent if exponent < 0 else 0.0
+
+
+def _cif_operators(block):
+    '''
+    The file's symmetry operators that parse, as (text, (rotation, translation)), the
+    identity first; only the identity if the file lists none.
+    '''
+    identity = ('x,y,z', (_SYMOP_IDENTITY, (0.0, 0.0, 0.0)))
+    ops = []
+    for tag in ('_symmetry_equiv_pos_as_xyz', '_space_group_symop_operation_xyz'):
+        if tag in block:
+            for text in _as_list(block[tag]):
+                op = _parseSymop(str(text))
+                if op is not None and op != identity[1]:
+                    ops.append((str(text), op))
+            break
+    return [identity] + ops
+
+
+def _same_positions(block, atoms):
+    '''
+    The groups of atoms at one position: their coordinates agree, to within
+    SAME_POSITION_TOL, after a lattice translation or one of the file's symmetry operators,
+    which a CIF lists in full, with the centring translations. Without an operator list, only
+    lattice translations are used.
+
+    :param atoms: the atoms, with their fractional coordinates.
+    :return: ``(groups, copies)``: the groups of two or more atoms, as lists of their indices
+        in order, and for the pairs joined by a symmetry operator rather than a lattice
+        translation, ``copies[a, b] = (i, j, operator)``, where the operator, as written,
+        takes atom i to atom j.
+    '''
+    n = len(atoms)
+    if n < 2:
+        return [], {}
+    pos = np.array([[a['x'], a['y'], a['z']] for a in atoms], dtype=float) % 1.0
+    parent = list(range(n))
+
+    # Each image is compared only with the sites near it along one axis, the one along which
+    # the sites spread most, found by a binary search of their sorted coordinates; the copies
+    # one lattice translation either side take care of the ends of the cell
+    tol = SAME_POSITION_TOL
+    axis = max(range(3), key=lambda k: len(np.unique(np.round(pos[:, k] / tol))))
+    order = np.argsort(pos[:, axis], kind='stable')
+    line = pos[order, axis]
+    line = np.concatenate([line - 1, line, line + 1])
+    order = np.tile(order, 3)
+
+    def matches(images):
+        '''The pairs (a, b) of different sites with image a at site b.'''
+        q = images[:, axis] % 1.0
+        low = np.searchsorted(line, q - tol, 'left')
+        counts = np.searchsorted(line, q + tol, 'right') - low
+        a = np.repeat(np.arange(n), counts)
+        offsets = np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts)
+        b = order[np.repeat(low, counts) + offsets]
+        d = images[a] - pos[b]
+        d -= np.round(d)
+        same = np.all(np.abs(d) <= tol, axis=1) & (a != b)
+        return zip(a[same].tolist(), b[same].tolist())
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    # The operators that join two groups, other than the identity (lattice translations),
+    # which comes first: (a, b, text), for an operator that takes site a to site b
+    copies = {}
+    for k, (text, (rotation, translation)) in enumerate(_cif_operators(block)):
+        images = pos @ np.array(rotation, dtype=float).T + np.array(translation)
+        for a, b in matches(images):
+            if root(a) != root(b):
+                parent[root(a)] = root(b)
+                if k:
+                    copies[min(a, b), max(a, b)] = (a, b, text)
+
+    groups = {}
+    for i in range(n):
+        groups.setdefault(root(i), []).append(i)
+    return [g for g in groups.values() if len(g) > 1], copies
+
+
+def _check_shared_sites(block, atoms, occ, sites, filename):
+    '''
+    The occupancies at one position (see _same_positions) must add up to at most 1, allowing
+    for the rounding of the values as written (half a unit in their last decimal place): a
+    position holds at most one atom. So a site listed again as a symmetry copy of another is
+    refused too.
+
+    :param atoms: the atoms, with their fractional coordinates.
+    :param occ: their occupancies, as CifNumber values.
+    :param sites: their names, for the message.
+    '''
+    groups, copies = _same_positions(block, atoms)
+    for members in groups:
+        total = sum(occ[i].value for i in members)
+        if total <= 1 + sum(_rounding(occ[i]) for i in members) + 1e-9:
+            continue
+        listed = ', '.join(f'{sites[i]} ({occ[i].text})' for i in members)
+        moved = [f'{sites[b]} is {sites[a]} moved by the symmetry operator {text}'
+                 for (a, b, text) in (copies[p] for p in sorted(copies))
+                 if a in members]
+        how = f' ({"; ".join(moved)})' if moved else ''
+        raise CIFError(filename, f'data_{block.name}: sites {listed} are at the same '
+                       f'position{how}, and their occupancies add up to {total:.6g}, more than '
+                       '1. A position holds at most one atom: correct the occupancies, or list '
+                       'each site once.')
 
 
 def _cif_int(block, tag, filename):
@@ -936,6 +1123,16 @@ def loadCrystalCIFData(fn):
     meaning, so they are left out, with a :py:class:`~pyemaps.errors.PyemapsWarning` that
     names them; their values aren't read. Sites flagged ``d``, ``calc`` or ``c``, or not
     flagged, are atoms.
+
+    Each atom's occupancy is used as written, and must be from 0 to 1. That includes a
+    refined value within 3 standard uncertainties of that range, such as ``1.01(2)``, which
+    the CIF core dictionary allows: no value is clamped or rescaled, so correct it in the file.
+    The uncertainty comes from the value or from ``_atom_site_occupancy_su``. Without
+    ``_atom_site_occupancy``, every site is fully occupied (the dictionary's default), with a
+    :py:class:`~pyemaps.errors.PyemapsWarning`. The occupancies of sites at one position add up
+    to at most 1, allowing for the rounding of the values as written. Sites are at one
+    position if their coordinates agree after a lattice translation or one of the file's
+    symmetry operators, so a site listed twice, as a symmetry copy, is an error too.
     """
     from .cifreader import read_cif, CifSyntaxError
 
@@ -998,7 +1195,7 @@ def loadCrystalCIFData(fn):
     columns = {}
     for tag in ('_atom_site_label', '_atom_site_type_symbol', '_atom_site_fract_x',
                 '_atom_site_fract_y', '_atom_site_fract_z', '_atom_site_occupancy',
-                '_atom_site_calc_flag'):
+                '_atom_site_occupancy_su', '_atom_site_calc_flag'):
         found, value = _cif_field(c_dict, tag, cfn)
         if found is not None:
             columns[tag] = (found, _as_list(value))
@@ -1053,13 +1250,12 @@ def loadCrystalCIFData(fn):
     xx, yy, zz = (_cif_floats(c_dict, *kept(t), cfn, kept_sites, 'coordinate')
                   for t in ('_atom_site_fract_x', '_atom_site_fract_y', '_atom_site_fract_z'))
 
-    # Occupancy: 1 for every site if the column is omitted
-    occ = [1.0]*len(keep)
-    if '_atom_site_occupancy' in columns:
-        occ = _cif_floats(c_dict, *kept('_atom_site_occupancy'), cfn, kept_sites, 'occupancy')
+    # Occupancies: each a weight from 0 to 1, and at most 1 in all at any one position
+    occ = _cif_occupancies(c_dict, columns, keep, kept_sites, cfn)
 
-    atoms = [dict(symb=elements[k], x=xx[k], y=yy[k], z=zz[k], occ=occ[k])
+    atoms = [dict(symb=elements[k], x=xx[k], y=yy[k], z=zz[k], occ=occ[k].value)
              for k in range(len(keep))]
+    _check_shared_sites(c_dict, atoms, occ, kept_sites, cfn)
 
     dw = _cif_displacements(c_dict, cell, atoms, cfn, keep, at_len)
 
