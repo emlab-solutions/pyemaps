@@ -661,11 +661,13 @@ def _rounding(number):
 def _cif_operators(block):
     '''
     The file's symmetry operators that parse, as (text, (rotation, translation)), the
-    identity first; only the identity if the file lists none.
+    identity first; only the identity if the file lists none. They are read under any of
+    their names; _cif_symmetry_operators checks that the names agree.
     '''
     identity = ('x,y,z', (_SYMOP_IDENTITY, (0.0, 0.0, 0.0)))
     ops = []
-    for tag in ('_symmetry_equiv_pos_as_xyz', '_space_group_symop_operation_xyz'):
+    key = '_space_group_symop_operation_xyz'
+    for tag in (key, *CIF_OLD_NAMES[key], CIF_ALIASES[key]):
         if tag in block:
             for text in _as_list(block[tag]):
                 op = _parseSymop(str(text))

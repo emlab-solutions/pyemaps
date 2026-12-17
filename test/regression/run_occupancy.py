@@ -322,6 +322,13 @@ class CIFOccupancyTest(unittest.TestCase):
                      'the symmetry operator -x,-y,-z)', 'add up to 2', symmetry=P_1)
         self.refused('Fe1 Fe 0 0 0 0.5 1\nFe2 Fe 0.5 0.5 0.5 0.5 1\n',
                      'moved by the symmetry operator x+1/2,y+1/2,z+1/2', symmetry=I222)
+        # The operators under their other names, DDLm's included
+        for name in ('_space_group_symop_operation_xyz', '_space_group_symop.operation_xyz',
+                     '_symmetry_equiv.pos_as_xyz'):
+            with self.subTest(name=name):
+                self.refused('Si1 Si 0.1 0.2 0.3 0.5 1\nSi2 Si 0.9 0.8 -0.3 0.5 1\n',
+                             'Si2 is Si1 moved by the symmetry operator -x,-y,-z',
+                             symmetry=P_1.replace('_symmetry_equiv_pos_as_xyz', name))
         self.assertEqual(self.load('Fe1 Fe 0 0 0 0.5 1\n', symmetry=I222), ([1.0], []))
         # Copies whose occupancies add up to 1 are a shared site, and so is a site at a
         # special position with a copy of itself
