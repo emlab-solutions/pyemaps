@@ -9,11 +9,14 @@
 
 """Compare equivalent displacement conventions through file import and simulation."""
 from collections import Counter
+import contextlib
+import io
 import math
 import os
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +24,8 @@ import numpy as np
 os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
 
 from pyemaps import Atom, Crystal, CrystalClassError, EMC, Probe
+from pyemaps.errors import CIFError, PyemapsWarning
+from pyemaps.fileutils import loadCrystalCIFData
 from pyemaps.probe import _isotropic_b, _lattice, probesim
 
 
@@ -237,6 +242,110 @@ _atom_site_fract_z 0.125
             with self.subTest(message=message):
                 with self.assertRaisesRegex(CrystalClassError, message):
                     read_cif_crystal(sites + table + rows)
+
+
+def load_cif(text):
+    '''loadCrystalCIFData: the data, the PyemapsWarning messages and the printed output.'''
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / 'oblique.cif'
+        path.write_text(text)
+        printed = io.StringIO()
+        with warnings.catch_warnings(record=True) as caught, \
+                contextlib.redirect_stdout(printed):
+            warnings.simplefilter('always', PyemapsWarning)
+            _, data = loadCrystalCIFData(str(path))
+    return data, [str(w.message) for w in caught if w.category is PyemapsWarning], \
+        printed.getvalue()
+
+
+class CIFDisplacementTypeTest(unittest.TestCase):
+    '''Displacement types (_atom_site_adp_type) against the data, and the warnings.'''
+    # Si1 (line 20) is isotropic; Al1 (line 21) has a tensor
+    typed = CELL + '_atom_site_U_iso_or_equiv\n_atom_site_adp_type\n'
+    sites = 'Si1 0 0 0 1 0.01 {}\nAl1 0.5 0.5 0.5 1 0.02 {}\n'
+    table = CIFDisplacementTest.table + 'Al1 .02 .03 .04 0 0 0\n'
+
+    def text(self, si='Uiso', al='Uani', tag='_atom_site_adp_type', table=None):
+        return (self.typed.replace('_atom_site_adp_type', tag) + self.sites.format(si, al)
+                + (self.table if table is None else table))
+
+    def refused(self, text, *fragments):
+        with self.assertRaises(CIFError) as caught:
+            load_cif(text)
+        for fragment in fragments:
+            self.assertIn(fragment, str(caught.exception))
+        with self.assertRaises(CrystalClassError):
+            read_cif_crystal(text)
+
+    def test_no_displacements(self):
+        # pyEMAPS' default, not a CIF one: one warning for the structure
+        data, warned, _ = load_cif(CELL + 'Si1 0 0 0 0.5\nAl1 0.5 0.5 0.5 1\n')
+        self.assertEqual(data['dw'], 'iso')
+        self.assertEqual([a['d-w'] for a in data['atoms']], [0.05, 0.05])
+        self.assertEqual(len(warned), 1, warned)
+        self.assertIn('no displacement parameters', warned[0])
+        self.assertIn('0.05', warned[0])
+        _, warned, _ = load_cif(CELL + '_atom_site_B_iso_or_equiv\nSi1 0 0 0 1 0.5\n')
+        self.assertEqual(warned, [])
+
+    def test_unmatched_tensor_row(self):
+        # Ignored, with a warning naming it, not a printed message
+        reference, _, _ = load_cif(self.text())
+        data, warned, printed = load_cif(self.text() + 'X9 .01 .01 .01 0 0 0\n')
+        self.assertEqual(data, reference)
+        self.assertEqual(len(warned), 1, warned)
+        self.assertIn('ignoring the tensor row of X9', warned[0])
+        self.assertNotIn('X9', printed)
+
+    def test_types_that_agree(self):
+        untyped, _, _ = load_cif(CELL + '_atom_site_U_iso_or_equiv\n'
+                                 'Si1 0 0 0 1 0.01\nAl1 0.5 0.5 0.5 1 0.02\n' + self.table)
+        self.assertEqual(untyped['dw'], 'uij')
+        cases = [('Uiso', 'Uani'), ('uiso', 'UANI'), ('?', '.'), ('Biso', 'Bani'),
+                 ('Uiso', 'betaani'), ('Uovl', 'Umpe'), ('Bovl', 'Uovl')]
+        for tag in ('_atom_site_adp_type', '_atom_site_thermal_displace_type',
+                    '_atom_site.adp_type'):
+            for si, al in cases:
+                with self.subTest(tag=tag, si=si, al=al):
+                    data, warned, _ = load_cif(self.text(si, al, tag))
+                    self.assertEqual(data, untyped)
+                    self.assertEqual(warned, [])
+        # The older and the current name together must agree
+        both = self.text().replace('_atom_site_adp_type\n', '_atom_site_adp_type\n'
+                                   '_atom_site_thermal_displace_type\n')
+        self.assertEqual(load_cif(both.replace(' Uiso\n', ' Uiso Uiso\n')
+                                  .replace(' Uani\n', ' Uani Uani\n'))[0], untyped)
+        self.refused(both.replace(' Uiso\n', ' Uiso Uiso\n').replace(' Uani\n', ' Uani Uiso\n'),
+                     '_atom_site_adp_type', '_atom_site_thermal_displace_type', 'differ')
+
+    def test_anisotropic_without_tensor(self):
+        for kind in ('Uani', 'Bani', 'betaani'):
+            with self.subTest(kind=kind):
+                self.refused(self.text(si=kind),
+                             f'data_oblique, Si1, _atom_site_adp_type = {kind} (line 20): the '
+                             'site is declared anisotropic, but the tensor table',
+                             'has no row for it. Add the tensor, or set the type to Uiso')
+        # Without any tensor table, or any displacement values at all
+        self.refused(self.text('Uani', 'Uani', table=''), 'Si1', 'The same holds for Al1.')
+        self.refused(CELL + '_atom_site_adp_type\nSi1 0 0 0 1 Uani\n', 'declared anisotropic')
+
+    def test_isotropic_with_tensor(self):
+        for kind in ('Uiso', 'Biso'):
+            with self.subTest(kind=kind):
+                self.refused(self.text(al=kind),
+                             f'data_oblique, Al1, _atom_site_adp_type = {kind} (line 21): the '
+                             'site is declared isotropic, but the tensor table',
+                             'has a row for it. Correct the type')
+
+    def test_not_a_type(self):
+        for value in ('Uaniso', 'x', "'?'", '1'):
+            with self.subTest(value=value):
+                self.refused(self.text(si=value), 'Si1, _atom_site_adp_type',
+                             'not a displacement type. Use Uani, Bani, betaani, Uiso')
+        # A column in a loop of its own must still have one value per site
+        self.refused(CELL + '_atom_site_U_iso_or_equiv\nSi1 0 0 0 1 0.01\nAl1 0.5 0.5 0.5 1 0.02\n'
+                     'loop_\n_atom_site_adp_type\nUiso\n' + self.table,
+                     '_atom_site_adp_type has 1 values for 2 atom sites')
 
 
 class DisplacementTest(unittest.TestCase):
