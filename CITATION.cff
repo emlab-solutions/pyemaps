@@ -1,0 +1,36 @@
+# How to cite pyEMAPS, in the Citation File Format 1.2.0 (https://citation-file-format.github.io).
+# GitHub shows it as "Cite this repository", and Zenodo reads it when it archives a GitHub
+# Release. Release prep sets the version and date-released with
+#     python .github/citation/citation.py set X.Y.Z --date YYYY-MM-DD
+# and .github/citation/citation.py check checks the whole file.
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "pyEMAPS"
+type: software
+version: 2.16.0
+date-released: 2026-12-16
+abstract: >-
+  pyEMAPS is a Python package for transmission electron diffraction simulations and
+  crystallographic computing, for all crystal systems. It simulates kinematical and dynamical
+  (Bloch wave) electron diffraction: selected area diffraction, Kikuchi and higher order Laue
+  zone lines, convergent beam electron diffraction including large-angle CBED, and electron
+  powder diffraction, with Bloch wave runs on NVIDIA GPUs. It also computes crystal structure
+  factors, stereodiagrams, electron probes, Ronchigrams, contrast transfer functions and HREM
+  images, imports CIF files, and reads experimental diffraction patterns. The core features are
+  free; 4D-STEM analysis, diffraction pattern databases and multislice simulations need a
+  license.
+keywords:
+  - python
+  - Transmission Electron Diffraction Simulation
+  - Crystallography
+  - 4D-STEM
+  - GPU
+  - CUDA
+  - scientific-computing
+license: GPL-3.0-or-later
+repository-code: "https://github.com/emlab-solutions/pyemaps"
+url: "https://emlab-solutions.github.io/pyemaps/"
+authors:
+  - family-names: "Zhu"
+    given-names: "Sharon"
+    orcid: "https://orcid.org/0009-0006-7410-5245"
