@@ -22,6 +22,8 @@ file i/o accoridng to the rule set in :ref:`Environment Variables <Environment V
 
 from pathlib import Path
 from decimal import Decimal
+from typing import NamedTuple, Optional
+import math
 import os
 import re
 import warnings
@@ -343,12 +345,9 @@ spg_keys=['number','setting']
 
 crystal_data_basedir = 'cdata'
 
-negative_infinity = float(-np.inf)
-
 required_keys = ['cell', 'dw', 'atoms', 'spg']
 
 NUMERIC_PATTERN = r'[-+]? (?: (?: \d* \. \d+ ) | (?: \d+ \.? ) )(?: [Ee] [+-]? \d+ ) ?'
-RX = re.compile(NUMERIC_PATTERN, re.VERBOSE)
 
 HM_CORE_PATTERN = r'[A-Za-z0-9 /\-+]+'
 HM_RX = re.compile(HM_CORE_PATTERN, re.VERBOSE)
@@ -360,7 +359,52 @@ def _float_eq(a,b):
 # isotropic U, under its standard name and a variant some programs write
 U_ISO_KEYS = ('_atom_site_U_iso_or_equiv', '_atom_site_Uiso_or_equiv')
 ANISO_KEYS = ('11', '22', '33', '12', '13', '23')
-_ADP_NUMBER = re.compile(rf'({NUMERIC_PATTERN})(?:\(\d+\))?', re.VERBOSE)
+
+# A CIF number: the whole value, with an optional standard uncertainty in parentheses.
+_CIF_NUMBER = re.compile(rf'({NUMERIC_PATTERN}) (?: \( (\d+) \) )?', re.VERBOSE)
+_CIF_INTEGER = re.compile(r'[-+]?\d+')
+
+# The CIF null markers, when written without quotes: unknown and inapplicable.
+# Quoted, '?' and '.' are text.
+UNKNOWN, INAPPLICABLE = '?', '.'
+
+
+class CifNumber(NamedTuple):
+    '''A CIF numeric value: its value, its standard uncertainty (None if not given) and the
+    number as written, without the uncertainty.'''
+    value: float
+    su: Optional[float]
+    text: str
+
+
+def _cif_number(token):
+    '''
+    Read a CIF numeric value strictly: the whole token must be one number, unquoted.
+
+    Returns a :py:class:`CifNumber`, ``UNKNOWN`` or ``INAPPLICABLE`` for an unquoted ``?`` or
+    ``.``, or None for anything else: text such as ``1/2``, ``0.5junk``, ``NaN`` or ``par``, a
+    number too large for a float (``1e999``), or any quoted value or text field, such as
+    ``'0.5'`` or ``'?'``. The CIF 1.1 syntax (paragraphs 10 and 13), which CIF 2.0 keeps,
+    lets a number be quoted only if it is to be read as text. The uncertainty applies to the
+    last digits written: ``0.65(3)`` is 0.65 with 0.03, and ``3.45E1(12)`` is 34.5 with 1.2.
+    '''
+    if not isinstance(token, str) or getattr(token, 'quoted', False):
+        return None
+    if token in (UNKNOWN, INAPPLICABLE):
+        return str(token)
+    match = _CIF_NUMBER.fullmatch(token)
+    if not match:
+        return None
+    value = float(match[1])
+    if not math.isfinite(value):
+        return None
+    su = None
+    if match[2] is not None:
+        exponent = Decimal(match[1]).as_tuple().exponent
+        su = float(Decimal(int(match[2])).scaleb(exponent))
+        if not math.isfinite(su):
+            return None
+    return CifNumber(value, su, match[1])
 
 
 def _as_list(v):
@@ -368,73 +412,129 @@ def _as_list(v):
     return v if isinstance(v, list) else [v]
 
 
-def _getCIFFloats(sArr, fillval=0.0):
+# DDLm (dotted) names of the DDL1 names the CIF loader reads, as the core dictionary
+# (cif_core 3.3.0) gives them. Data names are case-insensitive.
+CIF_ALIASES = {
+    '_cell_length_a': '_cell.length_a',
+    '_cell_length_b': '_cell.length_b',
+    '_cell_length_c': '_cell.length_c',
+    '_cell_angle_alpha': '_cell.angle_alpha',
+    '_cell_angle_beta': '_cell.angle_beta',
+    '_cell_angle_gamma': '_cell.angle_gamma',
+    '_atom_site_label': '_atom_site.label',
+    '_atom_site_type_symbol': '_atom_site.type_symbol',
+    '_atom_site_fract_x': '_atom_site.fract_x',
+    '_atom_site_fract_y': '_atom_site.fract_y',
+    '_atom_site_fract_z': '_atom_site.fract_z',
+    '_atom_site_occupancy': '_atom_site.occupancy',
+}
+
+
+def _cif_text(value):
+    '''A CIF value as written, for an error message.'''
+    if isinstance(value, list):
+        return '[' + ' '.join(_cif_text(v) for v in value) + ']'
+    if getattr(value, 'quoted', False):
+        return repr(str(value))
+    return str(value)
+
+
+def _same_cif_value(a, b):
+    '''Whether two spellings of a data item give the same value: the same text, or numbers
+    with the same value and uncertainty.'''
+    if isinstance(a, list) or isinstance(b, list):
+        a, b = _as_list(a), _as_list(b)
+        return len(a) == len(b) and all(_same_cif_value(x, y) for x, y in zip(a, b))
+    if str(a) == str(b) and getattr(a, 'quoted', False) == getattr(b, 'quoted', False):
+        return True
+    x, y = _cif_number(a), _cif_number(b)
+    return isinstance(x, CifNumber) and isinstance(y, CifNumber) and x[:2] == y[:2]
+
+
+def _cif_field(block, tag, filename):
     '''
-    input sArr: dictionary string array from CIF file
-    Return: float array
-    handling cases: 
-    1) with () symbols in the input
-    2) with ? in the input
-    3) with . in the input
-    ...
+    A data item under its DDL1 name or its DDLm name: (the name found, its value), or
+    (None, None) if neither is in the block. Both may be given if their values agree.
     '''
+    names = [n for n in (tag, CIF_ALIASES.get(tag)) if n and n in block]
+    if not names:
+        return None, None
+    value = block[names[0]]
+    for other in names[1:]:
+        if not _same_cif_value(value, block[other]):
+            raise CIFError(filename, f'data_{block.name}, {names[0]} = {_cif_text(value)} and '
+                           f'{other} = {_cif_text(block[other])} differ. Give one of them, or '
+                           'the same value under both.')
+    return names[0], value
 
-    sl = len(sArr)
 
-    retArr = [0.0]*sl
-
-    for i, w in enumerate(sArr):
-        
-        ww = RX.findall(w)
-
-        try:
-            fel = float(ww[0])
-
-        except (IndexError, ValueError):
-            fel = fillval
-
-        retArr[i] = fel
-
-    return retArr
-
-def _getCIFFloat(s):
+def _check_ddlm_names(block, filename, read_tags):
     '''
-    input s: dictionary string from CIF file
-    Return: float number
+    Refuse a DDLm name for a data item that the loader reads only under its DDL1 name, so
+    the item isn't silently left out (with its DDL1 name, it would be read).
     '''
-    
-    digits = RX.findall(s)
-    if len(digits) == 0:
-        return negative_infinity
+    read = {t.lower() for t in read_tags}
+    aliases = {v.lower() for v in CIF_ALIASES.values()}
+    unread = []
+    for tag in block.keys():
+        low = tag.lower()
+        if '.' in low and low not in aliases and low.replace('.', '_', 1) in read:
+            unread.append(tag)
+    if unread:
+        raise CIFError(filename, f'data_{block.name}: pyEMAPS doesn\'t read these DDLm data '
+                       f'names yet: {", ".join(unread)}. Write them with their DDL1 names, '
+                       f'for example {unread[0].replace(".", "_", 1)}.')
 
-    sw = RX.findall(s)[0]
-    
-    ret = negative_infinity
-    try:
-        ret = float(sw)
-        
-    except (IndexError, ValueError):
-        return negative_infinity
-    
-    return ret
 
-def _getCIFInt(s):
+def _cif_where(block, tag, token, site=None):
+    '''Where a value is, for an error message: block, site, data name, value and line.'''
+    where = f'data_{block.name}, '
+    if site:
+        where += f'{site}, '
+    where += f'{tag} = {_cif_text(token)}'
+    line = getattr(token, 'line', 0)
+    return where + (f' (line {line})' if line else '')
+
+
+def _cif_floats(block, tag, values, filename, sites=None, what='value'):
     '''
-    input s: dictionary string from CIF file
-    Return: int number
+    Read a column (or one value) of CIF numbers as floats. An unknown (?) or inapplicable
+    (.) value, or one that isn't a finite number, raises CIFError, naming the site.
     '''
-    
-    digits = RX.findall(s)
-    if len(digits) == 0:
-        return -np.inf
+    out = []
+    for i, token in enumerate(values):
+        number = _cif_number(token)
+        if isinstance(number, CifNumber):
+            out.append(number.value)
+            continue
+        site = sites[i] if sites else None
+        if number == UNKNOWN:
+            problem = (f'unknown {what}. Supply a measured or explicitly assumed value before '
+                       'simulation.')
+        elif number == INAPPLICABLE:
+            problem = (f'{what} marked inapplicable (.), but the simulation needs it. Supply '
+                       'a measured or explicitly assumed value.')
+        elif getattr(token, 'quoted', False):
+            problem = (f'a quoted value is text in CIF, not a number. Write the {what} '
+                       'without quotes.')
+        else:
+            problem = (f'not a number. Write the {what} as a number, such as 0.5 or 0.5(1), or '
+                       '? if it is unknown.')
+        raise CIFError(filename, f'{_cif_where(block, tag, token, site)}: {problem}')
+    return out
 
-    sw = RX.findall(s)[0]
-    try:
-        int(sw)
-    except (IndexError, ValueError):
-        return -np.inf
-    
-    return int(sw)
+
+def _cif_int(block, tag, filename):
+    '''An integer CIF value, or None if it is unknown (?) or inapplicable (.).'''
+    token = block[tag]
+    if getattr(token, 'quoted', False):
+        raise CIFError(filename, f'{_cif_where(block, tag, token)}: a quoted value is text in '
+                       'CIF, not a number. Write it without quotes.')
+    if token in (UNKNOWN, INAPPLICABLE):
+        return None
+    if not isinstance(token, str) or not _CIF_INTEGER.fullmatch(token):
+        raise CIFError(filename, f'{_cif_where(block, tag, token)}: not an integer.')
+    return int(token)
 
 _SYMOP_TERM_RX = re.compile(r'[+-]?[^+-]+')
 _SYMOP_COEF_RX = re.compile(r'^(\d+(?:\.\d*)?|\.\d+)?\*?([xyz])$')
@@ -618,20 +718,23 @@ def _adp_row(columns, row, scale, filename, site, diagonal=None):
     result = None
     for unit, fields in columns.items():
         # Mixed-unit loops can leave a whole set of columns unused for a site.
-        if all(col[row] in ('.', '?') for col in fields.values()):
+        if all(_cif_number(col[row]) in (UNKNOWN, INAPPLICABLE) for col in fields.values()):
             continue
         values, rounding = [], []
         for tag, col in fields.items():
             token = col[row]
-            match = _ADP_NUMBER.fullmatch(token) if isinstance(token, str) else None
-            value = float(match[1]) if match else np.nan
-            if not np.isfinite(value):
+            number = _cif_number(token)
+            if not isinstance(number, CifNumber):
+                if getattr(token, 'quoted', False):
+                    raise CIFError(filename, f'{site}, {tag} = {token!r}: a quoted value is text in '
+                                   'CIF, not a number. Write it without quotes.')
                 raise CIFError(filename, f'{site}, {tag} = {token!r}. Supply a finite displacement value.')
+            value = number.value
             values.append(value)
             if len(columns) > 1:
                 # Half a unit in the last printed place, separate from any
                 # parenthesized experimental uncertainty. Keep exact zeros.
-                exponent = Decimal(match[1]).as_tuple().exponent
+                exponent = Decimal(number.text).as_tuple().exponent
                 rounding.append(0.5 * 10.0**exponent if value else 0.0)
         if len(values) == 3:
             if diagonal is not None and site not in diagonal:
@@ -653,10 +756,11 @@ def _adp_row(columns, row, scale, filename, site, diagonal=None):
 
 def _adp_labels(block, tag, filename):
     """Index a CIF table once, without guessing how ambiguous rows correspond."""
-    if tag not in block:
+    _, labels = _cif_field(block, tag, filename)
+    if labels is None:
         raise CIFError(filename, f'data_{block.name} requires {tag} to match displacement tensors')
     index = {}
-    for i, label in enumerate(_as_list(block[tag])):
+    for i, label in enumerate(_as_list(labels)):
         if not isinstance(label, str) or label in ('', '?', '.'):
             raise CIFError(filename, f'data_{block.name}, invalid {tag} in row {i+1}')
         if label in index:
@@ -699,7 +803,8 @@ def _cif_displacements(block, cell, atoms, filename):
             atom['d-w'] = 0.05
         return 'iso'
 
-    labels = (_as_list(block['_atom_site_label']) if '_atom_site_label' in block
+    _, labels = _cif_field(block, '_atom_site_label', filename)
+    labels = (_as_list(labels) if labels is not None
               else [f'row {i+1}' for i in range(len(atoms))])
     if len(labels) != len(atoms):
         raise CIFError(filename, f'data_{block.name}, incorrect number of _atom_site_label values')
@@ -815,96 +920,71 @@ def loadCrystalCIFData(fn):
     cell = {}
     
     c_dict = blocks[0]
-    
-    if '_cell_length_a' not in c_dict or \
-        '_cell_length_b' not in c_dict or \
-        '_cell_length_c' not in c_dict or \
-        '_cell_angle_alpha' not in c_dict or \
-        '_cell_angle_beta' not in c_dict or \
-        '_cell_angle_gamma' not in c_dict:
-        raise CIFError(cfn, 'missing required cell parameters data keys')
 
-    lp = _getCIFFloat( c_dict['_cell_length_a'])
-    
-    if lp ==  negative_infinity:
-        raise CIFError(cfn, 'missing or invalid cell parameters value for _cell_length_a')
+    # Every data name read below under its DDL1 name; CIF_ALIASES gives the DDLm names read too
+    read_tags = (list(CIF_ALIASES) + SPG_NUMBER_CIFKEY + list(U_ISO_KEYS) +
+                 ['_symmetry_space_group_name_H-M', '_space_group_name_H-M_alt',
+                  '_symmetry_space_group_setting', '_symmetry_equiv_pos_as_xyz',
+                  '_space_group_symop_operation_xyz', '_atom_site_B_iso_or_equiv',
+                  '_atom_site_aniso_label'] +
+                 [f'_atom_site_aniso_{u}_{k}' for u in ('U', 'B', 'beta') for k in ANISO_KEYS])
+    _check_ddlm_names(c_dict, cfn, read_tags)
 
-    cell['a'] = lp
-
-    lp = _getCIFFloat( c_dict['_cell_length_b'])
-    if lp ==  negative_infinity:
-        raise CIFError(cfn, 'missing or invalid cell parameters value for _cell_length_b')
-    cell['b'] = lp
-    
-    lp = _getCIFFloat( c_dict['_cell_length_c'])
-    if lp ==  negative_infinity:
-        raise CIFError(cfn, 'missing or invalid cell parameters value for _cell_length_c')
-    cell['c'] = lp
-    
-    lp = _getCIFFloat( c_dict['_cell_angle_alpha'])
-    if lp ==  negative_infinity:
-        raise CIFError(cfn, 'missing or invalid cell parameters value for _cell_angle_alpha')
-    cell['alpha'] = lp
-    
-    lp = _getCIFFloat( c_dict['_cell_angle_beta'])
-    if lp ==  negative_infinity:
-        raise CIFError(cfn, 'missing or invalid cell parameters value for _cell_angle_beta')
-    cell['beta'] = lp
-    
-    lp = _getCIFFloat( c_dict['_cell_angle_gamma'])
-    if lp ==  negative_infinity:
-        raise CIFError(cfn, 'missing or invalid cell parameters value for _cell_angle_gamma')
-    cell['gamma'] = lp
+    for key in cell_keys:
+        tag = f'_cell_length_{key}' if len(key) == 1 else f'_cell_angle_{key}'
+        found, value = _cif_field(c_dict, tag, cfn)
+        if found is None:
+            raise CIFError(cfn, f'missing required cell parameters data keys: {tag}')
+        if isinstance(value, list):
+            raise CIFError(cfn, f'data_{c_dict.name}, {found} must have one value, not a loop')
+        cell[key] = _cif_floats(c_dict, found, [value], cfn, what='cell parameter')[0]
 
     data['cell'] = cell
 
-    # retrieving unitcell data
-    if '_atom_site_fract_x' not in c_dict or \
-        '_atom_site_fract_y' not in c_dict or \
-        '_atom_site_fract_z' not in c_dict:
-        raise CIFError(cfn, 'missing unit cell keys _atom_site_fract_x[y|z]')
-    
-    if '_atom_site_label' not in c_dict and '_atom_site_type_symbol' not in c_dict:
+    # Atom sites: every column of the site table must have one value per site
+    columns = {}
+    for tag in ('_atom_site_label', '_atom_site_type_symbol', '_atom_site_fract_x',
+                '_atom_site_fract_y', '_atom_site_fract_z', '_atom_site_occupancy'):
+        found, value = _cif_field(c_dict, tag, cfn)
+        if found is not None:
+            columns[tag] = (found, _as_list(value))
+
+    missing = [t for t in ('_atom_site_fract_x', '_atom_site_fract_y', '_atom_site_fract_z')
+               if t not in columns]
+    if missing:
+        raise CIFError(cfn, f'data_{c_dict.name}, missing atom site coordinates: '
+                       f'{", ".join(missing)}')
+    if '_atom_site_label' not in columns and '_atom_site_type_symbol' not in columns:
         raise CIFError(cfn, 'missing unit cell keys for atom site label')
 
-    atlabels=[]
-    
-    if '_atom_site_type_symbol' in c_dict:
-        atlabels = _as_list(c_dict['_atom_site_type_symbol'])
-        
-    else:
-        atlabels = _as_list(c_dict['_atom_site_label'])
-        
-
+    # Chemistry from the type symbol when given, else from the label
+    species_tag = ('_atom_site_type_symbol' if '_atom_site_type_symbol' in columns
+                   else '_atom_site_label')
+    atlabels = columns[species_tag][1]
     at_len = len(atlabels)
+    for tag, (found, values) in columns.items():
+        if len(values) != at_len:
+            raise CIFError(cfn, f'data_{c_dict.name}, {found} has {len(values)} values for '
+                           f'{at_len} atom sites ({columns[species_tag][0]}). Give every '
+                           'site a value in each column of the site table.')
 
-    xs = _as_list(c_dict['_atom_site_fract_x'])
-    if not xs and len(xs) != at_len:
-        raise CIFError(cfn, 'invalid unit cell value for _atom_site_fract_x')
-        
-    xx = _getCIFFloats(xs)
+    # Sites are named by their labels in messages (the type symbol, or the row, without one)
+    if '_atom_site_label' in columns:
+        sites = [str(s) for s in columns['_atom_site_label'][1]]
+    else:
+        sites = [f'{s} (row {i+1})' for i, s in enumerate(atlabels)]
 
-    ys = _as_list(c_dict['_atom_site_fract_y'])
-    if not ys and len(ys) != at_len:
-        raise CIFError(cfn, 'invalid unit cell value for _atom_site_fract_y')
-        
-    yy = _getCIFFloats(ys)
+    xx, yy, zz = (_cif_floats(c_dict, columns[t][0], columns[t][1], cfn, sites, 'coordinate')
+                  for t in ('_atom_site_fract_x', '_atom_site_fract_y', '_atom_site_fract_z'))
 
-    zs = _as_list(c_dict['_atom_site_fract_z'])
-    if not zs and len(zs) != at_len:
-        raise CIFError(cfn, 'invalid unit cell value for _atom_site_fract_z')
-        
-    zz = _getCIFFloats(zs)
-
-    # Occupancy data
+    # Occupancy: 1 for every site if the column is omitted
     occ = [1.0]*at_len
-    if '_atom_site_occupancy' in c_dict:
-        occ_raw = _getCIFFloats(_as_list(c_dict['_atom_site_occupancy']))
-        if not occ_raw or len(occ_raw) != at_len:
-            raise CIFError(cfn, 'invalid unit cell value for _atom_site_occupancy')
-        occ = occ_raw
+    if '_atom_site_occupancy' in columns:
+        found, values = columns['_atom_site_occupancy']
+        occ = _cif_floats(c_dict, found, values, cfn, sites, 'occupancy')
 
-    atoms = [dict(symb=atlabels[i], x=xx[i], y=yy[i], z=zz[i], occ=occ[i]) for i in range(at_len)]
+    atoms = [dict(symb=str(atlabels[i]), x=xx[i], y=yy[i], z=zz[i], occ=occ[i])
+             for i in range(at_len)]
 
     dw = _cif_displacements(c_dict, cell, atoms, cfn)
 
@@ -938,7 +1018,8 @@ def loadCrystalCIFData(fn):
     spg_pairs =[(0,0)]
 
     if  spgInCIF:
-        spg_num = _getCIFInt(c_dict[k]) 
+        # Unknown (?) or inapplicable (.): look the space group up by its symbol instead
+        spg_num = _cif_int(c_dict, k, cfn) or 0
 
     if spgInCIF and spg_num >= 1 and  spg_num <= SPG_ITNUM_MAX:
         
@@ -1016,8 +1097,9 @@ def loadCrystalCIFData(fn):
         if mIndex == -1:
             raise CIFError(cfn, 'no match found in pyemaps space group database')
     
-    if '_symmetry_space_group_setting' in c_dict:
-        spg_setting = _getCIFInt(c_dict['_symmetry_space_group_setting'])
+    if '_symmetry_space_group_setting' in c_dict and \
+            _cif_int(c_dict, '_symmetry_space_group_setting', cfn) is not None:
+        spg_setting = _cif_int(c_dict, '_symmetry_space_group_setting', cfn)
 
         if spg_setting < 1 or spg_setting > SPG_SETTING_MAX:
             raise SPGSettingNotInRangeError(SPG_SETTING_MAX)

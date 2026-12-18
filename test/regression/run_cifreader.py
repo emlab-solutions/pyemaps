@@ -493,6 +493,182 @@ def c_real_cod():
     return ', '.join(notes)
 
 
+def load_refused(text, *words):
+    '''loadCrystalCIFData must refuse this CIF text with a CIFError naming every word.'''
+    from pyemaps.errors import CIFError
+    try:
+        load(text)
+    except CIFError as e:
+        missing = [w for w in words if w not in str(e)]
+        assert not missing, f'message lacks {missing}: {e}'
+        return str(e)
+    raise AssertionError(f'not refused: {words}')
+
+
+SITES = ('loop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n'
+         '_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_occupancy\n')
+
+
+def c_value_source():
+    import pickle
+    from pyemaps.cifreader import CifValue
+    b = parse("data_v\n_a ?\n_b '?'\n_c .\n_d \".\"\n_e\n;text\n;\n"
+              'loop_\n_x\n1\n"2"\n')[0]
+    assert all(isinstance(b[t], CifValue) for t in ('_a', '_b', '_c', '_d', '_e'))
+    assert [b[t].quoted for t in ('_a', '_b', '_c', '_d', '_e')] == \
+        [False, True, False, True, True]
+    assert (b['_a'], b['_b']) == ('?', '?') and isinstance(b['_b'], str)   # still strings
+    lines = [b[t].line for t in ('_a', '_b', '_e')]
+    assert lines == [2, 3, 7], lines                      # a text field: its opening ";" line
+    assert [(v.quoted, v.line) for v in b['_x']] == [(False, 11), (True, 12)], b['_x']
+    b2 = parse(CIF2 + "data_v\n_a ?\n_b '''?'''\n_c [? '?']\n")[0]
+    assert (b2['_a'].quoted, b2['_b'].quoted) == (False, True)
+    assert [v.quoted for v in b2['_c']] == [False, True]
+    copy = pickle.loads(pickle.dumps(b['_b']))
+    assert copy == '?' and copy.quoted and copy.line == 3
+    return "bare ? and . kept apart from quoted '?' and \".\", with their lines, in CIF 1.1 and 2.0"
+
+
+def c_numbers():
+    from pyemaps.cifreader import CifValue
+    from pyemaps.fileutils import _cif_number, CifNumber, UNKNOWN, INAPPLICABLE
+    good = {'0.65(3)': (0.65, 0.03), '-1.5e-2': (-0.015, None), '3.45E1(12)': (34.5, 1.2),
+            '+.5': (0.5, None), '1.': (1.0, None), '12': (12.0, None), '5.4307(2)': (5.4307, 2e-4),
+            '1.01(2)': (1.01, 0.02), '-0.0': (-0.0, None)}
+    for text, (value, su) in good.items():
+        n = _cif_number(CifValue(text))
+        assert isinstance(n, CifNumber) and n.value == value, (text, n)
+        assert (n.su is None) if su is None else abs(n.su - su) < 1e-15, (text, n)
+    # CIF 1.1 syntax, paragraphs 10 and 13 (kept by CIF 2.0): a quoted number is text
+    for quoted in ('0.5', '12', '0.65(3)', '?', '.'):
+        assert _cif_number(CifValue(quoted, quoted=True)) is None, quoted
+    for text in ('1/2', '0.5junk', 'NaN', 'nan', 'inf', 'par', '1e999', '-1e999', '0.5(', '0.5()',
+                 '0.5(1)x', '(1)', '1,5', '', ' 0.5', '0x10', '1e', 'e5', '..5', '1.2.3'):
+        assert _cif_number(CifValue(text)) is None, (text, _cif_number(CifValue(text)))
+    assert _cif_number(CifValue('?')) == UNKNOWN and _cif_number(CifValue('.')) == INAPPLICABLE
+    assert _cif_number('?') == UNKNOWN                                    # a plain str is bare
+    assert _cif_number(['1']) is None and _cif_number(None) is None
+    return (f'{len(good)} numbers with their uncertainties; 1/2, 0.5junk, NaN, par, 1e999 and '
+            "others refused; bare ? and . are null markers; quoted values, such as '0.5' and "
+            "'?', are text")
+
+
+def c_site_values():
+    '''Unknown, inapplicable and invalid site values stop the import, naming the site.'''
+    row = 'Fe1 Fe 0 0 0 1\nO1 O {x} 0.5 0.5 {occ}\n'
+    good = 'data_s\n' + CELL + SITES + row.format(x='0.5', occ='0.8')
+    _, data, _ = load(good)
+    assert [a['occ'] for a in data['atoms']] == [1.0, 0.8], data['atoms']
+    msgs = [load_refused('data_s\n' + CELL + SITES + row.format(x='?', occ='1'),
+                         'O1', '_atom_site_fract_x = ?', 'line 17', 'unknown coordinate'),
+            load_refused('data_s\n' + CELL + SITES + row.format(x='0.5', occ='?'),
+                         'O1', '_atom_site_occupancy = ?', 'unknown occupancy'),
+            load_refused('data_s\n' + CELL + SITES + row.format(x='0.5', occ="'?'"),
+                         'O1', "_atom_site_occupancy = '?'", 'quoted value is text'),
+            load_refused('data_s\n' + CELL + SITES + row.format(x='0.5', occ="'0.5'"),
+                         'O1', "_atom_site_occupancy = '0.5'", 'quoted value is text',
+                         'without quotes'),
+            load_refused('data_s\n' + CELL + SITES + row.format(x='"0.5"', occ='1'),
+                         'O1', "_atom_site_fract_x = '0.5'", 'quoted value is text'),
+            load_refused('data_s\n' + CELL + SITES + row.format(x='0.5', occ='\n;0.5\n;\n'),
+                         'O1', '_atom_site_occupancy', 'quoted value is text'),
+            load_refused('data_s\n' + CELL.replace('_cell_length_a 4.0', "_cell_length_a '4.0'") +
+                         SITES + row.format(x='0.5', occ='1'),
+                         "_cell_length_a = '4.0'", 'quoted value is text'),
+            load_refused('data_s\n' + CELL + SITES.replace('_atom_site_occupancy\n',
+                                                           '_atom_site_U_iso_or_equiv\n') +
+                         row.format(x='0.5', occ="'0.02'"),
+                         "_atom_site_U_iso_or_equiv = '0.02'", 'quoted value is text'),
+            load_refused('data_s\n' + CELL + SITES + row.format(x='0.5', occ='.'),
+                         'O1', '_atom_site_occupancy = .', 'inapplicable'),
+            load_refused('data_s\n' + CELL + SITES + row.format(x='1/2', occ='1'),
+                         'O1', '_atom_site_fract_x = 1/2', 'not a number'),
+            load_refused('data_s\n' + CELL + SITES + row.format(x='0.5', occ='0.5junk'),
+                         'O1', '0.5junk', 'not a number'),
+            load_refused('data_s\n' + CELL + SITES + row.format(x='0.5', occ='par'),
+                         'O1', 'par', 'not a number'),
+            load_refused('data_s\n' + CELL + SITES + row.format(x='1e999', occ='1'),
+                         'O1', '1e999', 'not a number'),
+            load_refused('data_s\n' + CELL.replace('4.0\n_cell_length_c', '?\n_cell_length_c') +
+                         SITES + row.format(x='0.5', occ='1'),
+                         '_cell_length_b = ?', 'unknown cell parameter'),
+            load_refused('data_s\n' + CELL.replace('_cell_angle_beta 90', '_cell_angle_beta 90x') +
+                         SITES + row.format(x='0.5', occ='1'),
+                         '_cell_angle_beta = 90x', 'not a number')]
+    return f'{len(msgs)} refused, each naming the site or cell parameter, the data name and the value'
+
+
+def c_site_columns():
+    '''Every site column has one value per site, even across separate tables.'''
+    head = 'data_c\n' + CELL
+    loop = ('loop_\n_atom_site_label\n_atom_site_fract_x\n_atom_site_fract_y\n'
+            '_atom_site_fract_z\nFe 0 0 0\nO 0.5 0.5 0.5\n')
+    msgs = [load_refused(head + loop + 'loop_\n_atom_site_occupancy\n1\n',
+                         '_atom_site_occupancy has 1 values for 2 atom sites'),
+            load_refused(head + loop.replace('_atom_site_fract_x\n', '').replace(' 0 0 0', ' 0 0')
+                         .replace(' 0.5 0.5 0.5', ' 0.5 0.5') + '_atom_site_fract_x 0\n',
+                         '_atom_site_fract_x has 1 values for 2 atom sites'),
+            load_refused(head + loop + 'loop_\n_atom_site_type_symbol\nFe\nO\nN\n',
+                         '_atom_site_label has 2 values for 3 atom sites')]
+    _, data, _ = load(head + loop + 'loop_\n_atom_site_occupancy\n1\n0.5\n')
+    assert [a['occ'] for a in data['atoms']] == [1.0, 0.5], data['atoms']
+    return f'{len(msgs)} short columns refused; a separate occupancy table with every site is read'
+
+
+DDL1_SITES = ('loop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n'
+              '_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_occupancy\n'
+              '_atom_site_U_iso_or_equiv\n'
+              'Fe1 Fe 0 0 0 1 0.011\nO1 O 0.5 0.5 0.5 0.75 0.022\n')
+
+
+def ddlm(text):
+    '''The Phase 1 data names (cell and site table, not displacements) in DDLm spelling.'''
+    from pyemaps.fileutils import CIF_ALIASES
+    for ddl1, dotted in CIF_ALIASES.items():
+        text = text.replace(ddl1 + '\n', dotted + '\n').replace(ddl1 + ' ', dotted + ' ')
+    return text
+
+
+def c_ddlm_names():
+    _, ddl1, _ = load('data_d\n' + CELL + DDL1_SITES)
+    text = ddlm('data_d\n' + CELL + DDL1_SITES)
+    assert '_cell.length_a 4.0' in text and '_atom_site.occupancy\n' in text, text
+    _, dotted, _ = load(text)
+    assert dotted == ddl1, (dotted, ddl1)
+    _, cif2, _ = load(CIF2 + text)
+    assert cif2 == ddl1, (cif2, ddl1)
+    assert [a['occ'] for a in ddl1['atoms']] == [1.0, 0.75]          # read, not defaulted to 1
+    # mixed spellings: both may be given when they agree (as numbers)
+    both = ('data_d\n' + CELL + DDL1_SITES + 'loop_\n_atom_site.occupancy\n1.0\n0.750\n')
+    _, mixed, _ = load(both)
+    assert mixed == ddl1, mixed
+    msgs = [load_refused(both.replace('0.750', '0.5'), '_atom_site_occupancy', '_atom_site.occupancy',
+                         'differ'),
+            load_refused('data_d\n' + CELL + '_cell.length_a 4.1\n' + DDL1_SITES,
+                         '_cell_length_a = 4.0', '_cell.length_a = 4.1', 'differ'),
+            # a DDLm name the loader doesn't read yet must not be silently left out
+            load_refused(text.replace('_atom_site_U_iso_or_equiv', '_atom_site.U_iso_or_equiv'),
+                         "doesn't read these DDLm data names yet", '_atom_site.U_iso_or_equiv',
+                         '_atom_site_U_iso_or_equiv'),
+            load_refused(text.replace('_symmetry_Int_Tables_number 221', '_space_group.IT_number 221'),
+                         '_space_group.IT_number')]
+    return (f'DDLm cell and site names read like DDL1 (CIF 1.1 and 2.0), agreeing duplicates read; '
+            f'{len(msgs)} conflicts and unread DDLm names refused')
+
+
+def c_space_group_number():
+    sites = 'loop_\n_atom_site_label\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\nFe 0 0 0\n'
+    hm = "_symmetry_space_group_name_H-M 'P m -3 m'\n"
+    _, by_number, _ = load('data_g\n' + CELL + sites)
+    _, unknown, _ = load('data_g\n' + CELL.replace('number 221', 'number ?') + hm + sites)
+    assert unknown['spg'] == by_number['spg'] == {'number': 221, 'setting': 1}, unknown['spg']
+    load_refused('data_g\n' + CELL.replace('number 221', 'number 221x') + hm + sites,
+                 '_symmetry_Int_Tables_number = 221x', 'not an integer')
+    load_refused('data_g\n' + CELL.replace('number 221', "number '221'") + hm + sites,
+                 "_symmetry_Int_Tables_number = '221'", 'quoted value is text')
+    return "an unknown (?) number falls back to the H-M symbol; 221x and '221' refused"
+
+
 def main():
     for name, fn in (('data items and special values', c_items),
                      ('case-insensitive names and reserved words', c_case),
@@ -519,7 +695,13 @@ def main():
                      ('symmetry operators parsed into rotation and translation', c_symop_parse),
                      ('symmetry operators pick the setting however written', c_symop_match),
                      ('real COD structures with uppercase symmetry operators', c_symop_cod),
-                     ('generateMxtal keeps bond lengths with oblique axes', c_mxtal_axes)):
+                     ('generateMxtal keeps bond lengths with oblique axes', c_mxtal_axes),
+                     ('values keep whether they were quoted, and their line', c_value_source),
+                     ('numbers are read whole, with their uncertainty', c_numbers),
+                     ('unknown and invalid site values stop the import', c_site_values),
+                     ('every site column has one value per site', c_site_columns),
+                     ('DDLm names for the cell and the site table', c_ddlm_names),
+                     ('space group number: unknown or invalid', c_space_group_number)):
         check(name, fn)
     for name, ok, msg in RESULTS:
         print(f'{"PASS" if ok else "FAIL"}  {name}: {msg}')
