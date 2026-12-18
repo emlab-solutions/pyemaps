@@ -233,7 +233,9 @@ _atom_site_fract_z 0.125
 
     def test_ambiguous_tensor_labels(self):
         for sites, table, rows, message in [
-                (self.sites.replace('Si1', 'Al1'), self.table, self.rows, 'duplicate.*Al1'),
+                # a site label must name one site, with or without a tensor table
+                (self.sites.replace('Si1', 'Al1'), self.table, self.rows,
+                 'Al1.*another site.*has this label'),
                 (self.sites, self.table, self.rows.replace('Si1', 'Al1'), 'duplicate.*Al1'),
                 (self.sites.replace('_atom_site_label', '_atom_site_type_symbol'),
                  self.table, self.rows, '_atom_site_label'),

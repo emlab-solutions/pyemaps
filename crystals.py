@@ -1208,7 +1208,13 @@ class Crystal:
 
         pyEMAPS reads the unit cell, the space group (from the symmetry operators, the
         Hermann-Mauguin symbol or the number) and the atom sites with their occupancies and
-        thermal factors. The crystal is named after the file's data block.
+        thermal factors. The crystal is named after the file's data block. The file may be
+        CIF 1.1 or CIF 2.0, with data names in their DDL1 or DDLm spelling; two names of one
+        item must give the same value. :doc:`/user_guide/crystals/cif` lists the names and
+        the checks.
+
+        The cell must exist (positive lengths, angles that make a cell), each site needs its
+        own label, and every symmetry operator must be one.
 
         Each occupancy is used as written and must be from 0 to 1; none is clamped or
         rescaled. Without an occupancy column every site is fully occupied, with a warning.

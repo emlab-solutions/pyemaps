@@ -493,9 +493,11 @@ def c_symop_parse():
     hexop = _parseSymop('-x+y,-x,z+1/3')
     assert hexop == (((-1, 1, 0), (-1, 0, 0), (0, 0, 1)), (0.0, 0.0, 1 / 3)), hexop
     assert _parseSymop('x,-z,-y+1/2,') is not None              # a trailing comma is ignored
-    for bad in ('x,y', 'x,y,z,w', 'x,y,q', 'x,,z', 'x,y,1/0', 'x,y,1.5z'):
+    for bad in ('x,y', 'x,y,z,w', 'x,y,q', 'x,,z', 'x,y,1/0', 'x,y,1.5z',
+                '1/2,y,z', 'x,x,z', 'x+y,y,2z'):            # determinant 0 or 2: not operators
         assert _parseSymop(bad) is None, bad
-    return 'case, spaces, quotes, +, term order, fractions, decimals, hexagonal, invalid refused'
+    return ('case, spaces, quotes, +, term order, fractions, decimals, hexagonal; invalid and '
+            'singular refused')
 
 
 def c_symop_match():
@@ -772,38 +774,52 @@ DDL1_SITES = ('loop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract
 
 
 def ddlm(text):
-    '''The Phase 1 data names (cell and site table, not displacements) in DDLm spelling.'''
+    '''The data names pyEMAPS reads, as CIF_ALIASES lists them, in DDLm spelling.'''
     from pyemaps.fileutils import CIF_ALIASES
     for ddl1, dotted in CIF_ALIASES.items():
         text = text.replace(ddl1 + '\n', dotted + '\n').replace(ddl1 + ' ', dotted + ' ')
     return text
 
 
+ANISO_TABLE = ('loop_\n_atom_site_aniso_label\n_atom_site_aniso_U_11\n_atom_site_aniso_U_22\n'
+               '_atom_site_aniso_U_33\n_atom_site_aniso_U_12\n_atom_site_aniso_U_13\n'
+               '_atom_site_aniso_U_23\nO1 0.021 0.022 0.023 0.001 0.002 0.003\n')
+
+
 def c_ddlm_names():
-    _, ddl1, _ = load('data_d\n' + CELL + DDL1_SITES)
-    text = ddlm('data_d\n' + CELL + DDL1_SITES)
-    assert '_cell.length_a 4.0' in text and '_atom_site.occupancy\n' in text, text
+    _, ddl1, _ = load('data_d\n' + CELL + DDL1_SITES + ANISO_TABLE)
+    text = ddlm('data_d\n' + CELL + DDL1_SITES + ANISO_TABLE)
+    for name in ('_cell.length_a 4.0', '_atom_site.occupancy\n', '_atom_site.U_iso_or_equiv\n',
+                 '_atom_site_aniso.label\n', '_atom_site_aniso.U_23\n'):
+        assert name in text, (name, text)
     _, dotted, _ = load(text)
     assert dotted == ddl1, (dotted, ddl1)
     _, cif2, _ = load(CIF2 + text)
     assert cif2 == ddl1, (cif2, ddl1)
     assert [a['occ'] for a in ddl1['atoms']] == [1.0, 0.75]          # read, not defaulted to 1
+    fe, o = ddl1['atoms']
+    assert ddl1['dw'] == 'uij' and fe['b11'] == 0.011 and o['b23'] == 0.003, ddl1  # U and tensor
+    _, by_number, _ = load(text.replace('_symmetry_Int_Tables_number 221',
+                                        '_space_group.IT_number 221'))
+    assert by_number == ddl1, by_number
     # mixed spellings: both may be given when they agree (as numbers)
     both = ('data_d\n' + CELL + DDL1_SITES + 'loop_\n_atom_site.occupancy\n1.0\n0.750\n')
     _, mixed, _ = load(both)
-    assert mixed == ddl1, mixed
+    assert mixed == load('data_d\n' + CELL + DDL1_SITES)[1], mixed
     msgs = [load_refused(both.replace('0.750', '0.5'), '_atom_site_occupancy', '_atom_site.occupancy',
                          'differ'),
             load_refused('data_d\n' + CELL + '_cell.length_a 4.1\n' + DDL1_SITES,
                          '_cell_length_a = 4.0', '_cell.length_a = 4.1', 'differ'),
-            # a DDLm name the loader doesn't read yet must not be silently left out
-            load_refused(text.replace('_atom_site_U_iso_or_equiv', '_atom_site.U_iso_or_equiv'),
-                         "doesn't read these DDLm data names yet", '_atom_site.U_iso_or_equiv',
-                         '_atom_site_U_iso_or_equiv'),
-            load_refused(text.replace('_symmetry_Int_Tables_number 221', '_space_group.IT_number 221'),
-                         '_space_group.IT_number')]
-    return (f'DDLm cell and site names read like DDL1 (CIF 1.1 and 2.0), agreeing duplicates read; '
-            f'{len(msgs)} conflicts and unread DDLm names refused')
+            load_refused(text + '_space_group_IT_number 225\n', '_space_group_IT_number = 225',
+                         '_symmetry_Int_Tables_number = 221', 'differ'),
+            # the tensor's U_11 under both names, in one table
+            load_refused(text.replace('_atom_site_aniso.U_23\n',
+                                      '_atom_site_aniso.U_23\n_atom_site_aniso_U_11\n')
+                         .replace(' 0.003\n', ' 0.003 0.5\n'),
+                         '_atom_site_aniso_U_11 = [0.5]', '_atom_site_aniso.U_11 = [0.021]',
+                         'differ')]
+    return (f'DDLm names of the cell, site table and displacements read like DDL1 (CIF 1.1 and '
+            f'2.0), agreeing duplicates read; {len(msgs)} conflicts refused')
 
 
 def c_space_group_number():
@@ -816,7 +832,175 @@ def c_space_group_number():
                  '_symmetry_Int_Tables_number = 221x', 'not an integer')
     load_refused('data_g\n' + CELL.replace('number 221', "number '221'") + hm + sites,
                  "_symmetry_Int_Tables_number = '221'", 'quoted value is text')
-    return "an unknown (?) number falls back to the H-M symbol; 221x and '221' refused"
+    # Space groups are numbered 1 to 230; another number used to fall back to the symbol
+    for number in ('0', '231', '999', '-14'):
+        load_refused('data_g\n' + CELL.replace('number 221', f'number {number}') + hm + sites,
+                     f'_symmetry_Int_Tables_number = {number} (line 8)',
+                     'not a space group number', '1 to 230')
+    # The symbol under a DDLm name, and the two names of one symbol must agree
+    _, dotted, _ = load('data_g\n' + CELL.replace('number 221', 'number ?') +
+                        hm.replace('_symmetry_space_group_name_H-M', '_space_group.name_H-M_full')
+                        + sites)
+    assert dotted['spg'] == by_number['spg'], dotted['spg']
+    load_refused('data_g\n' + CELL.replace('number 221', 'number ?') + hm +
+                 "_space_group.name_H-M_full 'P m -3'\n" + sites,
+                 "_symmetry_space_group_name_H-M = 'P m -3 m'",
+                 "_space_group.name_H-M_full = 'P m -3'", 'differ')
+    return ("an unknown (?) number falls back to the H-M symbol; 221x, '221', 0, 231, 999 and -14 "
+            'refused; a DDLm symbol name read, and two names of a symbol must agree')
+
+
+# CIF import plan, phase 5: cross-field checks, and every data name in its DDLm spelling
+
+ONE_SITE = 'loop_\n_atom_site_label\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\nFe 0 0 0\n'
+
+
+def c_cell():
+    '''A cell has positive lengths, angles from 0 to 180 degrees and a positive volume.'''
+    p1 = CELL.replace('number 221', 'number 1')
+
+    def cell(text, **values):
+        for key, value in values.items():
+            tag = f'_cell_length_{key}' if len(key) == 1 else f'_cell_angle_{key}'
+            old = next(line for line in text.splitlines() if line.startswith(tag + ' '))
+            text = text.replace(old, f'{tag} {value}')
+        return 'data_c\n' + text + ONE_SITE
+
+    msgs = [load_refused(cell(p1, b='0'), '_cell_length_b = 0 (line 3)', 'length must be positive'),
+            load_refused(cell(p1, c='-4.0'), '_cell_length_c = -4.0', 'length must be positive')]
+    for angle in ('0', '180', '200', '-90'):
+        msgs.append(load_refused(cell(p1, beta=angle), f'_cell_angle_beta = {angle} (line 6)',
+                                 'more than 0 and less than 180 degrees'))
+    for alpha, beta, gamma in (('60', '60', '150'), ('120', '120', '120'), ('60', '60', '120'),
+                               ('100', '30', '50')):
+        msgs.append(load_refused(cell(p1, alpha=alpha, beta=beta, gamma=gamma),
+                                 f'_cell_angle_alpha = {alpha}, _cell_angle_beta = {beta}, '
+                                 f'_cell_angle_gamma = {gamma}', 'make no cell',
+                                 'less than the sum of the other two'))
+    # Oblique cells that exist load, the flattest of them too
+    for alpha, beta, gamma in (('60', '60', '60'), ('120', '100', '100'), ('60', '60', '119.9')):
+        _, data, _ = load(cell(p1, alpha=alpha, beta=beta, gamma=gamma))
+        assert data['cell']['gamma'] == float(gamma), data['cell']
+    return f'{len(msgs)} impossible cells refused, naming the values; three oblique cells load'
+
+
+def c_duplicate_labels():
+    '''A label names one site, a dummy site too; an unknown (?) label names none.'''
+    head = 'data_l\n' + CELL + FLAGGED
+    fe, o, third = (head.count('\n') + k for k in (1, 2, 3))           # the rows' lines
+    again = FE1.replace(' 0 0 0 ', ' 0.25 0.25 0.25 ')
+    msgs = [load_refused(head + FE1 + O1 + again, f'data_l, _atom_site_label = Fe1 (line {third})',
+                         f'another site (line {fe}) has this label', 'its own label'),
+            load_refused(head + FE1 + O1 + Q1.replace('Q1', 'O1'),
+                         f'_atom_site_label = O1 (line {third})', f'another site (line {o})')]
+    unknown = FE1.replace('Fe1 ', '? ') + O1.replace('O1 ', '? ')
+    _, data, _ = load(head + unknown)
+    assert len(data['atoms']) == 2, data['atoms']
+    return f'{len(msgs)} repeated labels refused (one on a dummy site); two ? labels load'
+
+
+def c_symmetry_operators():
+    '''Every operator must parse; operators under two names must be the same operators.'''
+    ops = ['x,y,z', '-x,y+1/2,-z+1/2', '-x,-y,-z', 'x,-y+1/2,z+1/2']       # P21/c, setting 1
+    text = symop_cif(14, ops)
+    _, ref, _ = load(text)
+    assert ref['spg'] == {'number': 14, 'setting': 1}, ref['spg']
+    # DDLm names, and both names with the same operators, in another order and spelling
+    dotted = text.replace('_space_group_symop_operation_xyz', '_space_group_symop.operation_xyz')
+    older = ('loop_\n_symmetry_equiv_pos_as_xyz\n'
+             "'-X,-Y,-Z'\n'X, -Y+0.5, Z+0.5'\n'x,y,z'\n'-x, 1/2+y, 1/2-z'\n")
+    for variant in (dotted, text + older, dotted + older,
+                    text.replace('_space_group_symop_operation_xyz', '_symmetry_equiv.pos_as_xyz')):
+        assert load(variant)[1] == ref, variant
+    msgs = [load_refused(text + older.replace("'-X,-Y,-Z'\n", ''),
+                         '_space_group_symop_operation_xyz and _symmetry_equiv_pos_as_xyz list '
+                         'different symmetry operators')]
+    for bad in ('x,y,q', 'x,y', '1/2,y,z', 'x+1/0,y,z', '?'):
+        quoted = bad if bad == '?' else f"'{bad}'"
+        msgs.append(load_refused(text.replace("'-x,-y,-z'", quoted),
+                                 f'_space_group_symop_operation_xyz = {quoted} (line 14)',
+                                 'not a symmetry operator'))
+    return f'DDLm, older and both names read alike; {len(msgs)} refused'
+
+
+def dotted_names():
+    '''The data names pyEMAPS reads, and their older DDL1 names, each with its own DDLm form.'''
+    from pyemaps.fileutils import CIF_ALIASES, CIF_OLD_NAMES
+    names = {k.lower(): v for k, v in CIF_ALIASES.items()}
+    for others in CIF_OLD_NAMES.values():
+        for old in others:
+            dotted = [n for n in others if '.' in n and n.replace('.', '_', 1).lower() == old.lower()]
+            if dotted:
+                names[old.lower()] = dotted[0]
+    return names
+
+
+def c_ddlm_corpus():
+    '''
+    Every tracked CIF reads the same, as CIF 1.1 and as CIF 2.0, with every data name pyEMAPS
+    reads written in its DDLm spelling: the same crystal, the same warnings and the same
+    errors, the data names in them aside.
+    '''
+    import io
+    import re
+    import warnings
+    from contextlib import redirect_stdout
+    from pyemaps.errors import PyemapsWarning
+    from pyemaps.fileutils import loadCrystalCIFData
+    names = dotted_names()
+    back = {v.lower(): k for k, v in names.items()}
+    # Every kind of data the loader reads has its DDLm name, and the older names theirs
+    required = {'_cell_length_a', '_atom_site_label', '_atom_site_occupancy',
+                '_atom_site_b_iso_or_equiv', '_atom_site_u_iso_or_equiv', '_atom_site_aniso_label',
+                '_atom_site_aniso_u_11', '_atom_site_aniso_beta_23', '_atom_site_adp_type',
+                '_atom_site_thermal_displace_type', '_space_group_it_number',
+                '_symmetry_int_tables_number', '_symmetry_space_group_name_h-m',
+                '_space_group_symop_operation_xyz', '_symmetry_equiv_pos_as_xyz'}
+    assert required <= set(names), sorted(required - set(names))
+
+    def rename(text):
+        count = 0
+
+        def one(m):
+            nonlocal count
+            new = names.get(m[2].lower())
+            count += new is not None
+            return m[1] + (new or m[2])
+        return re.sub(r'(?m)^(\s*)(_\S+)', one, text), count
+
+    def same_names(message):
+        return re.sub(r'_[\w.\-\[\]]+', lambda m: back.get(m[0].lower(), m[0]).lower(), message)
+
+    def run(path):
+        '''('loaded', name, data, warnings) or (error class, message, None, warnings).'''
+        with warnings.catch_warnings(record=True) as caught, redirect_stdout(io.StringIO()):
+            warnings.simplefilter('always', PyemapsWarning)
+            try:
+                result = ('loaded', *loadCrystalCIFData(path))
+            except Exception as e:
+                result = (type(e).__name__, same_names(str(e).replace(str(path), '<file>')), None)
+        return (*result, [same_names(str(w.message)) for w in caught
+                          if w.category is PyemapsWarning])
+
+    files = sorted(set(TEST_DIR.glob('cifdata/**/*.cif')) | set(TEST_DIR.glob('cifcases/*.cif'))
+                   | set(TEST_DIR.parent.glob('samples/**/*.cif')))
+    assert len(files) == 110, len(files)
+    renamed = refused = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for f in files:
+            dotted, count = rename(f.read_bytes().decode('utf-8'))
+            assert count >= 11, (f.name, count)          # the cell, number and site names at least
+            renamed += count
+            ref = run(f)
+            refused += ref[0] != 'loaded'
+            for version, text in (('CIF 1.1', dotted), ('CIF 2.0', CIF2 + dotted)):
+                path = os.path.join(tmp, f.name)
+                with open(path, 'w', encoding='utf-8') as out:
+                    out.write(text)
+                got = run(path)
+                assert got == ref, (f.name, version, got, ref)
+    return (f'{len(files)} files read alike ({refused} refused alike), {renamed} data names '
+            'renamed; as CIF 1.1 and as CIF 2.0')
 
 
 # CIF import plan, phase 2: dummy sites and unknown elements
@@ -1011,8 +1195,13 @@ def main():
                      ('numbers are read whole, with their uncertainty', c_numbers),
                      ('unknown and invalid site values stop the import', c_site_values),
                      ('every site column has one value per site', c_site_columns),
-                     ('DDLm names for the cell and the site table', c_ddlm_names),
+                     ('DDLm names for the cell, the site table and displacements', c_ddlm_names),
                      ('space group number: unknown or invalid', c_space_group_number),
+                     ('a cell must exist', c_cell),
+                     ('a site label names one site', c_duplicate_labels),
+                     ('symmetry operators: valid, and alike under each name', c_symmetry_operators),
+                     ('every tracked CIF reads alike in DDLm names, as CIF 1.1 and 2.0',
+                      c_ddlm_corpus),
                      ('dummy sites are left out, with one warning', c_dummy_sites),
                      ('an element pyEMAPS doesn\'t know stops the import', c_unknown_species),
                      ('the collection\'s files with a dummy site', c_dummy_cod),
