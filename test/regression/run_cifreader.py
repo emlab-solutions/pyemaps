@@ -418,7 +418,7 @@ def c_aniso_by_label():
             'O1 0.021 0.022 0.023 0.001 0.002 0.003\n'
             'Fe1 0.011 0.012 0.013 0.004 0.005 0.006\n'
             'X9 0.9 0.9 0.9 0 0 0\n')
-    _, data, out = load(text)
+    _, data, warned = load_warned(text)
     fe, o, h = data['atoms']
     assert data['dw'] == 'uij', data['dw']
     assert [fe[k] for k in ('b11', 'b22', 'b33', 'b12', 'b13', 'b23')] == \
@@ -427,8 +427,10 @@ def c_aniso_by_label():
         [0.021, 0.022, 0.023, 0.001, 0.002, 0.003], o
     assert [h[k] for k in ('b11', 'b22', 'b33', 'b12', 'b13', 'b23')] == \
         [0.05, 0.05, 0.05, 0.0, 0.0, 0.0], h                  # its isotropic U, not 0
-    assert 'X9' in out and 'ignored' in out, out
-    return 'Fe1, O1 by label (listed in another order); H1 keeps its U_iso; unknown X9 ignored'
+    rows = [w for w in warned if 'tensor row' in w]      # (the other: no occupancy column)
+    assert len(rows) == 1 and 'ignoring the tensor row of X9' in rows[0], warned
+    return 'Fe1, O1 by label (listed in another order); H1 keeps its U_iso; unknown X9 ' \
+           'ignored, with a warning'
 
 
 def c_aniso_b():
@@ -904,8 +906,11 @@ def c_dummy_cod():
         _, data, warned = load_warned(text)
         _, without, none = load_warned(text.replace(rows[0], ''))
         assert data == without, code
-        assert len(warned) == 1 and f'dummy site {label} (' in warned[0] and not none, warned
-    return f'{len(DUMMY_COD)} files, each with one warning'
+        # The other warnings (these files have no displacement parameters) are the same
+        dummy = [w for w in warned if 'dummy' in w]
+        assert len(dummy) == 1 and f'dummy site {label} (' in dummy[0], warned
+        assert [w for w in warned if 'dummy' not in w] == none, (warned, none)
+    return f'{len(DUMMY_COD)} files, each with one dummy-site warning'
 
 
 def factors(crystal, sftype, smax=0.6):

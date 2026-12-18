@@ -1221,7 +1221,9 @@ class Crystal:
         13 and 23 of U or B in Å², or dimensionless beta. A tensor takes
         precedence over an equivalent isotropic value for the same site.
         If the entire file omits displacement data, pyEMAPS assumes isotropic
-        B = 0.05 Å². Otherwise, supply a tensor or an isotropic B or U for each site.
+        B = 0.05 Å² and warns. Otherwise, supply a tensor or an isotropic B or U for each site.
+        A site's ``_atom_site_adp_type`` must agree with its data: an anisotropic type needs
+        a tensor, and ``Uiso`` or ``Biso`` can't have one.
 
         For compatibility, omitting all three cross-term columns specifies a
         diagonal tensor and raises a warning. Supply explicit zeros to silence

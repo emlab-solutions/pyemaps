@@ -429,7 +429,17 @@ CIF_ALIASES = {
     '_atom_site_occupancy': '_atom_site.occupancy',
     '_atom_site_occupancy_su': '_atom_site.occupancy_su',
     '_atom_site_calc_flag': '_atom_site.calc_flag',
+    '_atom_site_adp_type': '_atom_site.adp_type',
 }
+
+# Older DDL1 names of data items, read as their current names are
+CIF_OLD_NAMES = {
+    '_atom_site_adp_type': ('_atom_site_thermal_displace_type',),
+}
+
+# The values of _atom_site_adp_type (cif_core), matched ignoring case: an anisotropic tensor
+# of U, B or beta; an isotropic U or B; an overall U or B; U from a multipole expansion
+ADP_TYPES = ('Uani', 'Bani', 'betaani', 'Uiso', 'Biso', 'Uovl', 'Bovl', 'Umpe')
 
 # The values of _atom_site_calc_flag (cif_core): d, determined from the diffraction data;
 # calc (or c), calculated, as from the molecular geometry; dum, a dummy site, whose
@@ -460,10 +470,12 @@ def _same_cif_value(a, b):
 
 def _cif_field(block, tag, filename):
     '''
-    A data item under its DDL1 name or its DDLm name: (the name found, its value), or
-    (None, None) if neither is in the block. Both may be given if their values agree.
+    A data item under its DDL1 name, an older DDL1 name or its DDLm name: (the name found,
+    its value), or (None, None) if none is in the block. Several may be given if their values
+    agree.
     '''
-    names = [n for n in (tag, CIF_ALIASES.get(tag)) if n and n in block]
+    names = [n for n in (tag, *CIF_OLD_NAMES.get(tag, ()), CIF_ALIASES.get(tag))
+             if n and n in block]
     if not names:
         return None, None
     value = block[names[0]]
@@ -1021,27 +1033,94 @@ def _adp_columns(block, filename):
     return columns
 
 
-def _cif_displacements(block, cell, atoms, filename, site_rows=None, nsites=None):
+def _check_adp_types(block, types, site_rows, labels, rows, filename):
+    '''
+    Check each atom's declared displacement type (_atom_site_adp_type) against its data: an
+    anisotropic type (Uani, Bani, betaani) needs a row in the tensor table, and an isotropic
+    one (Uiso, Biso) can't have one. Uovl, Bovl and Umpe aren't checked, and an unknown (?)
+    or inapplicable (.) type declares nothing.
+
+    :param types: (the name found, its values for every row of the site table).
+    :param rows: the tensor table's rows by label.
+    :raise CIFError: for a value that isn't a type, or a type the data contradicts.
+    '''
+    tag, values = types
+    known = {t.lower(): t for t in ADP_TYPES}
+    tensor_needed, tensor_found = [], []
+    for i in site_rows:
+        token = values[i]
+        if _cif_number(token) in (UNKNOWN, INAPPLICABLE):
+            continue
+        kind = str(token).lower() if isinstance(token, str) else None
+        if kind not in known:
+            raise CIFError(filename, f'{_cif_where(block, tag, token, labels[i])}: not a '
+                           f'displacement type. Use {", ".join(ADP_TYPES)}, or ? if unknown.')
+        has_row = labels[i] in rows
+        if kind.endswith('ani') and not has_row:
+            tensor_needed.append(i)
+        elif kind in ('uiso', 'biso') and has_row:
+            tensor_found.append(i)
+
+    def where(found):
+        others = ', '.join(str(labels[i]) for i in found[1:])
+        also = f' The same holds for {others}.' if others else ''
+        return _cif_where(block, tag, values[found[0]], labels[found[0]]), also
+
+    if tensor_needed:
+        first, also = where(tensor_needed)
+        raise CIFError(filename, f'{first}: the site is declared anisotropic, but the tensor '
+                       f'table (_atom_site_aniso_label) has no row for it.{also} Add the '
+                       'tensor, or set the type to Uiso or Biso to use the equivalent '
+                       'isotropic value.')
+    if tensor_found:
+        first, also = where(tensor_found)
+        raise CIFError(filename, f'{first}: the site is declared isotropic, but the tensor '
+                       f'table (_atom_site_aniso_label) has a row for it.{also} Correct the '
+                       'type (Uani, Bani or betaani for a tensor), or remove the row.')
+
+
+def _cif_displacements(block, cell, atoms, filename, site_rows=None, nsites=None,
+                       types=None):
     """
     Keep a common convention per crystal, matching tensor rows by site label. *site_rows*
     gives each atom's row in the site table of *nsites* rows (default: one atom per row), so
-    left-out sites, such as dummy sites, don't shift the scalar columns.
+    left-out sites, such as dummy sites, don't shift the scalar columns. *types*, if given,
+    is _atom_site_adp_type: (the name found, its values for every row).
     """
     if site_rows is None:
         site_rows, nsites = list(range(len(atoms))), len(atoms)
     columns = _adp_columns(block, filename)
     b_key = '_atom_site_B_iso_or_equiv'
     u_key = next((key for key in U_ISO_KEYS if key in block), None)
-    if not columns and not u_key and b_key not in block:
-        for atom in atoms:
-            atom['d-w'] = 0.05
-        return 'iso'
 
     _, labels = _cif_field(block, '_atom_site_label', filename)
     labels = (_as_list(labels) if labels is not None
               else [f'row {i+1}' for i in range(nsites)])
     if len(labels) != nsites:
         raise CIFError(filename, f'data_{block.name}, incorrect number of _atom_site_label values')
+
+    rows = {}
+    if columns:
+        by_label = _adp_labels(block, '_atom_site_label', filename)
+        rows = _adp_labels(block, '_atom_site_aniso_label', filename)
+        unmatched = [label for label in rows if label not in by_label]
+        if unmatched:
+            warnings.warn(f'data_{block.name}: ignoring the tensor row{"s" * (len(unmatched) > 1)} '
+                          f'of {", ".join(unmatched)} (_atom_site_aniso_label), not in the atom '
+                          'site table.', PyemapsWarning, stacklevel=3)
+    if types is not None:
+        _check_adp_types(block, types, site_rows, labels, rows, filename)
+
+    if not columns and not u_key and b_key not in block:
+        warnings.warn(f'data_{block.name}: no displacement parameters (B, U or a tensor) for '
+                      'any site, so every site gets pyEMAPS\' default isotropic B of 0.05 Å², '
+                      'not a value of the crystal. Give the sites\' B or U '
+                      '(_atom_site_B_iso_or_equiv or _atom_site_U_iso_or_equiv) for accurate '
+                      'intensities.', PyemapsWarning, stacklevel=3)
+        for atom in atoms:
+            atom['d-w'] = 0.05
+        return 'iso'
+
     scalars = {}
     for unit, key in [('U', u_key), ('B', b_key)]:
         if key and key in block:
@@ -1049,15 +1128,6 @@ def _cif_displacements(block, cell, atoms, filename, site_rows=None, nsites=None
             if len(values) != nsites:
                 raise CIFError(filename, f'data_{block.name}, incorrect number of values for {key}')
             scalars[unit] = {key: values}
-
-    rows = {}
-    if columns:
-        by_label = _adp_labels(block, '_atom_site_label', filename)
-        rows = _adp_labels(block, '_atom_site_aniso_label', filename)
-        for label in rows:
-            if label not in by_label:
-                print(f'Warning: anisotropic displacement parameters for {label}, which isn\'t '
-                      'in the atom site list, are ignored')
 
     # Preserve scalar B as iso, U-only imports as uij and B or beta tables as bij.
     if 'U' in (columns or scalars):
@@ -1133,6 +1203,13 @@ def loadCrystalCIFData(fn):
     to at most 1, allowing for the rounding of the values as written. Sites are at one
     position if their coordinates agree after a lattice translation or one of the file's
     symmetry operators, so a site listed twice, as a symmetry copy, is an error too.
+
+    A site's declared displacement type (``_atom_site_adp_type``, or the older
+    ``_atom_site_thermal_displace_type``) must agree with its data: ``Uani``, ``Bani`` and
+    ``betaani`` need a row in the tensor table, and ``Uiso`` and ``Biso`` can't have one. A
+    file without any displacement parameters gets pyEMAPS' default isotropic B of 0.05 Å² for
+    every site, with a :py:class:`~pyemaps.errors.PyemapsWarning`. A tensor row whose label
+    isn't in the site table is ignored, with a warning too.
     """
     from .cifreader import read_cif, CifSyntaxError
 
@@ -1195,7 +1272,7 @@ def loadCrystalCIFData(fn):
     columns = {}
     for tag in ('_atom_site_label', '_atom_site_type_symbol', '_atom_site_fract_x',
                 '_atom_site_fract_y', '_atom_site_fract_z', '_atom_site_occupancy',
-                '_atom_site_occupancy_su', '_atom_site_calc_flag'):
+                '_atom_site_occupancy_su', '_atom_site_calc_flag', '_atom_site_adp_type'):
         found, value = _cif_field(c_dict, tag, cfn)
         if found is not None:
             columns[tag] = (found, _as_list(value))
@@ -1257,7 +1334,8 @@ def loadCrystalCIFData(fn):
              for k in range(len(keep))]
     _check_shared_sites(c_dict, atoms, occ, kept_sites, cfn)
 
-    dw = _cif_displacements(c_dict, cell, atoms, cfn, keep, at_len)
+    dw = _cif_displacements(c_dict, cell, atoms, cfn, keep, at_len,
+                            columns.get('_atom_site_adp_type'))
 
     data['dw'] = dw
     data['atoms'] = atoms
