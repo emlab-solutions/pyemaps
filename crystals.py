@@ -1210,6 +1210,12 @@ class Crystal:
         Hermann-Mauguin symbol or the number) and the atom sites with their occupancies and
         thermal factors. The crystal is named after the file's data block.
 
+        Each occupancy is used as written and must be from 0 to 1; none is clamped or
+        rescaled. Without an occupancy column every site is fully occupied, with a warning.
+        Sites at one position, including a site listed again as a symmetry copy, share at
+        most one full site. Dummy sites (``_atom_site_calc_flag dum``) are left out, with a
+        warning, and an element pyEMAPS doesn't know raises an error.
+
         The reader matches anisotropic displacement tensors to unique atom site
         labels, regardless of row order. Use the CIF components 11, 22, 33, 12,
         13 and 23 of U or B in Å², or dimensionless beta. A tensor takes
