@@ -176,9 +176,157 @@ def c_cif2_crystal():
 
 
 def c_cif1_brackets():
-    b = parse('data_c1\n_a x[1]\n_b [1\n_c {k}\n')[0]           # CIF 1.1: brackets are text
-    assert (b['_a'], b['_b'], b['_c']) == ('x[1]', '[1', '{k}'), b.keys()
-    return 'in CIF 1.1 files, brackets are ordinary characters'
+    b = parse("data_c1\n_a x[1]\n_c {k}\n_d x]\n_e '[1'\n")[0]    # CIF 1.1: brackets are text
+    assert (b['_a'], b['_c'], b['_d'], b['_e']) == ('x[1]', '{k}', 'x]', '[1'), b.keys()
+    refused('data_c1\n_b [1\n', 'line 2', "'[1'", 'delimiter', 'Quote the value')
+    refused('data_c1\nloop_\n_a\n1\n]2\n', 'line 5', "']2'", 'delimiter')
+    return 'brackets are ordinary characters, but an unquoted value can\'t start with one'
+
+
+def c_reserved_lead():
+    '''"$" can't start an unquoted value: CIF 1.1 paragraph 32, CIF 2.0's lead-char.'''
+    for head in ('', CIF2):
+        line = 2 + bool(head)
+        b = parse(head + "data_d\n_a '$x'\n_b x$\n_c \"$\"\n_t\n;\n$ in text\n;\n")[0]
+        assert (b['_a'], b['_b'], b['_c'], b['_t']) == ('$x', 'x$', '$', '\n$ in text'), b.keys()
+        refused(head + 'data_d\n_a $x\n', f'line {line}', "'$x'", 'save frame', 'Quote the value')
+        refused(head + 'data_d\nloop_\n_a\n1\n$2\n', f'line {line + 3}', "'$2'")
+    refused(CIF2 + 'data_d\n_a [1 $x]\n', 'line 3', "'$x'")
+    return 'quoted, inside a value and in text fields it is text, in CIF 1.1 and 2.0'
+
+
+def c_cif2_heading():
+    '''Only "#\\#CIF_2.0" followed by whitespace marks a CIF 2.0 file (section 3.3).'''
+    b = parse('#\\#CIF_2.0x\ndata_h\n_a x[1]\n')[0]
+    assert b['_a'] == 'x[1]', b['_a']                       # CIF 1.1: "[" is text
+    b = parse('#\\#CIF_2.0 \t\ndata_h\n_a [1 2]\n')[0]
+    assert b['_a'] == ('1', '2'), b['_a']
+    b = parse('\ufeff#\\#CIF_2.0\r\ndata_h\r\n_a [1]\r\n')[0]
+    assert b['_a'] == ('1',), b['_a']
+    assert parse('#\\#CIF_2.0') == []
+    return 'a longer code is CIF 1.1; spaces, CRLF and a byte-order mark after or before it'
+
+
+def c_cif2_text_fields():
+    '''The CIF 2.0 text prefix (section 5.2) and line folding (5.3) protocols, with the spec's
+    examples; the combined example's first line ends in two backslashes, as its prose says.'''
+    b = parse(CIF2 + 'data_t\n_example\n;CIF>\\\nCIF>data_example\nCIF>_text\n'
+              'CIF>;This is an embedded text field\nCIF>;\n; # here the field terminates.\n'
+              '_example.long_line\n;prefix:\\\\\nprefix:data_example\nprefix:_text\n'
+              'prefix:;This line was\\\nprefix: folded.\nprefix:;\n; # here the field terminates.\n'
+              '_folded\n;\\\nA long line \\  \nthat was folded.\\\n;\n'
+              '_mixed\n;\\\nfolded \\\nline\nplain line\\x\n;\n'
+              '_other_prefix\n;P>\\\nP>one\nQ>two\n;\n'
+              '_path\n;C:\\dir\\\nnext\n;\n'
+              '_next 1\n')[0]
+    assert b['_example'] == 'data_example\n_text\n;This is an embedded text field\n;', \
+        repr(b['_example'])
+    assert b['_example.long_line'] == 'data_example\n_text\n;This line was folded.\n;', \
+        repr(b['_example.long_line'])
+    assert b['_folded'] == 'A long line that was folded.', repr(b['_folded'])
+    assert b['_mixed'] == 'folded line\nplain line\\x', repr(b['_mixed'])
+    assert b['_other_prefix'] == 'P>\\\nP>one\nQ>two', repr(b['_other_prefix'])
+    assert b['_path'] == 'C:\\dir\\\nnext', repr(b['_path'])
+    assert b['_next'] == '1' and b['_example'].quoted
+    text = '_a\n;CIF>\\\nCIF>x\n;\n_b\n;\\\nfolded \\\nline\n;\n'
+    b = parse('data_t\n' + text)[0]                         # CIF 1.1: read as written
+    assert (b['_a'], b['_b']) == ('CIF>\\\nCIF>x', '\\\nfolded \\\nline'), (b['_a'], b['_b'])
+    return 'prefixes removed, folds joined; other text fields, and CIF 1.1 ones, as written'
+
+
+def c_cif2_utf8():
+    '''A CIF 2.0 file must be UTF-8 (section 3.1); CIF 1.1 files may be Latin-1.'''
+    from pyemaps.cifreader import read_cif, CifSyntaxError
+    body = b"data_u\n_x [1 2]\n_name '\xc5ngstr\xf6m'\n"           # Latin-1
+    with tempfile.TemporaryDirectory() as tmp:
+        fn = os.path.join(tmp, 'u.cif')
+        with open(fn, 'wb') as f:
+            f.write(b'#\\#CIF_2.0\n' + body)
+        try:
+            read_cif(fn)
+        except CifSyntaxError as e:
+            for word in ('line 4', 'must be UTF-8', '0xc5'):
+                assert word in str(e), f'message lacks {word!r}: {e}'
+        else:
+            raise AssertionError('a Latin-1 CIF 2.0 file was read')
+        with open(fn, 'wb') as f:
+            f.write(b'\xef\xbb\xbf#\\#CIF_2.0\n' + body.decode('latin-1').encode('utf-8'))
+        b = read_cif(fn)[0]
+        assert b['_x'] == ('1', '2') and b['_name'] == '\xc5ngstr\xf6m', (b['_x'], b['_name'])
+        with open(fn, 'wb') as f:
+            f.write(body.replace(b'[1 2]', b'1'))                    # CIF 1.1, Latin-1
+        assert read_cif(fn)[0]['_name'] == '\xc5ngstr\xf6m'
+    return 'Latin-1 CIF 2.0 refused with its line; UTF-8 with a BOM read; Latin-1 CIF 1.1 read'
+
+
+def c_unicode_names():
+    '''Data names match by Unicode canonical caseless matching (CIF 2.0 section 3.4).'''
+    nfc, nfd = '_caf\u00e9', '_cafe\u0301'                  # composed and decomposed e-acute
+    b = parse(CIF2 + f'data_u\n{nfc} 1\n_Stra\u00dfe 2\nloop_\n{nfd}_x\n_y\n3 4\n')[0]
+    assert b[nfd] == '1' and b['_CAF\u00c9'] == '1', b.keys()
+    assert b['_STRASSE'] == '2', b.keys()                   # full case folding: sharp s is ss
+    assert b[nfc + '_X'] == ['3'] and b.loops == [[nfd + '_x', '_y']], b.loops
+    assert b.keys() == [nfc, '_Stra\u00dfe', nfd + '_x', '_y'], b.keys()   # as written
+    refused(CIF2 + f'data_u\n{nfc} 1\n{nfd} 2\n', 'appears twice')
+    return 'composed and decomposed, upper and lower case are one name; duplicates refused'
+
+
+def c_block_names():
+    '''No two data blocks may share a name: CIF 1.1 paragraphs 6 and 26, CIF 2.0 section 3.4.'''
+    refused('data_Si\n_a 1\ndata_x\n_a 2\ndata_si\n_a 3\n', 'line 5', 'data_si', 'on line 1',
+            'unique')
+    refused(CIF2 + 'data_caf\u00e9\n_a 1\ndata_CAFE\u0301\n_a 2\n', 'line 4', 'on line 2')
+    blocks = parse('data_a\n_x 1\nsave_a\n_y 2\nsave_\ndata_b\n_x 2\n')
+    assert [b.name for b in blocks] == ['a', 'b'], [b.name for b in blocks]
+    return 'Si and si, and composed and decomposed names in CIF 2.0, refused; a save frame ' \
+           'may share a block\'s name'
+
+
+def c_lengths():
+    '''Lines have at most 2048 characters in CIF 1.1 (paragraph 28) and 2.0 (section 4); data
+    names, block codes and frame codes at most 75 in CIF 1.1 (paragraphs 29, 30), any number
+    in CIF 2.0 (section 3.4).'''
+    name75, name76 = '_' + 'n' * 74, '_' + 'n' * 75
+    code75, code76 = 'c' * 75, 'c' * 76
+    value = 'v' * (2048 - 3)                                # "_a " + value: 2048 characters
+    for head in ('', CIF2):
+        b = parse(head + f'data_{code75}\n_a {value}\n{name75} 1\nsave_{code75}\n_x 1\nsave_\n'
+                  f'_t\n;\n{name76} in a text field is text\n;\n')[0]
+        assert b.name == code75 and b['_a'] == value and b[name75] == '1', b.keys()
+        line = 2 + bool(head)
+        refused(head + f'data_d\n_a {value}x\n', f'line {line}', 'has 2049 characters', '2048')
+        refused(head + f'data_d\r\n_t\r\n;\r\n{"t" * 2049}\r\n;\r\n', f'line {line + 2}', '2049')
+    refused(f'data_d\n{name76} 1\n', 'line 2', 'data name', '76 characters', 'paragraph 29')
+    refused(f'data_d\nloop_\n{name76}\n1\n', 'line 3', 'data name', '...')
+    refused(f'data_{code76}\n_a 1\n', 'line 1', 'data block code', '76 characters', 'paragraph 30')
+    refused(f'data_d\nsave_{code76}\n_x 1\nsave_\n', 'line 2', 'save frame code', 'paragraph 30')
+    b = parse(CIF2 + f'data_{code76 * 3}\n{name76 * 3} 1\nsave_{code76}\n_x 1\nsave_\n')[0]
+    assert len(b.name) == 228 and b[name76 * 3] == '1', b.keys()
+    return '2048-character lines in both, refused at 2049; 75-character names in CIF 1.1, ' \
+           'refused at 76; CIF 2.0 names of any length'
+
+
+def c_cif2_bom():
+    '''A CIF 2.0 file may have a byte-order mark (U+FEFF) only at its start (section 3.1).'''
+    from pyemaps.cifreader import read_cif, CifSyntaxError
+    bom = chr(0xFEFF)
+    assert parse(bom + CIF2 + 'data_b\n_a [1]\n')[0]['_a'] == ('1',)
+    refused(CIF2 + f'data_b\n_a x{bom}y\n', 'line 3, column 5', 'U+FEFF', 'section 3.1')
+    refused(CIF2 + f"data_b\n_a 'x'\n_t\n;\n{bom}\n;\n", 'line 6, column 1')
+    refused(bom + bom + CIF2 + 'data_b\n_a 1\n', 'line 1, column 1')
+    assert parse(f'data_b\n_a x{bom}y\n')[0]['_a'] == f'x{bom}y'      # CIF 1.1: not checked
+    with tempfile.TemporaryDirectory() as tmp:                      # a file starting with two
+        fn = os.path.join(tmp, 'bom2.cif')
+        with open(fn, 'wb') as f:
+            f.write(b'\xef\xbb\xbf' * 2 + b'#\\#CIF_2.0\ndata_b\n_a 1\n')
+        try:
+            read_cif(fn)
+        except CifSyntaxError as e:
+            assert 'line 1, column 1' in str(e), e
+        else:
+            raise AssertionError('a CIF 2.0 file starting with two byte-order marks was read')
+    return 'one at the start read; one in a value, a text field or a second at the start ' \
+           'refused, with line and column; CIF 1.1 unchanged'
 
 
 def c_errors():
@@ -683,6 +831,14 @@ def main():
                      ('CIF 2.0 syntax errors', c_cif2_errors),
                      ('a CIF 2.0 crystal file', c_cif2_crystal),
                      ('CIF 1.1 files keep brackets as text', c_cif1_brackets),
+                     ('"$" can\'t start an unquoted value', c_reserved_lead),
+                     ('the CIF 2.0 code', c_cif2_heading),
+                     ('CIF 2.0 text prefix and line folding', c_cif2_text_fields),
+                     ('CIF 2.0 files are UTF-8', c_cif2_utf8),
+                     ('Unicode data names', c_unicode_names),
+                     ('data block names are unique in a file', c_block_names),
+                     ('line and name length limits', c_lengths),
+                     ('CIF 2.0 byte-order mark only at the start', c_cif2_bom),
                      ('syntax errors are refused with their line', c_errors),
                      ('file encodings', c_file),
                      ('Crystal.from_cif reads a corpus file', c_from_cif),
