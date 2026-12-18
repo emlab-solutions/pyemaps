@@ -15,13 +15,13 @@ The version you used
 ``pyemaps --version`` prints the version you have, as in ``pyEMAPS version 2.17.0 stable``.
 Its DOI is on Zenodo's page for pyEMAPS, under *Versions*. For version 2.17.0:
 
-   Zhu, S. (2026). *pyEMAPS* (Version 2.17.0) [Computer software]. Zenodo.
+   EMLab Solutions, Inc. (2026). *pyEMAPS* (Version 2.17.0) [Computer software]. Zenodo.
    https://doi.org/10.5281/zenodo.25376880
 
 .. code-block:: bibtex
 
    @software{pyemaps_2_17_0,
-     author    = {Zhu, Sharon},
+     author    = {{EMLab Solutions, Inc.}},
      title     = {pyEMAPS},
      version   = {2.17.0},
      year      = {2026},
@@ -29,6 +29,9 @@ Its DOI is on Zenodo's page for pyEMAPS, under *Versions*. For version 2.17.0:
      doi       = {10.5281/zenodo.25376880},
      url       = {https://doi.org/10.5281/zenodo.25376880}
    }
+
+The double braces around the author keep BibTeX from reading the company's name as a person's
+family and given names.
 
 Every version
 -------------
@@ -45,5 +48,8 @@ The theory
 ----------
 
 The simulations follow the kinematical and dynamical theory of electron diffraction in
-J. C. H. Spence and J. M. Zuo, *Electron Microdiffraction* (Plenum Press, New York, 1992).
-Where your work relies on that theory, cite the book as well.
+J. C. H. Spence and J. M. Zuo, *Electron Microdiffraction* (Plenum Press, New York, 1992), and
+J. M. Zuo and J. C. H. Spence, *Advanced Transmission Electron Microscopy: Imaging and
+Diffraction in Nanoscience* (Springer, New York, 2017),
+`doi:10.1007/978-1-4939-6607-3 <https://doi.org/10.1007/978-1-4939-6607-3>`_. Where your work
+relies on that theory, cite them as well.

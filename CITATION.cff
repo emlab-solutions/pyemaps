@@ -35,6 +35,4 @@ license: GPL-3.0-or-later
 repository-code: "https://github.com/emlab-solutions/pyemaps"
 url: "https://emlab-solutions.github.io/pyemaps/"
 authors:
-  - family-names: "Zhu"
-    given-names: "Sharon"
-    orcid: "https://orcid.org/0009-0006-7410-5245"
+  - name: "EMLab Solutions, Inc."
