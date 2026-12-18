@@ -1,6 +1,148 @@
 Release Notes
 =============
 
+Version 2.17.0 Stable
+---------------------
+
+12-18-2026
+~~~~~~~~~~
+
+This release checks CIF files as it reads them and identifies their space group
+exactly. It requires emaps 2.14.0, which corrects errors in the engine's space
+group, scattering factor and absorption tables. Results change for CIF files
+with dummy sites or a misidentified space group setting, for crystals in seven
+space group settings, for crystals with the elements and ions listed under
+"Scattering factors", and, in calculations that include absorption, for
+crystals with lead or with atoms whose Debye-Waller factor B is above 2 Å².
+Recalculate any saved results for those. Some CIF files that loaded before now
+stop with an error that says what to change.
+
+Reading CIF files
+~~~~~~~~~~~~~~~~~
+
+The CIF reader now checks the data before a simulation uses them. A value it
+can't use as written stops the import, with an error that names the file, data
+block, site, data name, value and line, and says what to change. Earlier
+versions turned many such values into plausible numbers. Where pyEMAPS assumes
+something, it now warns, with a ``PyemapsWarning``. :doc:`user_guide/crystals/cif`
+describes what is read and checked. Results change for CIF files with dummy
+sites, which earlier versions simulated as atoms.
+
+- Numbers are read whole. ``1/2``, ``0.5junk``, ``NaN``, ``par`` and ``1e999``
+  are errors; earlier versions read them as 1, 0.5, 0, 0 and infinity. A
+  quoted number, such as ``'0.5'``, is text in CIF and an error too. So is an
+  unknown (``?``) or inapplicable (``.``) value that the simulation needs, such
+  as a coordinate or an occupancy, which earlier versions read as 0.
+- Every column of the site table needs one value for each site. A short
+  coordinate column used to pass.
+- Dummy sites (``_atom_site_calc_flag dum``) are left out, with a warning.
+  Earlier versions put an atom at their meaningless coordinates.
+- An element pyEMAPS doesn't know is an error. Earlier versions left the atom
+  out, with only a printed message.
+- Occupancies must be from 0 to 1. None is clamped or rescaled, even within its
+  standard uncertainty, as in ``1.01(2)``. Sites at one position, including a
+  site listed again as a symmetry copy, add up to at most 1. Without an
+  occupancy column, every site is still fully occupied, now with a warning.
+- A file without any displacement parameters still gets B = 0.05 Å² for
+  every site, now with a warning. A site's ``_atom_site_adp_type`` must agree
+  with its data. A tensor row whose label isn't in the site table is still
+  ignored, now with a warning instead of a printed message.
+- Every data name pyEMAPS reads can be written in its DDLm spelling, such as
+  ``_atom_site.occupancy``. Earlier versions ignored DDLm names: a DDLm
+  occupancy gave 1. Two names of one item must give the same value.
+- The cell must exist, each site needs its own label, every symmetry operator
+  must be one, and the space group number must be from 1 to 230.
+- The space group setting is identified exactly. A file's symmetry operators
+  must be exactly those of one of pyEMAPS' settings, centring translations
+  included; earlier versions took the first setting whose operators were among
+  them, so a file in I 2/m, such as COD 1010188, loaded as C 2/m. A file with
+  operators but no space group number now loads. Without operators, a
+  Hermann-Mauguin symbol must be one of pyEMAPS' own short symbols, such as
+  ``P 21/c``: symbols such as ``P 3`` and ``I -4`` crashed, and the full
+  symbol ``P 1 21/c 1`` gave P 1. Errors name the settings found, and the
+  space group whose operators a file lists.
+- The reader follows more of the CIF 1.1 and 2.0 syntax: unique data block
+  names, the line and name length limits, CIF 2.0's UTF-8 encoding, text
+  prefixes, line folding and byte-order mark, and the characters an unquoted
+  value can't start with.
+
+Space groups
+~~~~~~~~~~~~
+
+emaps 2.14.0 corrects seven entries in its space group table. Each error
+affected every crystal in that setting:
+
+- **F d -3 c** (No. 228), both origin choices: any calculation with such a
+  crystal ended the Python session, without an error message.
+- **F -4 3 c** (No. 219): the F centring was missing, so a crystal had a
+  quarter of its atoms and the reflections of P -4 3 n.
+- **P 31** (No. 144): the table held the symmetry operators of P 32, so a
+  crystal was simulated as its mirror image, which dynamical diffraction can
+  tell apart.
+- **P 42/n** (No. 86) and **P n -3 n** (No. 222), origin choice 1: one
+  symmetry operator was wrong, which put some atoms in the wrong places.
+- **P c c a** (No. 54) and **P 4 b m** (No. 100) were spelled ``P c c A`` and
+  ``P 4 b n``.
+
+No built-in crystal uses these settings.
+
+Scattering factors
+~~~~~~~~~~~~~~~~~~
+
+emaps 2.14.0 corrects its table of X-ray scattering factors, from the
+International Tables for Crystallography, Vol. C, Table 6.1.1.4. The electron
+structure factors and the crystal potentials are calculated from it too, so
+they change with it.
+
+- Americium, curium and berkelium used the next element's scattering factors,
+  and a crystal with californium didn't load.
+- V3+ was missing, and pyEMAPS loads an ion the table doesn't list as its
+  neutral atom, so CIF files with V3+ were calculated with neutral vanadium,
+  without a warning. They now use V3+.
+- A typo made the electron scattering factor of Si4+ up to 16% too low near
+  sin θ/λ = 0.4 Å⁻¹, and another made iridium's up to 4% too high at low
+  angles.
+- The printed table has two misprints, for Bi5+ and Ru4+. They are now
+  corrected as other tabulations correct them: Bi5+'s scattering factor
+  became negative at high angles.
+- Six other entries had typos smaller than 0.001.
+- ``CVAL`` (valence carbon) gave no electron structure factors. It does now.
+
+Absorption
+~~~~~~~~~~
+
+emaps calculates the absorptive part of the crystal potential from Bird and
+King's tables, which end at a Debye-Waller factor of B = 2 Å². For atoms with a
+larger B (U above about 0.025 Å²), earlier versions calculated it wrongly: too
+high at low angles, too low at higher angles, and zero beyond
+sin θ/λ = √(6/B) Å⁻¹. Such an atom now gets the absorption of B = 2 Å², with its
+own Debye-Waller factor applied, as every other atom does.
+
+Lead's table also had a typo. Correcting it changes lead's absorption by at
+most 0.5% at room-temperature B (1 to 2 Å²). Only for B below about 0.3 to
+0.7 Å² does it change by about 2%, and up to 9% near sin θ/λ = 4 Å⁻¹.
+
+Both corrections change only calculations that include absorption: Bloch and
+LACBED images, scattering matrices,
+:py:meth:`~pyemaps.crystals.Crystal.generateCSF` with ``sftype=4``, and
+:py:meth:`~pyemaps.crystals.Crystal.generatePowder` with ``absp=1``. Kinematic
+diffraction, X-ray and elastic structure factors, and crystal potentials don't
+change. Among the built-in crystals, Bloch images change by up to 0.6% of the
+peak for Pentacene, 0.4% for LeadZirconateTitanate and less for BiMnO3.
+
+BariumTitanate_Tetra changes most, by up to 70%: its barium has B = 15.5 Å²
+(U = 0.196 Å²), as in its source, an X-ray powder refinement by Xiao, Jin and
+Wang (2008), `COD 9014668 <https://www.crystallography.net/cod/9014668.html>`_.
+Its file now names that source and lists room-temperature refinements in COD,
+where barium's U is about 0.006 to 0.007 Å². Load one of those instead if they
+suit your sample better.
+
+Citing pyEMAPS
+~~~~~~~~~~~~~~
+
+The repository now has a ``CITATION.cff`` file, which GitHub shows as "Cite
+this repository", with the citation in APA and BibTeX formats.
+
 Version 2.16.0 Stable
 ---------------------
 
