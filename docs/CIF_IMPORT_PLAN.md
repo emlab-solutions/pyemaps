@@ -169,6 +169,35 @@ completes ADP handling and structural validation.
 | 4 · P1 | Most of the ADP table above is done by C2 (#313). What remains: read `_atom_site_adp_type`, warn once when a structure has no ADPs and B = 0.05 Å² is assumed, and record that assumption. | Extend [displacement tests](../test/regression/run_displacements.py) for reordered rows, missing components, inconsistent units, mixed sites and oblique cells. Compare B, U and β against exp(−hᵀβh) for multiple reflections h. |
 | 5 · P1 | Complete aliases and cross-field checks for cell, site, ADP and symmetry data. Since no DDLm name is read today, this covers every field the loader uses, not only occupancy. Update the user guide, docstrings and release notes. | Equivalent tag spellings and CIF 1.1/2.0 inputs yield the same model. Conflicting aliases, mismatched columns, invalid cells and unresolved settings produce specific errors. |
 
+### Status, 17 December 2026
+
+Every phase is implemented, each in its own pull request, stacked in this order:
+
+| Pull request | Work |
+|---|---|
+| #324 | Phase 1: source-preserving reader, strict numbers, column checks, the first aliases. Quoted numbers are text, so they are refused (CIF 1.1 syntax, paragraphs 10 and 13). |
+| #325 | The CIF 1.1 and 2.0 syntax rules the reader still lacked, such as unique block names, the length limits and the byte-order mark. |
+| #326 | Phase 2: dummy sites left out with a warning; an unknown element is an error. Eight files' feature baselines change. |
+| #327 | Phase 3: occupancy ranges and uncertainties, shared sites including symmetry copies, the warning for an omitted occupancy column. |
+| #328 | Phase 4: `_atom_site_adp_type` checks, and warnings for the default B and for unmatched tensor rows. |
+| #329 | Phase 5: DDLm and older names for every field, cross-field checks, and the user guide page *Reading CIF files*. |
+| #330 | Phase 5: exact space-group identification from the operators, or from pyEMAPS' own symbols. 1010188 becomes I 2/m (it loaded as C 2/m), and its diffraction and supercell baselines change. |
+
+The release notes go in the release-prep pull request; #329 and #330 hold the draft.
+
+The decisions above were taken as follows:
+
+- **Out-of-range weights.** There is no override: the file must be corrected, even for a
+  value within its uncertainty, such as `1.01(2)`.
+- **A stricter mode.** No option is added. Each assumption is a `PyemapsWarning`, so
+  Python's warning filter turns them into errors; the user guide shows how.
+- **An import report.** Not done: the return types stay as they are, and the warnings and
+  errors name the file, block, site, data name, value and line.
+
+The four symmetry failures still fail, each with an error that says why: 1010115 is in a
+setting of P m n 21 that pyEMAPS doesn't have, 1010197 and 1010198 are in I m a m (a
+setting of No. 74 it doesn't have), and 1010195 lists 8 of Fm-3m's 192 operators.
+
 ## Regression and release checks
 
 The starting inventory is **110 tracked CIF files, 506 site rows**. It includes

@@ -23,6 +23,7 @@ file i/o accoridng to the rule set in :ref:`Environment Variables <Environment V
 from pathlib import Path
 from decimal import Decimal
 from typing import NamedTuple, Optional
+import functools
 import math
 import os
 import re
@@ -330,8 +331,7 @@ import numpy as np
 from numpy import asfortranarray as farray
 from .spg.spg_dec import *
 
-from . import (XTLError, SPGError, CIFError, 
-               SPGSettingNotInRangeError,SPGITMumberNotInRangeError)
+from . import XTLError, SPGError, CIFError
 from .errors import PyemapsWarning
 
 
@@ -349,7 +349,7 @@ required_keys = ['cell', 'dw', 'atoms', 'spg']
 
 NUMERIC_PATTERN = r'[-+]? (?: (?: \d* \. \d+ ) | (?: \d+ \.? ) )(?: [Ee] [+-]? \d+ ) ?'
 
-HM_CORE_PATTERN = r'[A-Za-z0-9 /\-+]+'
+HM_CORE_PATTERN = r'[A-Za-z0-9 _/\-+]+'
 HM_RX = re.compile(HM_CORE_PATTERN, re.VERBOSE)
 
 
@@ -841,18 +841,6 @@ def _parseSymop(op):
     return tuple(rot), tuple(trans)
 
 
-def _parseCIFSymmXYZ(cf):
-    '''
-    Parse the symmetry operators of a CIF; operators that don't parse are left out.
-    '''
-    res = []
-    for c in cf:
-        op = _parseSymop(c)
-        if op is not None:
-            res.append(op)
-    return len(res), res
-
-
 _SYMOP_IDENTITY = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
 
 
@@ -930,42 +918,225 @@ def _isSymopEquivalent(op1, op2, centerings=((0.0, 0.0, 0.0),)):
     return False
 
 
-def _compareCIFSymmetry(n, coords, cf_ops):
-    '''
-    Return 0 if each of the first *n* operators in *coords* (pyemaps space group
-    database strings) is one of the parsed CIF operators *cf_ops*, otherwise 1.
+# The space groups whose point group has the inversion, by number (232 and 234 are pyEMAPS'
+# F -1 and I -1)
+_CENTROSYMMETRIC = frozenset([2, *range(10, 16), *range(47, 75), *range(83, 89),
+                              *range(123, 143), 147, 148, *range(162, 168), 175, 176,
+                              *range(191, 195), *range(200, 207), *range(221, 231), 232, 234])
 
-    A CIF may list an operator combined with a centering translation, e.g. ``-y+1/2,x+1/2,z``
-    for ``-y,x,z`` in an F-centered cell, so translations are compared modulo the CIF's
-    centering vectors: the translations of its operators with an identity rotation.
-    '''
-    centerings = [t for r, t in cf_ops if r == _SYMOP_IDENTITY] or [(0.0, 0.0, 0.0)]
-    count = 0
-    for c in coords:
-        count += 1
-        if count > n:
-            break
-        cstr = ''.join([c[i].decode() for i in range(SPG_SYMMETRY_MAXLEN)]).strip()
-        op = _parseSymop(cstr)
-        if op is None:
-            return 1
+# The centring translations of each lattice symbol; R's are those of the obverse setting on
+# hexagonal axes (on rhombohedral axes, R is primitive)
+_CENTRING = {
+    'P': ((0.0, 0.0, 0.0),),
+    'A': ((0.0, 0.0, 0.0), (0.0, 0.5, 0.5)),
+    'B': ((0.0, 0.0, 0.0), (0.5, 0.0, 0.5)),
+    'C': ((0.0, 0.0, 0.0), (0.5, 0.5, 0.0)),
+    'I': ((0.0, 0.0, 0.0), (0.5, 0.5, 0.5)),
+    'F': ((0.0, 0.0, 0.0), (0.0, 0.5, 0.5), (0.5, 0.0, 0.5), (0.5, 0.5, 0.0)),
+    'R': ((0.0, 0.0, 0.0), (2/3, 1/3, 1/3), (1/3, 2/3, 2/3)),
+}
 
-        if not any(_isSymopEquivalent(op, cfo, centerings) for cfo in cf_ops):
-            return 1
-    return 0
 
-def _matchCIFHM(l1, l0):
+class _SpaceGroupSetting(NamedTuple):
+    '''A setting in pyEMAPS' space group table: its symbol, space group number and setting
+    number, its centring translations, and its other operators, parsed, or None if one of
+    the table's operators doesn't parse.'''
+    symbol: str
+    number: int
+    setting: int
+    centring: tuple
+    operators: Optional[tuple]
+
+
+@functools.lru_cache(maxsize=1)
+def _space_group_settings():
     '''
-    Compare two Space Group H-M strings and find the longest match length
+    The settings in pyEMAPS' space group table, read once. Their operators are the table's,
+    which leave out the centring translations. For a centrosymmetric group, the table also
+    leaves out the products with the inversion when the inversion is at the origin, and
+    they are added.
     '''
-    
-    res = 0
-    for i in range(len(l1)):
-        if l1[i].upper() == l0[i].upper():
-            res +=1
-        else:
-            break
-    return res
+    inversion = ((-1, 0, 0), (0, -1, 0), (0, 0, -1))
+    settings = []
+    for i in range(SPG_ENTRY_MAX):
+        symbol, number, setting = lookuphm(i + 1)
+        symbol = symbol.decode().strip()
+        coords = farray(np.empty((SPG_SYMMETRY_MAXCOL, SPG_SYMMETRY_MAXLEN), dtype='c'))
+        coords, n = getsymmetryxyz((number, setting), coords)
+        ops = [_parseSymop(''.join(coords[j][m].decode() for m in range(SPG_SYMMETRY_MAXLEN)))
+               for j in range(n)]
+        if not ops or None in ops or symbol[:1] not in _CENTRING:
+            ops = None
+        elif number in _CENTROSYMMETRIC and not any(r == inversion for r, _ in ops):
+            ops += [(tuple(tuple(-x for x in row) for row in r), tuple(-x % 1.0 for x in t))
+                    for r, t in ops]
+        centring = _CENTRING.get(symbol[:1], _CENTRING['P'])
+        # On hexagonal axes, an R group's operators mix the axes, as -y,x-y,z does
+        if symbol[:1] == 'R' and not (ops and any(sum(map(bool, row)) > 1
+                                                  for r, _ in ops for row in r)):
+            centring = _CENTRING['P']
+        settings.append(_SpaceGroupSetting(symbol, number, setting, centring,
+                                           tuple(ops) if ops else None))
+    return tuple(settings)
+
+
+def _same_translation(a, b):
+    return _isSymopEquivalent((_SYMOP_IDENTITY, a), (_SYMOP_IDENTITY, b))
+
+
+def _is_setting(operators, setting):
+    '''
+    Whether a CIF's operators, parsed, are exactly a setting's: the same centring
+    translations, which a CIF lists as operators with the identity rotation, and each
+    operator of either one of the other's, to within a centring and a lattice translation.
+    So an operator list that has more or fewer operators, another centring or another origin
+    is another setting.
+    '''
+    if setting.operators is None:
+        return False
+    centring = [t for r, t in operators if r == _SYMOP_IDENTITY]
+    if not (all(any(_same_translation(a, b) for b in setting.centring) for a in centring)
+            and all(any(_same_translation(a, b) for b in centring) for a in setting.centring)):
+        return False
+    return (all(any(_isSymopEquivalent(op, other, setting.centring) for other in operators)
+                for op in setting.operators)
+            and all(any(_isSymopEquivalent(op, other, setting.centring)
+                        for other in setting.operators) for op in operators))
+
+
+def _symbol_key(symbol):
+    '''
+    A Hermann-Mauguin symbol for comparison: its first run of symbol characters, so without
+    a suffix such as :2 or :H, without spaces or underscores, in capitals. None if it has no
+    such characters, as ? has none.
+    '''
+    run = HM_RX.search(symbol) if isinstance(symbol, str) else None
+    key = re.sub(r'[\s_]+', '', run[0]).upper() if run else ''
+    return key or None
+
+
+def _settings_text(settings):
+    '''Settings for a message, such as "space group 14, settings 2 (P 21/n), 5 (P 21/n)".'''
+    numbers = sorted({s.number for s in settings})
+    return '; '.join(
+        f'space group {n}, setting{"s" if len(group) > 1 else ""} '
+        + ', '.join(f'{s.setting} ({s.symbol})' for s in group)
+        for n in numbers for group in [[s for s in settings if s.number == n]])
+
+
+# The data names of the space group's symbol, in the order they are read; the DDL1 names
+# stand for their other names, as _cif_field reads them
+SPG_SYMBOL_NAMES = ('_symmetry_space_group_name_H-M', '_space_group_name_H-M_alt',
+                    '_space_group.name_H-M_ref', '_cod_original_sg_symbol_H-M')
+SPG_SETTING_NAME = '_symmetry_space_group_setting'
+
+
+def _cif_space_group(block, filename):
+    '''
+    Identify the block's space group setting in pyEMAPS' table: ``(number, setting)``.
+
+    When the file lists its symmetry operators, they decide. They must be exactly the
+    operators of a setting (see _is_setting): one of the settings of the space group number,
+    if the file gives one, or else any setting. Without operators, the number, or else the
+    first Hermann-Mauguin symbol that pyEMAPS knows, must name the setting. A symbol is
+    compared with pyEMAPS' own symbols, ignoring spaces, underscores, case and a suffix such
+    as :2, and may narrow the number's settings. In each case, _symmetry_space_group_setting
+    (pyEMAPS' own data name) can choose among the settings found.
+
+    :raise CIFError: for no space group data; a number, symbol or operators that name no
+        setting in the table; or a setting that isn't one of theirs.
+    :raise SPGError: if the data leave more than one setting.
+    '''
+    settings = _space_group_settings()
+
+    number_tag, number = _cif_field(block, '_space_group_IT_number', filename)
+    if number_tag is not None:
+        # An unknown (?) or inapplicable (.) number: the operators or symbol decide
+        number = _cif_int(block, number_tag, filename)
+        if number is not None and not 1 <= number <= 230:
+            raise CIFError(filename, f'{_cif_where(block, number_tag, block[number_tag])}: not '
+                           'a space group number. Space groups are numbered from 1 to 230.')
+
+    # The symbols given, in order of preference, with the settings each names
+    symbols = []
+    for tag in SPG_SYMBOL_NAMES:
+        name, symbol = _cif_field(block, tag, filename)
+        key = _symbol_key(symbol)
+        if key:
+            symbols.append((name, symbol, [s for s in settings if _symbol_key(s.symbol) == key]))
+
+    ops_tag, ops = _cif_symmetry_operators(block, filename)
+
+    if number is not None:
+        candidates = [s for s in settings if s.number == number]
+    elif ops:
+        candidates = list(settings)
+    elif any(named for _, _, named in symbols):
+        candidates = next(named for _, _, named in symbols if named)
+    elif symbols:
+        name, symbol, _ = symbols[0]
+        raise CIFError(filename, f'{_cif_where(block, name, symbol)}: not a space group symbol '
+                       'pyEMAPS knows. It reads its own short symbols, such as P 21/c or '
+                       'F d -3 m, but not full ones, such as P 1 21/c 1. Give the space group '
+                       'number (_space_group_IT_number) or the symmetry operators '
+                       '(_space_group_symop_operation_xyz) instead.')
+    else:
+        raise CIFError(filename, f'data_{block.name}: no space group. Give its number '
+                       '(_space_group_IT_number), its symmetry operators '
+                       '(_space_group_symop_operation_xyz) or its Hermann-Mauguin symbol '
+                       '(_symmetry_space_group_name_H-M).')
+
+    if ops:
+        parsed = [_parseSymop(str(op)) for op in ops]
+        matched = [s for s in candidates if _is_setting(parsed, s)]
+        if not matched:
+            remedy = (" A structure must be in one of pyEMAPS' settings, with its axes, origin "
+                      "and centring translations.")
+            if number is None:
+                problem = "aren't those of any space group setting in pyEMAPS"
+            else:
+                problem = f"aren't those of {_settings_text(candidates)}, in pyEMAPS"
+                others = [s for s in settings if s.number != number and _is_setting(parsed, s)]
+                if others:
+                    remedy = f' They are those of {_settings_text(others)}: check {number_tag}.'
+                elif len(candidates) == 1 and candidates[0].operators is not None:
+                    # Each operator once with each centring translation
+                    full = len(candidates[0].operators) * len(candidates[0].centring)
+                    if len(ops) != full:
+                        problem += (f': the file lists {len(ops)} operators, and the setting '
+                                    f'has {full}')
+            raise CIFError(filename, f'data_{block.name}: the symmetry operators ({ops_tag}) '
+                           f'{problem}.{remedy}')
+        candidates = matched
+    else:
+        print(f'Info: no symmetry infomation provided in {filename}')
+        if len(candidates) > 1:
+            # The first symbol that names some of the settings narrows them
+            candidates = next(([s for s in candidates if s in named] for _, _, named in symbols
+                               if any(s in named for s in candidates)), candidates)
+
+    if SPG_SETTING_NAME in block and _cif_int(block, SPG_SETTING_NAME, filename) is not None:
+        setting = _cif_int(block, SPG_SETTING_NAME, filename)
+        chosen = [s for s in candidates if s.setting == setting]
+        if not chosen:
+            where = _cif_where(block, SPG_SETTING_NAME, block[SPG_SETTING_NAME])
+            if ops:
+                raise CIFError(filename, f'{where}: the symmetry operators ({ops_tag}) are '
+                               f'those of {_settings_text(candidates)}. Give that setting, or '
+                               f'leave {SPG_SETTING_NAME} out.')
+            raise CIFError(filename, f'{where}: not one of the settings the space group data '
+                           f'name: {_settings_text(candidates)}.')
+        candidates = chosen
+
+    if len(candidates) > 1:
+        remedy = ('Choose ' if ops else
+                  'Give the symmetry operators (_space_group_symop_operation_xyz), or choose ')
+        raise SPGError(f'{filename}, data_{block.name}: the space group data name '
+                       f'{_settings_text(candidates)} in pyEMAPS. {remedy}one with '
+                       f'{SPG_SETTING_NAME}.')
+
+    return candidates[0].number, candidates[0].setting
+
 
 def _validAtomSiteLabel(l):
     try:
@@ -1254,10 +1425,15 @@ def loadCrystalCIFData(fn):
     :rtype: tuple
     :raise ~pyemaps.errors.CIFError: if the file can't be found or read, or the data is missing
         or invalid, including a site whose element pyEMAPS doesn't know.
-    :raise ~pyemaps.errors.SPGError: if the space group can't be identified uniquely.
+    :raise ~pyemaps.errors.SPGError: if the space group data name more than one setting.
 
-    The space group is matched against pyEMAPS' space group database, from the symmetry
-    operators, the Hermann-Mauguin symbol or the space group number in the file.
+    The space group setting is found in pyEMAPS' space group database. The symmetry
+    operators, when the file lists them, decide: they must be exactly those of one setting,
+    with its centring translations, among the settings of the space group number if the file
+    gives one. Without operators, the number, or else the first Hermann-Mauguin symbol that is
+    one of pyEMAPS' own (ignoring spaces, case, underscores and a suffix such as ``:2``), must
+    name one setting. A symbol can choose among the number's settings, and
+    ``_symmetry_space_group_setting`` among those the data name.
 
     Each data item is read under its DDL1 name, its DDLm name or an older name
     (``CIF_ALIASES`` and ``CIF_OLD_NAMES`` list them); two names of one item must give the
@@ -1420,152 +1596,11 @@ def loadCrystalCIFData(fn):
 
     data['dw'] = dw
     data['atoms'] = atoms
-    
-        
-    spg = {}
-    k, _ = _cif_field(c_dict, '_space_group_IT_number', cfn)
-    spgInCIF = k is not None
 
-    spg_num = 0
-    spg_setting = 0
-
-    spg_pairs =[(0,0)]
-
-    if  spgInCIF:
-        # Unknown (?) or inapplicable (.): look the space group up by its symbol instead
-        spg_num = _cif_int(c_dict, k, cfn)
-        if spg_num is not None and not 1 <= spg_num <= 230:
-            raise CIFError(cfn, f'{_cif_where(c_dict, k, c_dict[k])}: not a space group '
-                           'number. Space groups are numbered from 1 to 230.')
-        spg_num = spg_num or 0
-
-    if spgInCIF and spg_num >= 1 and  spg_num <= SPG_ITNUM_MAX:
-
-        spg_pairs.clear()
-        spg_smax = get_settingmax(spg_num)
-        for i in range(1, spg_smax+1):
-            spg_pairs.append((spg_num, i))
-    else:
-        # The symbol, in this order of preference, under any of its names
-        symbols = [_cif_field(c_dict, tag, cfn)[1] for tag in
-                   ('_symmetry_space_group_name_H-M', '_space_group_name_H-M_alt',
-                    '_cod_original_sg_symbol_H-M')]
-        if all(symbol is None for symbol in symbols):
-            raise CIFError(cfn, 'missing required space group keys. ' +
-                                        'it must be on of:\n' +
-                                        '_symmetry_Int_Tables_number\n' +
-                                        '_symmetry_IT_number\n' +
-                                        '_space_group_IT_number\n' +
-                                        'or, one of:\n' +
-                                        '_symmetry_space_group_name_H-M\n' +
-                                        '_space_group_name_H-M_alt\n' +
-                                        '_cod_original_sg_symbol_H-M'
-                                        )
-
-        hm = None
-        for symbol in symbols:
-            hm00 = HM_RX.findall(symbol) if isinstance(symbol, str) else []
-            if hm00:
-                hm = hm00[0]
-                break
-
-        if not hm:
-            raise CIFError(cfn, 'invalid space group H-M value')
-
-        spgHM = re.split(r'\s+', hm)
-        maxMatched = 0
-        mIndex = -1
-        for i in range(SPG_ENTRY_MAX):
-            emaps_spghm, spgnum, spgsetting = lookuphm(i+1)
-
-            cemaps_spghm = emaps_spghm.decode().strip()
-
-            emaps_spghm_list = re.split(r'\s+', cemaps_spghm)
-
-            nmatched = _matchCIFHM(emaps_spghm_list, spgHM)
-            
-            if nmatched > maxMatched: 
-                maxMatched = nmatched
-                mIndex = i + 1
-                spg_pairs.clear()
-                spg_pairs.append((spgnum, spgsetting))
-
-            elif nmatched == maxMatched and mIndex >= 0:
-                spg_pairs.append((spgnum, spgsetting))
-
-
-        if mIndex == -1:
-            raise CIFError(cfn, 'no match found in pyemaps space group database')
-    
-    if '_symmetry_space_group_setting' in c_dict and \
-            _cif_int(c_dict, '_symmetry_space_group_setting', cfn) is not None:
-        spg_setting = _cif_int(c_dict, '_symmetry_space_group_setting', cfn)
-
-        if spg_setting < 1 or spg_setting > SPG_SETTING_MAX:
-            raise SPGSettingNotInRangeError(SPG_SETTING_MAX)
-
-        spg_num = 0
-        spg_tmppairs = []
-        for sp in spg_pairs:
-            if sp[1] == spg_setting:
-                spg_tmppairs.append(sp)
-
-        spg_pairs = spg_tmppairs
-
-    ops_tag, cif_coords = _cif_symmetry_operators(c_dict, cfn)
-    if ops_tag is not None:
-        l, pact = _parseCIFSymmXYZ(cif_coords)
-        
-        max_match = -1
-        new_pairs = []
-        for sp in spg_pairs:
-            coords = farray(np.empty((SPG_SYMMETRY_MAXCOL, SPG_SYMMETRY_MAXLEN), dtype='c'))
-            coords, n = getsymmetryxyz(sp, coords)
-            
-            
-            if n == -1:
-                # This should not happen but check for it anyway
-                raise CIFError(cfn, 'symmetry lookup in pyemaps space group failed')
-            if n > l:
-                # no match
-                continue
-
-            if _compareCIFSymmetry(n, coords, pact) == 0:
-                if max_match < n:
-                    max_match = n
-                    new_pairs.append(sp)
-        
-        if max_match == -1:
-            raise CIFError(cfn, 'symmetry data provided does match any in pyemaps database')
-
-        spg_pairs.clear()
-        spg_pairs = new_pairs
-    else:
-        print(f'Info: no symmetry infomation provided in {cfn}')
-
-    if len(spg_pairs) == 1:
-        print(f'\nInfo: closest matching space group information found in pyemaps: {spg_pairs}')
-    else:
-        errmsg = str(f'Multiple sets of space group match found: {spg_pairs}, retry with _symmetry_space_group_setting field in {cfn}')
-        raise SPGError(errmsg)
-
-    # make sure the spg pair is not empty
-    if len(spg_pairs) == 0:
-        raise SPGError('No space group info found')
-
-    spg_num = spg_pairs[0][0]
-    spg_setting = spg_pairs[0][1]                           
-                    
-    if spg_setting <= 0 or spg_setting > SPG_SETTING_MAX:
-        raise SPGSettingNotInRangeError(SPG_SETTING_MAX)
-
-    if  spg_num <= 0 or spg_num > SPG_ITNUM_MAX:            
-        raise SPGITMumberNotInRangeError(SPG_ITNUM_MAX)
-        
-    spg['number'] = spg_num
-    spg['setting'] = spg_setting
-
-    data['spg'] = spg
+    number, setting = _cif_space_group(c_dict, cfn)
+    print(f'\nInfo: closest matching space group information found in pyemaps: '
+          f'{[(number, setting)]}')
+    data['spg'] = {'number': number, 'setting': setting}
     
     for key in required_keys:
         if key not in data:
