@@ -1285,10 +1285,13 @@ def c_dummy_1010139():
                 'unknown values': text.replace(dummy, 'H1 H1+ 32 f ? ? ? ? 0 dum\n'),
                 'other position': text.replace(dummy, 'H1 H1+ 32 f 0.1 0.2 0.3 1.25 0 dum\n')}
     # The loader keeps the ions pyEMAPS has scattering factors for (F1-, O2-) and reads N3-
-    # and V3+ as N and V; the XTL reference uses the same scatterers, and no displacement
-    # parameters, as the CIF has none (B = 0.05)
+    # as N. It keeps V3+ where emaps' table has it: emaps 2.13.0 and earlier list it in lower
+    # case, so V3+ was read as V. The XTL reference uses the same scatterers, and no
+    # displacement parameters, as the CIF has none (B = 0.05)
+    from pyemaps.scattering.sct_dec import sct_cifsymbtable
+    v = 'V3+' if 'V3+' in sct_cifsymbtable else 'V'
     xtl = ('crystal ref: dw = iso occ = par\ncell 8.42 8.42 8.42 90 90 90\n'
-           'atom N 0.25 0.25 0.25 0.05 1\natom V 0 0 0 0.05 1\n'
+           f'atom N 0.25 0.25 0.25 0.05 1\natom {v} 0 0 0 0.05 1\n'
            'atom F1- 0.24 0 0 0.05 0.83\natom O2- 0.24 0 0 0.05 0.17\nspg 202 1\n')
     with tempfile.TemporaryDirectory() as tmp, warnings.catch_warnings():
         warnings.simplefilter('ignore', PyemapsWarning)
