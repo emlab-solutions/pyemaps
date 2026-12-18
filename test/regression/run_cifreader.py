@@ -817,6 +817,156 @@ def c_space_group_number():
     return "an unknown (?) number falls back to the H-M symbol; 221x and '221' refused"
 
 
+# CIF import plan, phase 2: dummy sites and unknown elements
+
+def load_warned(text):
+    '''load(), with the PyemapsWarning messages instead of the printed output.'''
+    import warnings
+    from pyemaps.errors import PyemapsWarning
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always', PyemapsWarning)
+        name, data, _ = load(text)
+    return name, data, [str(w.message) for w in caught if w.category is PyemapsWarning]
+
+
+FLAGGED = ('loop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n'
+           '_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_occupancy\n'
+           '_atom_site_U_iso_or_equiv\n_atom_site_calc_flag\n')
+FE1, O1, N1 = ('Fe1 Fe 0 0 0 1 0.011 d\n', 'O1 O 0.5 0.5 0.5 1 0.022 calc\n',
+               'N1 N 0.25 0.25 0.25 0.5 0.033 c\n')
+Q1 = 'Q1 Q ? ? ? ? ? dum\n'          # a dummy site: a peak, of no element, with nothing known
+
+
+def c_dummy_sites():
+    '''Dummy sites (_atom_site_calc_flag dum) are left out, with one warning, wherever they are
+    and whatever their values; sites flagged d, calc, c, ? or . are atoms.'''
+    head = 'data_flags\n' + CELL + FLAGGED
+    _, ref, warned = load_warned(head + FE1 + O1 + N1)
+    assert [a['occ'] for a in ref['atoms']] == [1, 1, 0.5] and not warned, (ref, warned)
+    for rows in (Q1 + FE1 + O1 + N1, FE1 + O1 + Q1 + N1,
+                 FE1 + O1 + N1 + 'Q1 Q 0.1 0.2 0.3 1.25 0.5 DUM\n'):
+        _, data, warned = load_warned(head + rows)
+        assert data == ref, (rows, data['atoms'])      # the U values stay with their sites
+        assert len(warned) == 1 and 'leaving out dummy site Q1 (' in warned[0], warned
+    _, data, warned = load_warned(head + Q1 + FE1 + Q1.replace('Q1', 'Q2') + O1 + N1)
+    assert data == ref and len(warned) == 1 and 'dummy sites Q1, Q2 (' in warned[0], warned
+    ddlm_flag = head.replace('_atom_site_calc_flag', '_atom_site.calc_flag')
+    assert load_warned(ddlm_flag + Q1 + FE1 + O1 + N1)[1] == ref
+    nulls = FE1.replace(' d\n', ' ?\n') + O1.replace(' calc\n', ' .\n') + N1
+    assert load_warned(head + nulls)[1:] == (ref, [])
+    load_refused(head + FE1.replace(' 0 0 0 ', ' ? 0 0 '), 'Fe1', 'unknown coordinate')
+    load_refused(head + FE1.replace(' d\n', ' x\n'), 'Fe1', '_atom_site_calc_flag = x',
+                 'not a calculation flag', 'd, calc, c, dum')
+    load_refused(head + FE1.replace(' d\n', " '?'\n"), "_atom_site_calc_flag = '?'",
+                 'not a calculation flag')
+    load_refused(head + Q1 + Q1.replace('Q1', 'Q2'), 'every atom site is a dummy site')
+    # A dummy's row in the tensor table isn't read either, nor reported as unmatched
+    aniso = ('loop_\n_atom_site_aniso_label\n_atom_site_aniso_U_11\n_atom_site_aniso_U_22\n'
+             '_atom_site_aniso_U_33\n_atom_site_aniso_U_12\n_atom_site_aniso_U_13\n'
+             '_atom_site_aniso_U_23\nFe1 0.01 0.012 0.014 0.001 0.002 0.003\n')
+    _, with_tensors, _ = load_warned(head + FE1 + O1 + N1 + aniso)
+    _, data, out = load(head + FE1 + Q1 + O1 + N1 + aniso + 'Q1 ? ? ? ? ? ?\n')
+    assert data == with_tensors and 'atom site list' not in out, (data, out)
+    return 'left out, first, middle or last, with ? values or real ones, with or without a ' \
+           'tensor row: same model as without them, one warning naming them; DDLm flag name; ' \
+           'dummy-only refused'
+
+
+def c_unknown_species():
+    '''An atom whose element pyEMAPS doesn't know stops the import; it used to be dropped,
+    with only a printed message. A dummy site needs no element.'''
+    head = 'data_sp\n' + CELL + FLAGGED
+    line = (head + FE1).count('\n') + 1
+    load_refused(head + FE1 + 'X1 Xx 0.5 0.5 0.5 1 0.02 d\n', 'data_sp, X1',
+                 f'_atom_site_type_symbol = Xx (line {line})', 'not a chemical element',
+                 '_atom_site_calc_flag dum')
+    no_symbol = ('data_sp\n' + CELL + 'loop_\n_atom_site_label\n_atom_site_fract_x\n'
+                 '_atom_site_fract_y\n_atom_site_fract_z\nFe1 0 0 0\nQ1 0.5 0.5 0.5\n')
+    load_refused(no_symbol, '_atom_site_label = Q1', 'not a chemical element')
+    _, data, warned = load_warned(head + FE1 + Q1)
+    assert len(data['atoms']) == 1 and len(warned) == 1, (data, warned)
+    return 'Xx (type symbol) and Q1 (label) refused, naming the site and line; Q as a dummy is fine'
+
+
+# The collection's files with a dummy site, and its label
+DUMMY_COD = {'1010136': 'H1', '1010138': 'H1', '1010139': 'H1', '1010140': 'H1',
+             '1010141': 'H1', '1010155': 'H1', '1010171': 'O2', '1010172': 'O2'}
+
+
+def c_dummy_cod():
+    '''Each collection file with a dummy site reads exactly as if its dummy row weren't there.
+    The dummies sit at -1,-1,-1, an atom's position (the origin), so they used to add a
+    fictitious atom there.'''
+    for code, label in DUMMY_COD.items():
+        text = (TEST_DIR / 'cifdata' / f'{code}.cif').read_bytes().decode('latin-1')
+        rows = [r for r in text.splitlines(keepends=True) if r.rstrip().endswith(' dum')]
+        assert len(rows) == 1 and rows[0].startswith(label + ' '), (code, rows)
+        _, data, warned = load_warned(text)
+        _, without, none = load_warned(text.replace(rows[0], ''))
+        assert data == without, code
+        assert len(warned) == 1 and f'dummy site {label} (' in warned[0] and not none, warned
+    return f'{len(DUMMY_COD)} files, each with one warning'
+
+
+def factors(crystal, sftype, smax=0.6):
+    '''Complex structure factors by Miller index, as run_occupancy.py computes them.'''
+    rows = crystal.generateCSF(kv=100, smax=smax, sftype=sftype)[1:]
+    return {r['hkl']: complex(r['amp_re'], r['phase_im']) for r in rows}
+
+
+def c_dummy_1010139():
+    '''
+    1010139, (NH4)2VF5.H2O in F m -3: F1 and O1 share a site (0.83 + 0.17), and H1, flagged
+    dum, stands for 32 x 1.25 = 40 H a cell, the formula's 10 H times Z = 4, at -1,-1,-1:
+    V1's position. Its structure factors, X-ray and electron, equal those of an independent
+    model of the four real sites (an XTL file), wherever the dummy row is and whatever it
+    says; with H at the origin, they differ.
+    '''
+    import warnings
+    import numpy as np
+    from pyemaps import Crystal
+    from pyemaps.errors import PyemapsWarning
+    text = (TEST_DIR / 'cifdata' / '1010139.cif').read_bytes().decode('latin-1')
+    text = text.replace('\r\n', '\n')
+    dummy = 'H1 H1+ 32 f -1. -1. -1. 1.25 0 dum\n'
+    assert dummy in text
+    variants = {'as published': text,
+                'dummy row first': text.replace(dummy, '').replace('N1 N3-', dummy + 'N1 N3-'),
+                'unknown values': text.replace(dummy, 'H1 H1+ 32 f ? ? ? ? 0 dum\n'),
+                'other position': text.replace(dummy, 'H1 H1+ 32 f 0.1 0.2 0.3 1.25 0 dum\n')}
+    # The loader keeps the ions pyEMAPS has scattering factors for (F1-, O2-) and reads N3-
+    # and V3+ as N and V; the XTL reference uses the same scatterers, and no displacement
+    # parameters, as the CIF has none (B = 0.05)
+    xtl = ('crystal ref: dw = iso occ = par\ncell 8.42 8.42 8.42 90 90 90\n'
+           'atom N 0.25 0.25 0.25 0.05 1\natom V 0 0 0 0.05 1\n'
+           'atom F1- 0.24 0 0 0.05 0.83\natom O2- 0.24 0 0 0.05 0.17\nspg 202 1\n')
+    with tempfile.TemporaryDirectory() as tmp, warnings.catch_warnings():
+        warnings.simplefilter('ignore', PyemapsWarning)
+
+        def crystal(name, content):
+            path = os.path.join(tmp, name)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(content)
+            return Crystal.from_cif(path) if name.endswith('.cif') else Crystal.from_xtl(path)
+
+        ref = crystal('ref.xtl', xtl)
+        with_h = crystal('h.xtl', xtl.replace('spg', 'atom H 0 0 0 0.05 1\nspg'))
+        cifs = {k: crystal(f'v{i}.cif', v) for i, (k, v) in enumerate(variants.items())}
+    for sftype in (1, 3):
+        expected = factors(ref, sftype)
+        hkl = list(expected)
+        assert len(hkl) > 50, len(hkl)
+        for name, cr in cifs.items():
+            got = factors(cr, sftype)
+            assert list(got) == hkl, (name, sftype)
+            np.testing.assert_allclose([got[h] for h in hkl], [expected[h] for h in hkl],
+                                       rtol=1e-6, atol=1e-8, err_msg=f'{name}, sftype {sftype}')
+        h = factors(with_h, sftype)
+        assert not np.allclose([h[k] for k in hkl], [expected[k] for k in hkl],
+                               rtol=1e-6, atol=1e-8), f'H at the origin changes nothing ({sftype})'
+    return f'{len(hkl)} reflections, sftype 1 and 3, {len(variants)} versions of the dummy row'
+
+
 def main():
     for name, fn in (('data items and special values', c_items),
                      ('case-insensitive names and reserved words', c_case),
@@ -857,7 +1007,11 @@ def main():
                      ('unknown and invalid site values stop the import', c_site_values),
                      ('every site column has one value per site', c_site_columns),
                      ('DDLm names for the cell and the site table', c_ddlm_names),
-                     ('space group number: unknown or invalid', c_space_group_number)):
+                     ('space group number: unknown or invalid', c_space_group_number),
+                     ('dummy sites are left out, with one warning', c_dummy_sites),
+                     ('an element pyEMAPS doesn\'t know stops the import', c_unknown_species),
+                     ('the collection\'s files with a dummy site', c_dummy_cod),
+                     ('1010139: structure factors of the four real sites', c_dummy_1010139)):
         check(name, fn)
     for name, ok, msg in RESULTS:
         print(f'{"PASS" if ok else "FAIL"}  {name}: {msg}')
