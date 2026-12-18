@@ -270,7 +270,9 @@ def set_release(path, version, date):
     with open(path, encoding='utf-8', newline='') as f:
         text = f.read()
     for key, value in (('version', version), ('date-released', date.isoformat())):
-        pattern = re.compile(rf'^{re.escape(key)}:[^\r\n]*$', re.MULTILINE)
+        # Up to the line's end, without a $: Git for Windows checks the file out with CRLF line
+        # endings, and in MULTILINE mode $ matches only before \n, never before \r.
+        pattern = re.compile(rf'^{re.escape(key)}:[^\r\n]*', re.MULTILINE)
         found = len(pattern.findall(text))
         if found != 1:
             return f'{path.name} has {found} "{key}:" lines, not 1'
