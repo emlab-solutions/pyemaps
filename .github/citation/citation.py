@@ -55,11 +55,12 @@ ORCID = re.compile(r'https://orcid\.org/[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X
 DOI = re.compile(r'10\.\d{4,9}(\.\d+)?/[A-Za-z0-9:/_;\-.()\[\]\\]+')
 VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
 
-# The fields the file must have, and the ones it may have. The concept DOI (all versions)
-# goes in once Zenodo has made the first record.
+# The fields the file must have, and the ones it may have. doi is Zenodo's concept DOI (all
+# versions), from the first record, v2.17.0. Zenodo reads only title, authors, abstract,
+# keywords, license and message from the file, so the doi never sets a record's own DOI.
 REQUIRED = ['cff-version', 'message', 'title', 'type', 'version', 'date-released', 'abstract',
-            'keywords', 'license', 'repository-code', 'url', 'authors']
-OPTIONAL = ['doi']
+            'keywords', 'license', 'repository-code', 'url', 'authors', 'doi']
+OPTIONAL = []
 AUTHOR_FIELDS = ['family-names', 'given-names', 'orcid', 'affiliation']
 
 

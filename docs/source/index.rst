@@ -234,7 +234,7 @@ Learn more
 
 pyEMAPS is developed by EMLab Solutions, Inc. The simulations
 follow the kinematic and dynamical theory in Spence and Zuo, *Electron Microdiffraction*
-(Plenum, 1992). Questions: support@emlabsoftware.com.
+(Plenum, 1992). To cite pyEMAPS, see :doc:`citing`. Questions: support@emlabsoftware.com.
 
 .. toctree::
    :hidden:

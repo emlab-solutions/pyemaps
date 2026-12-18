@@ -11,6 +11,8 @@ kinematical and dynamical electron diffraction described by J. C. H. Spence and 
 [Release notes](https://emlab-solutions.github.io/pyemaps/rn.html) ·
 [Issues](https://github.com/emlab-solutions/pyemaps/issues)
 
+[![DOI 10.5281/zenodo.25376879](https://zenodo.org/badge/DOI/10.5281/zenodo.25376879.svg)](https://doi.org/10.5281/zenodo.25376879)
+
 <p align="center">
   <a href="https://emlab-solutions.github.io/pyemaps/user_guide/kinematic.html"><img src="https://emlab-solutions.github.io/pyemaps/_static/images/cards/kinematic.png" alt="Kinematic diffraction pattern of silicon" width="180"></a>
   <a href="https://emlab-solutions.github.io/pyemaps/user_guide/dynamic.html"><img src="https://emlab-solutions.github.io/pyemaps/_static/images/cards/bloch.png" alt="Bloch-wave CBED pattern of silicon" width="180"></a>
@@ -155,6 +157,19 @@ A license is activated on one computer, and every user account on that computer 
 After activation, all license checks are offline. See
 [License Activation](https://emlab-solutions.github.io/pyemaps/user_guide/configuration.html#license-activation)
 for details.
+
+## Citing pyEMAPS
+
+If pyEMAPS helps your research or teaching, please cite it. Each release is archived on
+[Zenodo](https://doi.org/10.5281/zenodo.25376879) with a DOI of its own; the DOI
+[10.5281/zenodo.25376879](https://doi.org/10.5281/zenodo.25376879) stands for every version.
+For example:
+
+> Zhu, S. (2026). *pyEMAPS* (Version 2.17.0) [Computer software]. Zenodo.
+> https://doi.org/10.5281/zenodo.25376880
+
+[Citing pyEMAPS](https://emlab-solutions.github.io/pyemaps/citing.html) gives the citation in
+BibTeX too, and GitHub's *Cite this repository* gives it in APA and BibTeX.
 
 ## Support
 

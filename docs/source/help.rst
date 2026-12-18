@@ -34,6 +34,12 @@ Help
 
       Terms for pyEMAPS and its backend.
 
+   .. grid-item-card:: :fas:`quote-right` Citing pyEMAPS
+      :link: citing
+      :link-type: doc
+
+      The DOI of each version, with the citation in APA and BibTeX.
+
    .. grid-item-card:: :fas:`envelope` Contact
       :link: contact
       :link-type: doc
@@ -49,3 +55,4 @@ Support: support@emlabsoftware.com, or see :doc:`contact` for the best way to re
    faq
    rn
    license
+   citing
