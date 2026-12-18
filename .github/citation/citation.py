@@ -55,12 +55,16 @@ ORCID = re.compile(r'https://orcid\.org/[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X
 DOI = re.compile(r'10\.\d{4,9}(\.\d+)?/[A-Za-z0-9:/_;\-.()\[\]\\]+')
 VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
 
-# The fields the file must have, and the ones it may have. The concept DOI (all versions)
-# goes in once Zenodo has made the first record.
+# The fields the file must have, and the ones it may have. doi is Zenodo's concept DOI (all
+# versions), from the first record, v2.17.0. Zenodo reads only title, authors, abstract,
+# keywords, license and message from the file, so the doi never sets a record's own DOI.
 REQUIRED = ['cff-version', 'message', 'title', 'type', 'version', 'date-released', 'abstract',
-            'keywords', 'license', 'repository-code', 'url', 'authors']
-OPTIONAL = ['doi']
+            'keywords', 'license', 'repository-code', 'url', 'authors', 'doi']
+OPTIONAL = []
+# An author is a person, with family-names and given-names, or an organization (an "entity" in
+# the Citation File Format), with a name. Zenodo takes an organization's name as it is.
 AUTHOR_FIELDS = ['family-names', 'given-names', 'orcid', 'affiliation']
+ORGANIZATION_FIELDS = ['name']
 
 
 class _Loader(yaml.SafeLoader):
@@ -180,8 +184,17 @@ def check_fields(data):
         else:
             for i, a in enumerate(authors, 1):
                 if not isinstance(a, dict):
-                    problems.append(f'authors: author {i} must be family-names, given-names '
-                                    f'and so on, not {a!r}')
+                    problems.append(f'authors: author {i} must be a person (family-names, '
+                                    f'given-names and so on) or an organization (name), '
+                                    f'not {a!r}')
+                    continue
+                if 'name' in a:
+                    extra = [k for k in a if k not in ORGANIZATION_FIELDS]
+                    if extra:
+                        problems.append(f'authors: author {i} is an organization (name), so '
+                                        f'it can\'t have {", ".join(map(str, extra))}')
+                    if not _is_text(a['name']):
+                        problems.append(f'authors: author {i}\'s name must be text')
                     continue
                 extra = [k for k in a if k not in AUTHOR_FIELDS]
                 if extra:
@@ -221,7 +234,8 @@ def check_release(data, version, days, today):
 def summary(data):
     """The fields that GitHub and Zenodo use, as lines of text."""
     authors = data.get('authors')
-    authors = '; '.join(f'{a.get("given-names", "")} {a.get("family-names", "")}'
+    authors = '; '.join((a['name'] if 'name' in a
+                         else f'{a.get("given-names", "")} {a.get("family-names", "")}')
                         + (f' ({a["orcid"]})' if a.get('orcid') else '')
                         for a in (authors if isinstance(authors, list) else [])
                         if isinstance(a, dict))
