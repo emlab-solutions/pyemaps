@@ -1,19 +1,22 @@
-# Citation file check: CITATION.cff gives GitHub's "Cite this repository" box and the Zenodo
-# record of each GitHub Release their metadata, and Zenodo publishes nothing from an invalid
-# file. So a change to the file is checked here, before it reaches main; the Release workflow
-# checks it again, with the release's version and date (see .github/citation/citation.py).
+# Citation file check: CITATION.cff gives GitHub's "Cite this repository" box its metadata, and
+# .zenodo.json, written from it, the Zenodo record of each GitHub Release; Zenodo publishes
+# nothing from an invalid file. So a change to either file is checked here, before it reaches
+# main; the Release workflow checks them again, with the release's version and date (see
+# .github/citation/citation.py).
 name: Citation file
 
 on:
   pull_request:
     paths:
       - CITATION.cff
+      - .zenodo.json
       - .github/citation/**
       - .github/workflows/citation.yml
   push:
     branches: [main]
     paths:
       - CITATION.cff
+      - .zenodo.json
       - .github/citation/**
       - .github/workflows/citation.yml
   workflow_dispatch:
