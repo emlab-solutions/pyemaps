@@ -4,7 +4,9 @@
 #     python .github/citation/citation.py set X.Y.Z --date YYYY-MM-DD
 # and .github/citation/citation.py check checks the whole file. The doi is Zenodo's concept DOI,
 # which stands for every version and resolves to the latest. Zenodo gives each release its own
-# DOI and doesn't read this field.
+# DOI and doesn't read this field. The author's name has no comma: Zenodo records every author
+# as a person, and splits a name with one comma into family and given names, so "EMLab
+# Solutions, Inc." would be cited as "EMLab Solutions, I.".
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "pyEMAPS"
@@ -35,4 +37,4 @@ license: GPL-3.0-or-later
 repository-code: "https://github.com/emlab-solutions/pyemaps"
 url: "https://emlab-solutions.github.io/pyemaps/"
 authors:
-  - name: "EMLab Solutions, Inc."
+  - name: "EMLab Solutions Inc."

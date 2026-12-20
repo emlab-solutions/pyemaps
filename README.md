@@ -167,7 +167,7 @@ If pyEMAPS helps your research or teaching, please cite it. Each release is arch
 [10.5281/zenodo.25376879](https://doi.org/10.5281/zenodo.25376879) stands for every version.
 For example:
 
-> EMLab Solutions, Inc. (2026). *pyEMAPS* (Version 2.17.0) [Computer software]. Zenodo.
+> EMLab Solutions Inc. (2026). *pyEMAPS* (Version 2.17.0) [Computer software]. Zenodo.
 > https://doi.org/10.5281/zenodo.25376880
 
 [Citing pyEMAPS](https://emlab-solutions.github.io/pyemaps/citing.html) gives the citation in
