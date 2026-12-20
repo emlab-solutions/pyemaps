@@ -15,9 +15,10 @@
 CITATION.cff, at the top of the repository, gives GitHub's "Cite this repository" box its
 citation. .zenodo.json, next to it, gives Zenodo the metadata of the record it makes from each
 GitHub Release: Zenodo reads it instead of CITATION.cff when it's there. This script writes it
-from CITATION.cff, with two links that CITATION.cff can't give Zenodo, under the record's
-"Related works": the release's code on GitHub ("Is supplement to", which Zenodo adds by itself
-only without a .zenodo.json) and the documentation ("Is documented by"). Zenodo archives the
+from CITATION.cff, with what CITATION.cff can't give Zenodo: the language, and links under the
+record's "Related works" to the release's code on GitHub ("Is supplement to", which Zenodo adds
+by itself only without a .zenodo.json), the documentation ("Is documented by") and the papers
+about pyEMAPS ("Is described by", PAPERS). Zenodo archives the
 release's commit as it is, and publishes nothing from an invalid file, so both files have to
 be right before the release is built.
 
@@ -55,6 +56,14 @@ CFF = Path(__file__).resolve().parents[2] / 'CITATION.cff'
 # Zenodo's legacy metadata format (zenodo-rdm's legacy/deserializers), which Zenodo reads from
 # the .zenodo.json at the release's tag.
 ZENODO_JSON = '.zenodo.json'
+# Published papers about pyEMAPS, listed on each Zenodo record under "Related works" as
+# "Is described by": (DOI, Zenodo resource type).
+#   X. R. Zhu and J.-M. Zuo, "PyEMAPS: An Open Source Python Package for Transmission Electron
+#   Diffraction Simulations and Crystallographic Computing", Microscopy and Microanalysis 29
+#   (Supplement 1), 717-718 (2023), Microscopy & Microanalysis 2023, Minneapolis.
+PAPERS = [('10.1093/micmic/ozad067.353', 'publication-conferencepaper')]
+# The language of the documentation and messages, ISO 639-3, as the record's "Languages"
+LANGUAGE = 'eng'
 
 # pyEMAPS' license. The exception for emaps is in license-exception.txt, which every archived
 # release holds; the Citation File Format takes only a standard (SPDX) license identifier.
@@ -262,8 +271,11 @@ def zenodo_metadata(data):
     Zenodo reads only .zenodo.json when the release has one, so it gets everything it took from
     CITATION.cff before: title, abstract, authors, keywords, license and message. Its related
     identifiers replace the link to the release's code that Zenodo adds by itself, so that link
-    is here too, next to the documentation's. The record's version stays the release's tag,
-    vX.Y.Z, as without the file."""
+    is here too, next to the documentation's and the papers' (PAPERS). The language is
+    LANGUAGE. The record's version stays the release's tag, vX.Y.Z, as without the file.
+
+    Zenodo drops the file's imprint and conference fields (custom fields; it keeps only the
+    repository URL it sets itself), so a paper about pyEMAPS goes in as a related work."""
     creators = []
     for a in data['authors']:
         if 'name' in a:
@@ -284,11 +296,13 @@ def zenodo_metadata(data):
         'keywords': data['keywords'],
         'license': data['license'],
         'notes': data['message'],
+        'language': LANGUAGE,
         'related_identifiers': [
             {'identifier': code, 'relation': 'isSupplementTo', 'resource_type': 'software'},
             {'identifier': data['url'], 'relation': 'isDocumentedBy',
              'resource_type': 'publication-softwaredocumentation'},
-        ],
+        ] + [{'identifier': doi, 'relation': 'isDescribedBy', 'resource_type': kind}
+             for doi, kind in PAPERS],
     }
 
 
