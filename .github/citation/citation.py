@@ -61,7 +61,11 @@ ZENODO_JSON = '.zenodo.json'
 #   X. R. Zhu and J.-M. Zuo, "PyEMAPS: An Open Source Python Package for Transmission Electron
 #   Diffraction Simulations and Crystallographic Computing", Microscopy and Microanalysis 29
 #   (Supplement 1), 717-718 (2023), Microscopy & Microanalysis 2023, Minneapolis.
-PAPERS = [('10.1093/micmic/ozad067.353', 'publication-conferencepaper')]
+#   X. Zhu and J.-M. Zuo, "PyEMAPS: an open source Python package for transmission electron
+#   diffraction simulations and crystallographic computing", Acta Crystallographica Section A
+#   79 (a2), C1083 (2023), abstract of the IUCr 2023 Congress.
+PAPERS = [('10.1093/micmic/ozad067.353', 'publication-conferencepaper'),
+          ('10.1107/s2053273323085388', 'publication-conferencepaper')]
 # The language of the documentation and messages, ISO 639-3, as the record's "Languages"
 LANGUAGE = 'eng'
 

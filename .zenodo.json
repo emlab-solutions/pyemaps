@@ -34,6 +34,11 @@
       "identifier": "10.1093/micmic/ozad067.353",
       "relation": "isDescribedBy",
       "resource_type": "publication-conferencepaper"
+    },
+    {
+      "identifier": "10.1107/s2053273323085388",
+      "relation": "isDescribedBy",
+      "resource_type": "publication-conferencepaper"
     }
   ]
 }
