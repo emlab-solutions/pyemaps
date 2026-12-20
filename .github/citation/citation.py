@@ -62,7 +62,11 @@ REQUIRED = ['cff-version', 'message', 'title', 'type', 'version', 'date-released
             'keywords', 'license', 'repository-code', 'url', 'authors', 'doi']
 OPTIONAL = []
 # An author is a person, with family-names and given-names, or an organization (an "entity" in
-# the Citation File Format), with a name. Zenodo takes an organization's name as it is.
+# the Citation File Format), with a name. Zenodo records every author as a person, and splits a
+# name with one comma into family and given names (zenodo-rdm's legacy PersonSchema), so an
+# organization's name can't have a comma: "EMLab Solutions, Inc." would be cited as
+# "EMLab Solutions, I.". A version's record can be corrected by hand on Zenodo, but the next
+# version takes its authors from this file again.
 AUTHOR_FIELDS = ['family-names', 'given-names', 'orcid', 'affiliation']
 ORGANIZATION_FIELDS = ['name']
 
@@ -195,6 +199,10 @@ def check_fields(data):
                                         f'it can\'t have {", ".join(map(str, extra))}')
                     if not _is_text(a['name']):
                         problems.append(f'authors: author {i}\'s name must be text')
+                    elif ',' in a['name']:
+                        problems.append(f'authors: author {i}\'s name {a["name"]!r} has a comma: '
+                                        'Zenodo would record it as a person, with the text '
+                                        'after the comma as given names, so leave it out')
                     continue
                 extra = [k for k in a if k not in AUTHOR_FIELDS]
                 if extra:

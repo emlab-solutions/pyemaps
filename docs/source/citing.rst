@@ -15,13 +15,13 @@ The version you used
 ``pyemaps --version`` prints the version you have, as in ``pyEMAPS version 2.17.0 stable``.
 Its DOI is on Zenodo's page for pyEMAPS, under *Versions*. For version 2.17.0:
 
-   EMLab Solutions, Inc. (2026). *pyEMAPS* (Version 2.17.0) [Computer software]. Zenodo.
+   EMLab Solutions Inc. (2026). *pyEMAPS* (Version 2.17.0) [Computer software]. Zenodo.
    https://doi.org/10.5281/zenodo.25376880
 
 .. code-block:: bibtex
 
    @software{pyemaps_2_17_0,
-     author    = {{EMLab Solutions, Inc.}},
+     author    = {{EMLab Solutions Inc.}},
      title     = {pyEMAPS},
      version   = {2.17.0},
      year      = {2026},
