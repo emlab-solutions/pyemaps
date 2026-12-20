@@ -1,0 +1,33 @@
+{
+  "title": "pyEMAPS",
+  "upload_type": "software",
+  "description": "pyEMAPS is a Python package for transmission electron diffraction simulations and crystallographic computing, for all crystal systems. It simulates kinematical and dynamical (Bloch wave) electron diffraction: selected area diffraction, Kikuchi and higher order Laue zone lines, convergent beam electron diffraction including large-angle CBED, and electron powder diffraction, with Bloch wave runs on NVIDIA GPUs. It also computes crystal structure factors, stereodiagrams, electron probes, Ronchigrams, contrast transfer functions and HREM images, imports CIF files, and reads experimental diffraction patterns. The core features are free; 4D-STEM analysis, diffraction pattern databases and multislice simulations need a license. pyEMAPS is licensed under GPL-3.0-or-later, with an additional permission to combine it with its backend, emaps (license-exception.txt).",
+  "creators": [
+    {
+      "name": "EMLab Solutions Inc."
+    }
+  ],
+  "keywords": [
+    "python",
+    "Transmission Electron Diffraction Simulation",
+    "Crystallography",
+    "4D-STEM",
+    "GPU",
+    "CUDA",
+    "scientific-computing"
+  ],
+  "license": "GPL-3.0-or-later",
+  "notes": "If you use this software, please cite it as below.",
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/emlab-solutions/pyemaps/tree/v2.17.0",
+      "relation": "isSupplementTo",
+      "resource_type": "software"
+    },
+    {
+      "identifier": "https://emlab-solutions.github.io/pyemaps/",
+      "relation": "isDocumentedBy",
+      "resource_type": "publication-softwaredocumentation"
+    }
+  ]
+}

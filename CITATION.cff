@@ -1,12 +1,15 @@
 # How to cite pyEMAPS, in the Citation File Format 1.2.0 (https://citation-file-format.github.io).
-# GitHub shows it as "Cite this repository", and Zenodo reads it when it archives a GitHub
-# Release. Release prep sets the version and date-released with
+# GitHub shows it as "Cite this repository". Zenodo reads .zenodo.json instead when it archives
+# a GitHub Release; .github/citation/citation.py writes that file from this one, adding links to
+# the release's code and to the documentation. Release prep sets the version and date-released
+# here, and rewrites .zenodo.json, with
 #     python .github/citation/citation.py set X.Y.Z --date YYYY-MM-DD
-# and .github/citation/citation.py check checks the whole file. The doi is Zenodo's concept DOI,
-# which stands for every version and resolves to the latest. Zenodo gives each release its own
-# DOI and doesn't read this field. The author's name has no comma: Zenodo records every author
-# as a person, and splits a name with one comma into family and given names, so "EMLab
-# Solutions, Inc." would be cited as "EMLab Solutions, I.".
+# After any other change here, rewrite .zenodo.json with citation.py zenodo; citation.py check
+# checks both files. The doi is Zenodo's concept DOI, which stands for every version and
+# resolves to the latest. Zenodo gives each release its own DOI and doesn't read this field.
+# The author's name has no comma: Zenodo records every author as a person, and splits a name
+# with one comma into family and given names, so "EMLab Solutions, Inc." would be cited as
+# "EMLab Solutions, I.".
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "pyEMAPS"

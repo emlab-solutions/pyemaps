@@ -6,32 +6,41 @@
 # Additional permission under GPLv3 Section 7:
 # See license-exception.txt for the exception permitting
 # combination with the separately licensed backend, emaps.
-"""Check and update CITATION.cff, the citation metadata for pyEMAPS.
+"""Check and update CITATION.cff and .zenodo.json, the citation metadata for pyEMAPS.
 
     python .github/citation/citation.py check [--version X.Y.Z] [--days N]
     python .github/citation/citation.py set X.Y.Z [--date YYYY-MM-DD]
+    python .github/citation/citation.py zenodo
 
 CITATION.cff, at the top of the repository, gives GitHub's "Cite this repository" box its
-citation, and Zenodo the metadata of the record it makes from each GitHub Release. Zenodo
-archives the release's commit as it is, and publishes nothing from an invalid file, so the
-file has to be right before the release is built.
+citation. .zenodo.json, next to it, gives Zenodo the metadata of the record it makes from each
+GitHub Release: Zenodo reads it instead of CITATION.cff when it's there. This script writes it
+from CITATION.cff, with two links that CITATION.cff can't give Zenodo, under the record's
+"Related works": the release's code on GitHub ("Is supplement to", which Zenodo adds by itself
+only without a .zenodo.json) and the documentation ("Is documented by"). Zenodo archives the
+release's commit as it is, and publishes nothing from an invalid file, so both files have to
+be right before the release is built.
 
-check  reads the file as YAML, as GitHub and Zenodo do, and checks each field against the
-       rules of the Citation File Format 1.2.0 schema, and against pyEMAPS' own: the license
-       is GPL-3.0-or-later, the version looks like 2.16.0, and no keyword has swallowed the
-       lines after it. (A list item indented one space more than the one above it joins that
-       item: "A - B - C" instead of three keywords.) The file may hold only the fields this
-       script knows; a new field needs its rules added here first.
-       With --version, as in the Release workflow, the file must also name that version, with
-       a date-released within --days days of today (7 by default).
-set    writes the version and date-released (today by default) into the file, for the
-       release-prep pull request, then checks it.
+check   reads CITATION.cff as YAML, as GitHub does, and checks each field against the rules of
+        the Citation File Format 1.2.0 schema, and against pyEMAPS' own: the license is
+        GPL-3.0-or-later, the version looks like 2.16.0, and no keyword has swallowed the lines
+        after it. (A list item indented one space more than the one above it joins that item:
+        "A - B - C" instead of three keywords.) The file may hold only the fields this script
+        knows; a new field needs its rules added here first. Then it checks that .zenodo.json
+        holds exactly what zenodo would write.
+        With --version, as in the Release workflow, the file must also name that version, with
+        a date-released within --days days of today (7 by default).
+set     writes the version and date-released (today by default) into CITATION.cff, and
+        .zenodo.json from it, for the release-prep pull request, then checks both.
+zenodo  writes .zenodo.json from CITATION.cff, after a change to CITATION.cff other than the
+        version and date, then checks both.
 
-Exit 0 when the file passes, 1 when it doesn't. Needs PyYAML (pip install pyyaml).
+Exit 0 when the files pass, 1 when they don't. Needs PyYAML (pip install pyyaml).
 """
 
 import argparse
 import datetime
+import json
 import os
 import re
 import sys
@@ -43,6 +52,9 @@ except ImportError:
     sys.exit('citation.py needs PyYAML: python -m pip install pyyaml')
 
 CFF = Path(__file__).resolve().parents[2] / 'CITATION.cff'
+# Zenodo's legacy metadata format (zenodo-rdm's legacy/deserializers), which Zenodo reads from
+# the .zenodo.json at the release's tag.
+ZENODO_JSON = '.zenodo.json'
 
 # pyEMAPS' license. The exception for emaps is in license-exception.txt, which every archived
 # release holds; the Citation File Format takes only a standard (SPDX) license identifier.
@@ -56,8 +68,9 @@ DOI = re.compile(r'10\.\d{4,9}(\.\d+)?/[A-Za-z0-9:/_;\-.()\[\]\\]+')
 VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
 
 # The fields the file must have, and the ones it may have. doi is Zenodo's concept DOI (all
-# versions), from the first record, v2.17.0. Zenodo reads only title, authors, abstract,
-# keywords, license and message from the file, so the doi never sets a record's own DOI.
+# versions), from the first record, v2.17.0. .zenodo.json takes only title, authors, abstract,
+# keywords, license and message from the file, plus the version and url for its links, so the
+# doi never sets a record's own DOI.
 REQUIRED = ['cff-version', 'message', 'title', 'type', 'version', 'date-released', 'abstract',
             'keywords', 'license', 'repository-code', 'url', 'authors', 'doi']
 OPTIONAL = []
@@ -66,7 +79,7 @@ OPTIONAL = []
 # name with one comma into family and given names (zenodo-rdm's legacy PersonSchema), so an
 # organization's name can't have a comma: "EMLab Solutions, Inc." would be cited as
 # "EMLab Solutions, I.". A version's record can be corrected by hand on Zenodo, but the next
-# version takes its authors from this file again.
+# version takes its authors from .zenodo.json, and so from this file, again.
 AUTHOR_FIELDS = ['family-names', 'given-names', 'orcid', 'affiliation']
 ORGANIZATION_FIELDS = ['name']
 
@@ -212,6 +225,10 @@ def check_fields(data):
                 for key in ('family-names', 'given-names'):
                     if not _is_text(a.get(key)):
                         problems.append(f'authors: author {i} needs {key}')
+                    elif ',' in a[key]:
+                        problems.append(f'authors: author {i}\'s {key} has a comma: Zenodo '
+                                        'gets a person\'s name as "family-names, given-names" '
+                                        'and splits it at its only comma')
                 if 'affiliation' in a and not _is_text(a['affiliation']):
                     problems.append(f'authors: author {i}\'s affiliation must be text')
                 if 'orcid' in a and not (isinstance(a['orcid'], str)
@@ -237,6 +254,69 @@ def check_release(data, version, days, today):
         problems.append('release prep sets both: python .github/citation/citation.py set '
                         f'{version} --date YYYY-MM-DD')
     return problems
+
+
+def zenodo_metadata(data):
+    """The .zenodo.json for CITATION.cff's fields, which must pass check_fields.
+
+    Zenodo reads only .zenodo.json when the release has one, so it gets everything it took from
+    CITATION.cff before: title, abstract, authors, keywords, license and message. Its related
+    identifiers replace the link to the release's code that Zenodo adds by itself, so that link
+    is here too, next to the documentation's. The record's version stays the release's tag,
+    vX.Y.Z, as without the file."""
+    creators = []
+    for a in data['authors']:
+        if 'name' in a:
+            creators.append({'name': a['name']})
+            continue
+        creator = {'name': f'{a["family-names"]}, {a["given-names"]}'}
+        if 'affiliation' in a:
+            creator['affiliation'] = a['affiliation']
+        if 'orcid' in a:
+            creator['orcid'] = a['orcid'].rsplit('/', 1)[-1]
+        creators.append(creator)
+    code = f'{data["repository-code"].rstrip("/")}/tree/v{data["version"]}'
+    return {
+        'title': data['title'],
+        'upload_type': 'software',
+        'description': data['abstract'],
+        'creators': creators,
+        'keywords': data['keywords'],
+        'license': data['license'],
+        'notes': data['message'],
+        'related_identifiers': [
+            {'identifier': code, 'relation': 'isSupplementTo', 'resource_type': 'software'},
+            {'identifier': data['url'], 'relation': 'isDocumentedBy',
+             'resource_type': 'publication-softwaredocumentation'},
+        ],
+    }
+
+
+def write_zenodo(path, data):
+    """Write .zenodo.json from CITATION.cff's fields, which must pass check_fields."""
+    text = json.dumps(zenodo_metadata(data), indent=2, ensure_ascii=False) + '\n'
+    path.write_text(text, encoding='utf-8', newline='\n')
+
+
+def check_zenodo(path, data):
+    """Return the problems with .zenodo.json, which must hold just what write_zenodo writes."""
+    fix = 'write it with python .github/citation/citation.py zenodo'
+    if not path.exists():
+        return [f'{path.name}: missing: {fix}']
+    raw = path.read_bytes()
+    if raw.startswith(b'\xef\xbb\xbf'):
+        return [f'{path.name}: starts with a byte order mark, which Zenodo can\'t read: {fix}']
+    try:
+        found = json.loads(raw.decode('utf-8'))
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        return [f'{path.name}: is not valid JSON ({e}): {fix}']
+    expected = zenodo_metadata(data)
+    if found == expected:
+        return []
+    if not isinstance(found, dict):
+        return [f'{path.name}: must be a JSON object: {fix}']
+    differ = sorted(k for k in set(found) | set(expected) if found.get(k) != expected.get(k))
+    return [f'{path.name}: {", ".join(differ)} not as CITATION.cff gives them: {fix}']
 
 
 def summary(data):
@@ -268,7 +348,7 @@ def report(path, data, problems):
         lines.append(f'{path.name}: {len(problems)} problem(s):')
         lines += [f'- {p}' for p in problems]
     else:
-        lines.append(f'{path.name} passes:')
+        lines.append(f'{path.name} and {ZENODO_JSON} pass:')
     if data is not None:
         lines += [f'  {name:9} {value}' for name, value in summary(data)]
     print('\n'.join(lines))
@@ -312,10 +392,12 @@ def main():
     p.add_argument('--version', help='also check for releasing this version')
     p.add_argument('--days', type=int, default=7,
                    help='with --version: how far date-released may be from today')
-    p = sub.add_parser('set', help='set the version and date-released, then check')
+    p = sub.add_parser('set', help='set the version and date-released, write .zenodo.json, '
+                                   'then check')
     p.add_argument('version', help='the release, such as 2.16.0')
     p.add_argument('--date', type=datetime.date.fromisoformat, default=datetime.date.today(),
                    help='the release date, YYYY-MM-DD (today by default)')
+    sub.add_parser('zenodo', help='write .zenodo.json from CITATION.cff, then check')
     args = parser.parse_args()
 
     if args.command == 'set':
@@ -327,8 +409,14 @@ def main():
             return 1
 
     data, problems = load(args.file)
+    zenodo = args.file.parent / ZENODO_JSON
     if data is not None:
         problems = check_fields(data)
+        # .zenodo.json is written and checked only from a CITATION.cff that passes
+        if not problems:
+            if args.command in ('set', 'zenodo'):
+                write_zenodo(zenodo, data)
+            problems = check_zenodo(zenodo, data)
         if args.command == 'check' and args.version:
             problems += check_release(data, args.version, args.days, datetime.date.today())
     return report(args.file, data, problems)
