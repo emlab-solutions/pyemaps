@@ -161,7 +161,8 @@ def add_dif(target):
             was set.
         :rtype: tuple
         :raise ~pyemaps.errors.EMCError: if *mode* isn't 1 or 2, *dsize* isn't numeric, or a control is missing.
-        :raise ~pyemaps.errors.DPError: if the simulation fails.
+        :raise ~pyemaps.errors.DPError: if the simulation fails, for example when the pattern would
+            have more than 50,000 beams, as it can for a large unit cell; see :ref:`large_cells`.
         """
 
         if em_controls is None:
