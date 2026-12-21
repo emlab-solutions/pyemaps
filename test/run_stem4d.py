@@ -49,7 +49,7 @@ What it checks:
   camera constant makes the pattern reach beyond the database's reflections.
 - filter_threshold: on a scan of synthetic patterns and wrong-lattice FCC patterns, 0 (the
   default) maps the same as a count of every database pattern and as twice that count, and on
-  the Al patterns as a cutoff of 0.05, which they all pass; a cutoff of 0.1 must differ for
+  the synthetic patterns as a cutoff of 0.05, which they all pass; a cutoff of 0.1 must differ for
   some wrong-lattice pattern. emaps 2.14.0 and earlier took 0 as a cutoff of 0.1 and failed
   counts above the database size, so the check is skipped there.
 
