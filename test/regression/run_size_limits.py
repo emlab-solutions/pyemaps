@@ -20,7 +20,11 @@ all-zero profile; with more than 50,000 distinct d-spacings within smax,
 emaps 2.14.0 also printed a line for each one over the limit.
 
 Each case runs in a child process, so a crash fails the case instead of ending
-the test run, and checks that a valid run still works afterwards.
+the test run, and checks that a valid run still works afterwards. The case
+too large for the beams in the aperture uses BiMnO3 (269 beams, from sampling
+1,413) rather than Silicon: emaps 2.14.0 builds the sampling grid before
+pyEMAPS can count the beams, which takes about 10 s at 1,413 and 95 s at
+Silicon's 5,056.
 """
 import json
 import os
@@ -40,10 +44,11 @@ kind = sys.argv[1]
 si = Crystal.from_builtin('Silicon')
 outcomes = []
 if kind == 'bloch':
-    for s in json.loads(sys.argv[2]):
+    for name, s in json.loads(sys.argv[2]):
+        xtal = si if name == 'Silicon' else Crystal.from_builtin(name)
         try:
-            si.beginBloch(sampling=s)
-            si.endBloch()
+            xtal.beginBloch(sampling=s)
+            xtal.endBloch()
             outcomes.append('no error')
         except BlochError as e:
             outcomes.append('BlochError: ' + str(e))
@@ -77,13 +82,15 @@ def run_child(test, *args):
 
 class SizeLimitTest(unittest.TestCase):
     def test_bloch_sampling(self):
-        # not a whole number of at least 1; too large for Silicon's 21 beams in the aperture
+        # not a whole number of at least 1; too large for BiMnO3's 269 beams in the aperture
         # (emaps 2.14.0 crashed making the images); too large for the grid alone (it crashed
         # starting the session)
-        cases = [0, -1, 2.5, True, '8', 5056, 25000]
+        cases = [['Silicon', s] for s in (0, -1, 2.5, True, '8')] + \
+                [['BiMnO3', 1413], ['Silicon', 25000]]
         outcomes, peak = run_child(self, 'bloch', json.dumps(cases))
-        for s, outcome in zip(cases, outcomes):
-            with self.subTest(sampling=s):
+        self.assertEqual(len(outcomes), len(cases))
+        for (name, s), outcome in zip(cases, outcomes):
+            with self.subTest(crystal=name, sampling=s):
                 self.assertTrue(outcome.startswith('BlochError'), outcome)
                 self.assertIn('too large' if isinstance(s, int) and s > 1 else 'whole number',
                               outcome)
