@@ -47,11 +47,11 @@ What it checks:
   radius given explicitly (on an emaps without rmax, setting it says a newer emaps is needed);
   rmax must exceed rmin; no reach warning for al.img with its database, a warning when the
   camera constant makes the pattern reach beyond the database's reflections.
-- filter_threshold: on a scan of synthetic patterns and wrong-lattice FCC patterns, 0 (the
-  default) maps the same as a count of every database pattern and as twice that count, and on
-  the synthetic patterns as a cutoff of 0.05, which they all pass; a cutoff of 0.1 must differ for
-  some wrong-lattice pattern. emaps 2.14.0 and earlier took 0 as a cutoff of 0.1 and failed
-  counts above the database size, so the check is skipped there.
+- filter_threshold: on a scan of synthetic aluminium patterns and wrong-lattice FCC patterns, 0
+  (the default) maps the same as a count of every database pattern and as twice that count, and
+  on the aluminium patterns as a cutoff of 0.05, which they all pass; a cutoff of 0.1 must
+  differ for some wrong-lattice pattern. emaps 2.14.0 and earlier took 0 as a cutoff of 0.1
+  and failed counts above the database size, so the check is skipped there.
 
 Each case runs in its own process, so a crash in the native code fails that case instead
 of the whole run. indexImage always shows its plots; the indexing cases draw them off screen,
@@ -2584,9 +2584,9 @@ def case_filter(dbfn):
     '''
     filter_threshold: 0, the default, matches every database pattern, the same as a count of
     all of them, and a larger count is the same again; a cutoff that every pattern passes is the
-    same too. Wrong-lattice patterns (FCC at 1.35, 1.12, 0.8 and 0.75 times Al's reciprocal
-    lattice) have database patterns whose radial correlation falls below 0.1, the cutoff emaps
-    2.14.0 and earlier took 0 for, so there a cutoff of 0.1 must differ from 0.
+    same too. Wrong-lattice patterns (FCC at 1.35, 1.12, 0.8 and 0.75 times aluminium's
+    reciprocal lattice) have database patterns whose radial correlation falls below 0.1, the
+    cutoff emaps 2.14.0 and earlier took 0 for, so there a cutoff of 0.1 must differ from 0.
     '''
     from importlib.metadata import version
     import numpy as np
@@ -2627,10 +2627,11 @@ def case_filter(dbfn):
 
     bad = []
     if np.any(maps[0.0][0, :nal] != OM_INDEXED):
-        bad.append(f'Al patterns not indexed: statuses {maps[0.0][0, :nal].astype(int).tolist()}')
+        bad.append(f'aluminium patterns not indexed: statuses '
+                   f'{maps[0.0][0, :nal].astype(int).tolist()}')
     for value, cols, what in ((float(ndp), slice(None), f'a count of {ndp}, every pattern'),
                               (float(2 * ndp), slice(None), f'a count of {2 * ndp}'),
-                              (0.05, slice(nal), 'a cutoff of 0.05 on the Al patterns')):
+                              (0.05, slice(nal), 'a cutoff of 0.05 on the aluminium patterns')):
         d = differ(0.0, value, cols)
         if d:
             bad.append(f'0 differs from {what} for patterns {d}')
