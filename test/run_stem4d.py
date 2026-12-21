@@ -47,6 +47,11 @@ What it checks:
   radius given explicitly (on an emaps without rmax, setting it says a newer emaps is needed);
   rmax must exceed rmin; no reach warning for al.img with its database, a warning when the
   camera constant makes the pattern reach beyond the database's reflections.
+- filter_threshold: on a scan of synthetic aluminium patterns and wrong-lattice FCC patterns, 0
+  (the default) maps the same as a count of every database pattern and as twice that count, and
+  on the aluminium patterns as a cutoff of 0.05, which they all pass; a cutoff of 0.1 must
+  differ for some wrong-lattice pattern. emaps 2.14.0 and earlier took 0 as a cutoff of 0.1
+  and failed counts above the database size, so the check is skipped there.
 
 Each case runs in its own process, so a crash in the native code fails that case instead
 of the whole run. indexImage always shows its plots; the indexing cases draw them off screen,
@@ -2373,6 +2378,7 @@ def run_indexing():
     results += check_phasemap(dbfn)
     results += check_firstpass(dbfn)
     results += check_rmaxreach(dbfn)
+    results += check_filter(dbfn)
     try:
         os.remove(dbfn)
     except OSError:
@@ -2572,6 +2578,79 @@ def case_rmaxreach(dbfn):
         bad.append('no reach warning with cc 10, which needs 6.7 1/Å')
     print(f'RESULT FAIL {bad}' if bad else
           f'RESULT PASS {rmax_note}; reach warning only when the database falls short')
+
+
+def case_filter(dbfn):
+    '''
+    filter_threshold: 0, the default, matches every database pattern, the same as a count of
+    all of them, and a larger count is the same again; a cutoff that every pattern passes is the
+    same too. Wrong-lattice patterns (FCC at 1.35, 1.12, 0.8 and 0.75 times aluminium's
+    reciprocal lattice) have database patterns whose radial correlation falls below 0.1, the
+    cutoff emaps 2.14.0 and earlier took 0 for, so there a cutoff of 0.1 must differ from 0.
+    '''
+    from importlib.metadata import version
+    import numpy as np
+    from pyemaps import StackImage, write_im3, OM_INDEXED
+    from pyemaps.orientmap import direct_basis, reciprocal_basis
+    from pyemaps.stackimg import stem4d
+
+    emaps_version = version('emaps')
+    if tuple(int(x) for x in re.findall(r'\d+', emaps_version)[:3]) <= (2, 14, 0):
+        print(f'RESULT SKIP emaps {emaps_version} takes filter_threshold 0 as a cutoff of 0.1')
+        return
+    headless_plots()
+    StackImage.loadDPDB(dbfn)
+    _, ndp = stem4d.getDPDBSize()
+    _, gmx = stem4d.getDPDBMetric(9)
+    A = direct_basis(gmx)
+    B = reciprocal_basis(A)
+    pats = [synth_pattern(zone_orientation(z, a, A), B) for z, a in MAP_ZONES]
+    nal = len(pats)
+    for scale in (1.35, 4.05 / 3.61, 0.8, 4.05 / 5.43):
+        for z, a in [((1, 1, 1), 17.0), ((1, 1, 2), 141.0), ((0, 1, 2), 302.0)]:
+            pats.append(synth_pattern(zone_orientation(z, a, A), B * scale))
+    scan = os.path.join(os.path.dirname(dbfn), f'filter_{os.getpid()}.im3')
+    write_im3(scan, np.array(pats))
+    fields = ('status', 'dp', 'rotation', 'rindex', 'nindexed', 'correlation', 'map_peak')
+    maps = {}
+    try:
+        for value in (0.0, float(ndp), float(2 * ndp), 0.05, 0.1):
+            m = StackImage(scan).mapOrientation(dbfn, scan_shape=(1, len(pats)), progress=False,
+                                                **dict(INDEX_PARAMS, filter_threshold=value))
+            maps[value] = np.array([getattr(m, f).ravel() for f in fields], dtype=float)
+    finally:
+        os.remove(scan)
+
+    def differ(a, b, cols=slice(None)):
+        return [i for i in range(len(pats))[cols]
+                if not np.array_equal(maps[a][:, i], maps[b][:, i])]
+
+    bad = []
+    if np.any(maps[0.0][0, :nal] != OM_INDEXED):
+        bad.append(f'aluminium patterns not indexed: statuses '
+                   f'{maps[0.0][0, :nal].astype(int).tolist()}')
+    for value, cols, what in ((float(ndp), slice(None), f'a count of {ndp}, every pattern'),
+                              (float(2 * ndp), slice(None), f'a count of {2 * ndp}'),
+                              (0.05, slice(nal), 'a cutoff of 0.05 on the aluminium patterns')):
+        d = differ(0.0, value, cols)
+        if d:
+            bad.append(f'0 differs from {what} for patterns {d}')
+    old = differ(0.0, 0.1, slice(nal, None))
+    if not old:
+        bad.append('the case no longer tests 0 against a cutoff of 0.1: no pattern differs')
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS 0 matches all {ndp} patterns, as counts of {ndp} and {2 * ndp} do; '
+          f'a cutoff of 0.1 differs for {len(old)} of {len(pats) - nal} wrong-lattice patterns')
+
+
+def check_filter(dbfn):
+    code, out, err = run_child('filter', dbfn)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    if line is not None and line.startswith('RESULT SKIP'):
+        print(f'  filter_threshold: skipped, {line[12:]}')
+        return []
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    return [('filter_threshold', ok, line[7:] if line else child_failure(code, err))]
 
 
 def check_rmaxreach(dbfn):
@@ -3169,6 +3248,8 @@ if __name__ == '__main__':
             case_peaksnr()
         elif kind == 'rmaxreach':
             case_rmaxreach(*rest)
+        elif kind == 'filter':
+            case_filter(*rest)
         elif kind == 'scananalysis':
             case_scananalysis(*rest)
         elif kind == 'scanlicense':
