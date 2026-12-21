@@ -318,6 +318,46 @@ class Cell:
         for key in cell_keys:
             yield (key, getattr(self, key))
 
+
+# emaps inverts the cell's metric tensor, whose determinant is the volume squared, and ends the
+# Python process when that determinant is below 1e-7 (INVERT in its metric.f), so the smallest
+# cell it takes is sqrt(1e-7) Å³.
+_MIN_CELL_VOLUME = 1e-7 ** 0.5
+
+
+def _cell_volume(cell):
+    '''
+    The volume, in Å³, of a cell given as (a, b, c, alpha, beta, gamma), after checking that
+    emaps can load it: positive lengths, angles between 0 and 180 degrees that make a cell, and
+    a volume of at least _MIN_CELL_VOLUME. Without these checks, a cell length of 0 or angles
+    such as 60, 60 and 120 degrees ended the Python process in emaps.
+
+    :raise ~pyemaps.errors.CellValueError: if a length or an angle is out of range.
+    :raise ~pyemaps.errors.CellDataError: if the angles make no cell or the volume is too small.
+    '''
+    a, b, c, alpha, beta, gamma = (float(v) for v in cell)
+    for name, v in (('a', a), ('b', b), ('c', c)):
+        if not (np.isfinite(v) and v > 0):
+            raise CellValueError(1, name, f'{v} Å; a cell length must be positive')
+    for name, v in (('alpha', alpha), ('beta', beta), ('gamma', gamma)):
+        if not 0 < v < 180:
+            raise CellValueError(2, name, f'{v} degrees; a cell angle must be more than 0 and '
+                                 'less than 180 degrees')
+    ca, cb, cg = np.cos(np.radians([alpha, beta, gamma]))
+    # The volume of a cell of unit lengths, squared; a flat cell, such as 60, 60, 120, has 0.
+    # The CIF reader uses the same limit.
+    flat = 1 - ca*ca - cb*cb - cg*cg + 2*ca*cb*cg
+    if flat < 1e-9:
+        raise CellDataError(f'The cell angles ({alpha}, {beta}, {gamma} degrees) make no cell. '
+                            'Each angle must be less than the sum of the other two, and the '
+                            'three less than 360 degrees together.')
+    volume = float(a * b * c * np.sqrt(flat))
+    if volume < _MIN_CELL_VOLUME:
+        raise CellDataError(f'The cell volume, {volume:.3g} Å³, is too small: emaps needs at '
+                            f'least {_MIN_CELL_VOLUME:.2g} Å³.')
+    return volume
+
+
 class Atom:
     """
     One atom in a crystal: its element symbol, fractional position (*x*, *y*, *z*), thermal
