@@ -62,6 +62,11 @@ def add_dif(target):
 
         :param cty: 0 for simulations, 1 for the crystal constructor (:py:meth:`~pyemaps.crystals.Crystal.generateMxtal`).
         :type cty: int, optional
+        :raise ~pyemaps.errors.CellValueError: if a cell length isn't positive or a cell angle
+            isn't between 0 and 180 degrees.
+        :raise ~pyemaps.errors.CellDataError: if the cell angles make no cell (each must be less
+            than the sum of the other two, and the three less than 360 degrees together), or the
+            cell volume is below 3.2e-4 Å³.
         :raise ~pyemaps.errors.CrystalClassError: if the thermal factor types disagree,
             an atom symbol is longer than 10 characters, or the backend can't load the crystal.
 
@@ -78,7 +83,10 @@ def add_dif(target):
             return
 
         diff_cell = self._cell.prepare() #cell constant
-        
+        # A cell emaps can't invert ends the Python process there: check it first.
+        from ..crystals import _cell_volume
+        _cell_volume(diff_cell)
+
         num_atoms = len(self._atoms)
         atn = farray(np.empty((num_atoms, 10), dtype='c'))
         

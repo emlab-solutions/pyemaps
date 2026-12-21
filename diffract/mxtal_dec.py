@@ -9,8 +9,59 @@
 
 '''
 Author:             EMLab Solutions, Inc.
-Date Created:       May 07, 2022  
+Date Created:       May 07, 2022
 '''
+# emaps' INVERT (metric.f) ends the Python process when a matrix's determinant is below 1e-7.
+# generateMxtal inverts trMatrix, the new cell's metric tensor (determinant: the new cell's
+# volume squared) and the matrix that orients the new cell (determinant: 1 over its volume).
+# So trMatrix's determinant must be at least 1e-7 in size, and the new cell between
+# sqrt(1e-7) and 1e7 Å³; 9.9e6 leaves room for rounding.
+_MIN_DET = 1e-7
+_MAX_NEW_VOLUME = 9.9e6
+
+
+def _numbers(value, shape, name):
+    '''*value* as a float array of *shape*, or MxtalError.'''
+    import numpy as np
+    from .. import MxtalError
+    try:
+        m = np.array(value, dtype=float)
+    except (TypeError, ValueError):
+        m = None
+    if m is None or m.shape != shape or not np.all(np.isfinite(m)):
+        raise MxtalError(f'{name} must be {shape[0]} × {shape[1]} numbers, not {value!r}')
+    return m
+
+
+def _check_mxtal(tm, xz, volume):
+    '''
+    Check what generateMxtal sends to emaps, which would otherwise end the Python process (a
+    singular or tiny trMatrix, a zero x or z direction, a new cell too large to orient) or
+    return atom positions that aren't numbers (parallel x and z). *volume* is the crystal's
+    cell volume in Å³.
+    '''
+    import numpy as np
+    from .. import MxtalError
+    from ..crystals import _MIN_CELL_VOLUME
+    det = float(np.linalg.det(tm))
+    if abs(det) <= 1e-6 * np.prod(np.linalg.norm(tm, axis=0)):
+        raise MxtalError(f'trMatrix is singular (determinant {det:.3g}), so it makes no cell')
+    if abs(det) < _MIN_DET:
+        raise MxtalError(f'trMatrix shrinks the cell too much: its determinant, {det:.3g}, must '
+                         f'be at least {_MIN_DET:g} in size')
+    new_volume = abs(det) * volume
+    if not _MIN_CELL_VOLUME <= new_volume <= _MAX_NEW_VOLUME:
+        raise MxtalError(f'The new cell is {new_volume:.3g} Å³: emaps builds from cells of '
+                         f'{_MIN_CELL_VOLUME:.2g} to {_MAX_NEW_VOLUME:.2g} Å³')
+    x, z = xz
+    for name, v in (('x', x), ('z', z)):
+        if not np.any(v):
+            raise MxtalError(f'xz: the {name} direction must not be (0, 0, 0)')
+    if np.linalg.norm(np.cross(x, z)) <= 1e-6 * np.linalg.norm(x) * np.linalg.norm(z):
+        raise MxtalError(f'xz: the x and z directions, {x.tolist()} and {z.tolist()}, must not '
+                         'be parallel')
+
+
 def add_mxtal(target):
     from . import dif
     from .. import (ID_MATRIX, MLEN, DEF_CELLBOX, 
@@ -91,7 +142,8 @@ def add_mxtal(target):
         Build a block of the crystal's atomic structure (a supercell) from its unit cell.
 
         :param trMatrix: 3 × 3 matrix that transforms the unit cell into the new cell. Defaults to
-            the identity matrix.
+            the identity matrix. Its determinant must be at least 1e-7 in size, and the new
+            cell, the unit cell's volume times the determinant, 3.2e-4 to 9.9e6 Å³.
         :type trMatrix: list or array, optional
         :param trShift: origin shift of the transformation, three numbers. Defaults to
             ``[0, 0, 0]``.
@@ -103,7 +155,8 @@ def add_mxtal(target):
             output's x and z axes. Defaults to ``[[1, 0, 0], [0, 0, 1]]``. z follows
             *z_direction*. If *x_direction* isn't perpendicular to it, as with the default in a
             monoclinic or triclinic cell, x is the part of *x_direction* perpendicular to z.
-            Before emaps 2.8.0, the structure came out sheared instead.
+            Before emaps 2.8.0, the structure came out sheared instead. Neither direction may
+            be ``[0, 0, 0]``, and they must not be parallel.
         :type xz: list or array, optional
         :param orShift: shift added to the atom positions in cell coordinates, before they're
             oriented. Defaults to ``[0, 0, 0]``.
@@ -115,20 +168,28 @@ def add_mxtal(target):
         :type bound: float, optional
         :return: the atomic structure.
         :rtype: :py:class:`~pyemaps.xtal.Xtal`
-        :raise ~pyemaps.errors.MxtalError: if the structure can't be built or retrieved.
+        :raise ~pyemaps.errors.MxtalError: if *trMatrix* or *xz* isn't valid (see above), or the
+            structure can't be built or retrieved.
+        :raise ~pyemaps.errors.CellError: if the crystal's cell isn't valid; see
+            :py:meth:`~pyemaps.crystals.Crystal.load`.
 
         To print or save the result, use :py:meth:`~pyemaps.crystals.Crystal.printXYZ` or :py:meth:`~pyemaps.crystals.Crystal.writeXYZ`.
         """
         import numpy as np
         from numpy import asfortranarray as farray
         from . import mxtal as MX
+        from ..crystals import _cell_volume
+
+        tm = _numbers(trMatrix, (3, 3), 'trMatrix')
+        pxz0 = _numbers(xz, (2, 3), 'xz')
 
         dif.initcontrols()
-        
+
         self.load(cty=1)
-            
+        _check_mxtal(tm, pxz0, _cell_volume(self._cell.prepare()))
+
         tmat = farray(np.array(trMatrix))
-        
+
         pxz = farray(np.array(xz))
 
         if bound is not None:
@@ -147,9 +208,14 @@ def add_mxtal(target):
             raise MxtalError('Failed to generate data')
 
         xyz, ret = MX.get_xyzdata(na)
-    
+
         if ret != 1:
             raise MxtalError('Failed to retrieve data')
+
+        if not np.all(np.isfinite(xyz)):
+            MX.cleanup()
+            raise MxtalError('emaps returned atom positions that are not numbers; check '
+                             'trMatrix and xz')
 
         sym = farray(np.empty((MLEN, na), dtype='c'))
         sym, ret = MX.get_symdata(sym)
