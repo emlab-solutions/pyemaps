@@ -1700,8 +1700,12 @@ class StackImage():
         :param scaling_option: how the experimental and the database pattern intensities are scaled
             for matching: two integers, each 0 to 5, not both 0.
         :type scaling_option: tuple of int, optional
-        :param filter_threshold: screening threshold for the database patterns, from 0.0 to 1.0. Use
-            0 to search all of them.
+        :param filter_threshold: which database patterns are matched, screened by how well their
+            radial intensity profiles correlate with the pattern's. 0, the default, matches every
+            pattern; a value between 0 and 1, those whose correlation is above it; 1 or more, that
+            many of the best (every pattern if the database has fewer). Every orientation of a
+            crystal has the same ring radii, so all its profiles correlate well: a cutoff saves
+            little time, and a high one can leave out the right pattern.
         :type filter_threshold: float, optional
         :param peak_threshold: how closely a peak's shape must match the search kernel, from 0.0
             to 1.0. It tests the shape only, not the brightness, so on a noisy pattern a lower value
@@ -1807,7 +1811,7 @@ class StackImage():
                    11    4     4    -2   42.499973   76.986008  135.698074    2.83128
 
         A reliability index above 5.0 means the indexing succeeded. If it doesn't, try adjusting
-        *filter_threshold* and *peak_threshold*.
+        *peak_threshold*.
         """
         
         if scaling_option[0] < 0 or scaling_option[0] > 5:
@@ -1940,8 +1944,9 @@ class StackImage():
             *indexImage*'s, ``(1, 2)``. ``(2, 2)`` compares both on a logarithmic scale and
             ``(5, 5)`` peak positions only; see below.
         :type scaling_option: tuple of int, optional
-        :param filter_threshold: screening threshold for the database patterns, from 0.0 to
-            1.0. Use 0 to search all of them.
+        :param filter_threshold: which database patterns are matched, as in *indexImage*: 0,
+            the default, every pattern; between 0 and 1, those whose radial intensity profile
+            correlates with the pattern's above it; 1 or more, that many of the best.
         :type filter_threshold: float, optional
         :param peak_threshold: how closely a peak's shape must match the search kernel, from
             0.0 to 1.0. It tests the shape only, not the brightness: a lower value finds more of
