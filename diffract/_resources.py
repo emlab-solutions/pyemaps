@@ -21,6 +21,8 @@ The memory figures follow the backend's allocations:
   point is solved as an eigenproblem; and the math library's working memory, about 64 MB
   (80 MB for an eigenproblem), measured at 565 to 1,038 strong beams and taken to shrink in
   proportion below 500;
+* the values the images are mapped from, 4 bytes for each beam in the aperture, point of the
+  (2 x sampling + 1)**2 grid and thickness;
 * the images, 4 bytes per pixel.
 
 emaps from 2.8.0 solves each sampling point of the images whichever way is cheaper: by
@@ -140,16 +142,16 @@ def beam_matrix_bytes(nbeams):
     return BEAM_MATRIX_BYTES * nbeams * nbeams
 
 
-def images_bytes(ndiag, threads, det_size, nslices, propagated=False):
+def images_bytes(ndiag, threads, det_size, nslices, propagated=False, grid_values=0):
     '''
     Memory the images need: the sampling points solved at once, propagated or as eigenproblems,
-    and the images themselves.
+    the *grid_values* values the images are mapped from, and the images themselves.
     '''
     method = PROPAGATED if propagated else EIGENPROBLEM
     per_n2 = PROPAGATION_BYTES if propagated else EIGEN_BYTES
     library = LIBRARY_BYTES[method] * min(1.0, ndiag / LIBRARY_NDIAG)
     point = per_n2 * ndiag * ndiag + CORRECTION_BYTES * ndiag + library
-    return int(point * threads) + PIXEL_BYTES * det_size * det_size * nslices
+    return int(point * threads) + PIXEL_BYTES * (det_size * det_size * nslices + grid_values)
 
 
 def pilot_factor(method):

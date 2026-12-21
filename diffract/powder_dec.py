@@ -86,17 +86,20 @@ def add_powder(target):
         :param bmfact: background exponential damping factor.
         :type bmfact: float, optional
         :return: a 2 × 1000 array: the first row holds the scattering angles 2θ (radians), the
-            second the intensities. If the calculation fails, a message is printed and the array
-            is all zeros.
+            second the intensities.
         :rtype: numpy.ndarray
         :raise ValueError: if *kv*, *t2max*, *smax* or *gamma* isn't a positive number, *eta*
             isn't between 0 and 1, or, with *bg*, *bgamma* or *bmfact* isn't positive.
+        :raise ~pyemaps.errors.PowderError: if the calculation fails, for example when more than
+            50,000 distinct d-spacings lie within *smax*, as they can for large unit cells; lower
+            *smax* then.
 
         To plot the result, pass it to :py:meth:`~pyemaps.crystals.Crystal.plotPowder`.
         """
         import math
         import numpy as np
         from numpy import asfortranarray as farray
+        from .. import PowderError
 
         # Invalid values used to reach a STOP in emaps, which ended the Python process (#119).
         def number(name, v):
@@ -133,8 +136,14 @@ def add_powder(target):
         if ret == 2:
             # emaps 2.13.0 and later: an input the checks above didn't catch
             raise ValueError(f'invalid powder input for {self.name}')
+        if ret == 3:
+            # emaps after 2.14.0; earlier ones printed a line for each reflection over the limit
+            # and returned 1
+            raise PowderError(f'more than 50,000 distinct d-spacings within smax {smax:g} for '
+                              f'{self.name}; lower smax and retry')
         if ret != 0:
-            print(f'Error generating powder data for {self.name}')
+            raise PowderError(f'emaps failed for {self.name} (code {ret}); with a large unit '
+                              f'cell, lower smax and retry')
 
         return rawP
     
