@@ -198,9 +198,9 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
 
       .. grid-item-card:: stem4d/pca_map.py :bdg-info:`Free trial`
          :img-top: _static/images/cards/pca_map.png
-         :img-alt: Principal component score maps of a nanocrystalline film, with a component
+         :img-alt: Principal component score maps of a nanocrystalline gold film, with one component's reflections
 
-         Principal component analysis of a scan of a nanocrystalline film: the grains' maps and
+         Principal component analysis of a scan of a nanocrystalline gold film: the grains' maps and
          reflections, and a pattern rebuilt with its noise left out.
 
          Guide: :doc:`user_guide/stem4d/pca`.
@@ -224,7 +224,7 @@ More samples
   (:py:func:`~pyemaps.fileutils.sample_data_folder`). See :doc:`user_guide/stem4d/imaging`.
   :bdg-info:`Free trial`
 * *stem4d/cepstral_stem.py*: Cepstral STEM: the mean power cepstrum of the experimental image
-  *adftest900.im3*, a scan of a nanocrystalline film, and a Cepstral annular dark field image of
+  *adftest900.im3*, a scan of a nanocrystalline gold film, and a Cepstral annular dark field image of
   its differential cepstra, in which the grain boundaries show. It uses the same 472 MB file as
   *adf.py*. See :doc:`user_guide/stem4d/cepstral`. :bdg-info:`Free trial`
 * *stem4d/centering.py*: finds the central beam in every pattern of *adftest900.im3*, undoes the

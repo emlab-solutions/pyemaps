@@ -248,6 +248,15 @@ class CSFError(Exception):
         super().__init__(self.message)
 
 
+class PowderError(Exception):
+    """
+    Raised when a powder diffraction profile can't be calculated.
+    """
+    def __init__(self, message=''):
+        self.message = str(f'Error generating powder diffraction: {message}')
+        super().__init__(self.message)
+
+
 class XDPImageError(Exception):
     """
     Raised when an experimental image (:py:class:`~pyemaps.stackimg.StackImage`) is invalid or can't be loaded or analyzed.

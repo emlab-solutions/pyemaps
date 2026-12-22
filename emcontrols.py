@@ -217,9 +217,12 @@ class SIMControl:
                        ):
 
         """
-        :param excitation: excitation error range ``(min, max)``. Defaults to (0.3, 2.0).
+        :param excitation: excitation error range ``(min, max)``. Defaults to (0.3, 2.0). A lower
+            maximum also lowers the number of beams.
         :type excitation: tuple of float, optional
-        :param gmax: maximum reciprocal vector length, in 1/Å. Defaults to 3.5.
+        :param gmax: maximum reciprocal vector length, in 1/Å. Defaults to 3.5. Kinematic and Bloch
+            simulations take at most 50,000 beams; for a large unit cell, lower *gmax* (see
+            :ref:`large_cells`).
         :type gmax: float, optional
         :param bmin: beta perturbation cutoff. Defaults to 0.1.
         :type bmin: float, optional

@@ -44,6 +44,7 @@ def add_dif(target):
     from .. import EMC, DP
     from .. import DEF_MODE, DEF_CBED_DSIZE, DEF_XAXIS
     from .. import EMCError,DPListError,CrystalClassError,DPError
+    from ._resources import BEAM_LIMIT_MESSAGE
 
     def load(self, cty=0):
         """
@@ -161,7 +162,8 @@ def add_dif(target):
             was set.
         :rtype: tuple
         :raise ~pyemaps.errors.EMCError: if *mode* isn't 1 or 2, *dsize* isn't numeric, or a control is missing.
-        :raise ~pyemaps.errors.DPError: if the simulation fails.
+        :raise ~pyemaps.errors.DPError: if the simulation fails, for example when the pattern would
+            have more than 50,000 beams, as it can for a large unit cell; see :ref:`large_cells`.
         """
 
         if em_controls is None:
@@ -289,6 +291,8 @@ def add_dif(target):
         
         ret = dif.diffract()
         if ret == 0:
+            if dif.get_nbeams() < 0:    # see _resources.BEAM_LIMIT_MESSAGE
+                raise DPError(BEAM_LIMIT_MESSAGE)
             return 500, ({})
 
         shiftx, shifty = dif.get_shifts()
