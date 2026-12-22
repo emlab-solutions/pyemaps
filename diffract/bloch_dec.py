@@ -203,7 +203,10 @@ def add_bloch(target):
         
         ret = dif.diffract(1)
         if ret == 0:
+            over_limit = dif.get_nbeams() < 0    # see _res.BEAM_LIMIT_MESSAGE
             dif.diff_internaldelete(1)
+            if over_limit:
+                raise BlochError(_res.BEAM_LIMIT_MESSAGE)
             raise BlochError('Error bloch runtime1')
 
         # The session allocates the beam matrix first, 8 bytes per pair of beams: stop here,
