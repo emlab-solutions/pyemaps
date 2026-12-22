@@ -170,8 +170,9 @@ def add_csf(target):
                 }
 
         :rtype: list of dict
-        :raise ~pyemaps.errors.CSFError: if the calculation fails, *sftype* is invalid, or there are more
-            reflections within *smax* than the backend can handle; in that case, lower *smax*.
+        :raise ~pyemaps.errors.CSFError: if the calculation fails, *sftype* is invalid, or more than
+            50,000 reflections (one for each set related by symmetry) lie within *smax*, as they can
+            for a large unit cell; in that case, lower *smax*.
 
         To print the result as a table, pass it to :py:meth:`~pyemaps.crystals.Crystal.printCSF`.
         """

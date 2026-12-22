@@ -78,6 +78,12 @@ The memory is mostly:
   propagated point and 32 × N\ :sup:`2` for an eigenproblem, plus 16 KB per strong beam and
   about 64 to 80 MB for the math library. N is at most 2,500, or 1,500 in the free version.
 
+A run with more than 2,500 strong beams stops with a :py:class:`~pyemaps.errors.BlochError` that
+says what to lower. For large cells this limit usually comes first: a primitive cubic cell of
+20 Å has 3,041 strong beams at [001] with the default controls. The beams in all, strong and weak,
+are limited to 50,000, as in kinematic diffraction (see :ref:`large_cells`). Past that, the run
+stops with a BlochError that says so.
+
 .. _bloch_gpu:
 
 Bloch images on the GPU
