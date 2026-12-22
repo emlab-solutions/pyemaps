@@ -14,8 +14,8 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "pyEMAPS"
 type: software
-version: 2.17.0
-date-released: 2026-12-18
+version: 2.18.0
+date-released: 2026-12-22
 doi: 10.5281/zenodo.25376879
 abstract: >-
   pyEMAPS is a Python package for transmission electron diffraction simulations and
