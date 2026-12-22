@@ -127,8 +127,13 @@ A kinematic pattern is made from its beams: the reciprocal lattice points within
 origin that lie close enough to the Ewald sphere, within the excitation error limits. emaps takes
 at most 50,000 beams. The built-in crystals stay far below that: BiMnO\ :sub:`3`, the one with
 the most, has 4,975 at the default controls, 11,179 in CBED mode. A crystal with a large unit
-cell can pass the limit, and emaps then prints "more than 50000 beams: lower gmax" and
-:py:meth:`~pyemaps.crystals.Crystal.generateDP` raises a :py:class:`~pyemaps.errors.DPError`.
+cell can pass the limit, and :py:meth:`~pyemaps.crystals.Crystal.generateDP` then raises a
+:py:class:`~pyemaps.errors.DPError` that says so:
+
+::
+
+   DPError: Invalid diffraction pattern: This crystal and zone have more than 50,000 beams, the
+   most emaps can handle. Lower gmax or the excitation error limits in em_controls, and retry
 
 The number of beams depends on the lattice, the zone axis and the controls, not on the atoms:
 
