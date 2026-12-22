@@ -51,7 +51,8 @@ SUITES = [
     ('orientmap', 'run_orientmap.py', r'Orientation map checks SUCCEEDED', 1),
     ('powder inputs', 'regression/run_powder_inputs.py', r'(?m)^OK$', 1),
     ('cell and mxtal inputs', 'regression/run_cell_mxtal_inputs.py', r'(?m)^OK$', 1),
-    ('size limits', 'regression/run_size_limits.py', r'(?m)^OK$', 1),
+    # OK (skipped=1) with an emaps that doesn't yet say when a run is over the beam limit
+    ('size limits', 'regression/run_size_limits.py', r'(?m)^OK( \(skipped=1\))?$', 1),
     ('bloch resources', 'run_bloch_resources.py', r'Bloch resource checks SUCCEEDED', 1),
     ('license messages', 'run_license_messages.py', r'License message checks SUCCEEDED', 1),
     # SKIPPED with an emaps that has no probe module (before emaps' first release with it)

@@ -19,6 +19,11 @@ messages. generatePowder, when emaps failed, printed a message and returned an
 all-zero profile; with more than 50,000 distinct d-spacings within smax,
 emaps 2.14.0 also printed a line for each one over the limit.
 
+A kinematic pattern or a Bloch run with more than 50,000 beams failed with a
+message that didn't say why ("failed to generate diffraction patterns", "Error
+bloch runtime1"). emaps after 2.14.0 tells pyEMAPS when that limit was the
+cause, and the errors now say so; other failures keep their messages.
+
 Each case runs in a child process, so a crash fails the case instead of ending
 the test run, and checks that a valid run still works afterwards. The case
 too large for the beams in the aperture uses BiMnO3 (269 beams, from sampling
@@ -28,9 +33,11 @@ Silicon's 5,056.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
+from importlib.metadata import version
 
 os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
 os.environ.setdefault('EMAPS_BLOCH_DEVICE', 'cpu')
@@ -38,12 +45,32 @@ os.environ.setdefault('EMAPS_BLOCH_DEVICE', 'cpu')
 CHILD = r'''
 import json, sys, warnings
 warnings.simplefilter('ignore')
-from pyemaps import Crystal, BlochError, PowderError
+from pyemaps import Crystal, BlochError, PowderError, DPError, EMC, SIMC
+
+def cube(a):
+    return Crystal(name='Big', data={
+        'cell': {'a': a, 'b': a, 'c': a, 'alpha': 90, 'beta': 90, 'gamma': 90},
+        'atoms': [{'symb': 'si', 'x': 0.0, 'y': 0.0, 'z': 0.0, 'd-w': 0.4, 'occ': 1.0}],
+        'spg': {'number': 1, 'setting': 1}, 'dw': 'iso'})
 
 kind = sys.argv[1]
 si = Crystal.from_builtin('Silicon')
 outcomes = []
-if kind == 'bloch':
+if kind == 'beams':
+    for what, a, gmax in json.loads(sys.argv[2]):
+        xtal = cube(a)
+        try:
+            if what == 'dif':
+                xtal.generateDP(em_controls=EMC(simc=SIMC(gmax=gmax)))
+            else:
+                xtal.beginBloch()
+                xtal.endBloch()
+            outcomes.append('no error')
+        except (DPError, BlochError) as e:
+            outcomes.append(f'{type(e).__name__}: {e}')
+    emc, dp = si.generateDP()
+    peak = float(len(dp.disks))
+elif kind == 'bloch':
     for name, s in json.loads(sys.argv[2]):
         xtal = si if name == 'Silicon' else Crystal.from_builtin(name)
         try:
@@ -55,11 +82,7 @@ if kind == 'bloch':
     after = si.generateBloch(sampling=4, det_size=64, device='cpu')
     peak = float(after.blochList[0][1].max())
 else:
-    a = float(sys.argv[2])
-    big = Crystal(name='Big', data={
-        'cell': {'a': a, 'b': a, 'c': a, 'alpha': 90, 'beta': 90, 'gamma': 90},
-        'atoms': [{'symb': 'si', 'x': 0.0, 'y': 0.0, 'z': 0.0, 'd-w': 0.4, 'occ': 1.0}],
-        'spg': {'number': 1, 'setting': 1}, 'dw': 'iso'})
+    big = cube(float(sys.argv[2]))
     try:
         big.generatePowder()
         outcomes.append('no error')
@@ -104,6 +127,28 @@ class SizeLimitTest(unittest.TestCase):
         self.assertTrue(outcomes[0].startswith('PowderError'), outcomes[0])
         self.assertIn('lower smax', outcomes[0])
         self.assertGreater(peak, 0.0)
+
+    def test_beam_limit_message(self):
+        emaps_version = version('emaps')
+        if tuple(int(x) for x in re.findall(r'\d+', emaps_version)[:3]) <= (2, 14, 0):
+            self.skipTest(f'emaps {emaps_version} does not say which failure it was')
+        # cubic P1 cells with one Si atom: over the limit at 25 A (kinematic, [001], gmax 3.5)
+        # and 60 A (Bloch); at 5 A with gmax 0.19, no beam is within gmax (the shortest is 0.2)
+        cases = [['dif', 25.0, 3.5], ['bloch', 60.0, None], ['dif', 5.0, 0.19]]
+        outcomes, ndisks = run_child(self, 'beams', json.dumps(cases))
+        self.assertEqual(len(outcomes), len(cases))
+        limit = 'more than 50,000 beams'
+        for (what, a, gmax), outcome, error in zip(cases, outcomes,
+                                                    ('DPError', 'BlochError', 'DPError')):
+            with self.subTest(what=what, a=a, gmax=gmax):
+                self.assertTrue(outcome.startswith(error), outcome)
+                if a < 10:
+                    self.assertNotIn(limit, outcome)
+                else:
+                    self.assertIn(limit, outcome)
+                    self.assertIn('Lower gmax', outcome)
+        # a valid pattern still works in the same process
+        self.assertGreater(ndisks, 1)
 
 
 if __name__ == '__main__':

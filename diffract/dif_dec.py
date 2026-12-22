@@ -44,6 +44,7 @@ def add_dif(target):
     from .. import EMC, DP
     from .. import DEF_MODE, DEF_CBED_DSIZE, DEF_XAXIS
     from .. import EMCError,DPListError,CrystalClassError,DPError
+    from ._resources import BEAM_LIMIT_MESSAGE
 
     def load(self, cty=0):
         """
@@ -289,6 +290,8 @@ def add_dif(target):
         
         ret = dif.diffract()
         if ret == 0:
+            if dif.get_nbeams() < 0:    # see _resources.BEAM_LIMIT_MESSAGE
+                raise DPError(BEAM_LIMIT_MESSAGE)
             return 500, ({})
 
         shiftx, shifty = dif.get_shifts()

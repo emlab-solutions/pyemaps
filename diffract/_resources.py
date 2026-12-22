@@ -35,6 +35,14 @@ import sys
 BEAM_MATRIX_BYTES = 8           # bytes per beam pair (COMPLEX)
 PIXEL_BYTES = 4                 # float32 images
 
+# emaps' limit on the beams of a kinematic pattern or a Bloch run (BEAMSMAX). Every failure of
+# emaps' beam search returns 0; emaps after 2.14.0 leaves the beam count, dif.get_nbeams(), at
+# -1 when it failed for this limit, and at 0 for the others (no beams within gmax, ...).
+BEAMS_MAX = 50000
+BEAM_LIMIT_MESSAGE = (f'This crystal and zone have more than {BEAMS_MAX:,} beams, the most emaps '
+                      'can handle. Lower gmax or the excitation error limits in em_controls, and '
+                      'retry')
+
 # How the timing point was solved: emaps' image_timing and image_pilot return EIGENPROBLEM or
 # PROPAGATED; SCATTERING_MATRIX is the stand-in timing point for emaps before 2.8.0
 SCATTERING_MATRIX, EIGENPROBLEM, PROPAGATED = 0, 1, 2
