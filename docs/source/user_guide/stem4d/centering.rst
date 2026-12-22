@@ -78,7 +78,7 @@ by the plane, corrects the descan without them:
 
    centered = scan.shiftPatterns(np.array([263.0, 263.0]) - plane)
 
-On *adftest900.im3*, the 30 x 30 scan of a nanocrystalline film that the samples use, the
+On *adftest900.im3*, the 30 x 30 scan of a nanocrystalline gold film that the samples use, the
 beam stays within about a pixel of its average in most patterns, and the larger offsets follow
 the grain boundaries. Finding the 900 beams takes under half a second; the centered scan, a few
 seconds, mostly to write it. The sample *centering.py* makes this figure: the beam's column and

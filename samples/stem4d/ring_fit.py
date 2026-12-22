@@ -17,7 +17,7 @@ a scan's average pattern, find each ring along 360 rays from the center and fit 
 together: one center, and each ring's radius and its 2-fold (elliptical) and 3-fold terms.
 radial_profile and StackImage.radialProfiles then correct each pixel's radius for them.
 
-This sample uses adftest900.im3, a 30 x 30 scan of a nanocrystalline film, and shows:
+This sample uses adftest900.im3, a 30 x 30 scan of a nanocrystalline gold film, and shows:
 
 1. the average pattern, with the peaks found along each ray and the fitted rings;
 2. each ring's radius against the angle: the 2-fold wave is the ellipticity;

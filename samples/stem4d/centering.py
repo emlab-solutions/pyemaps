@@ -17,7 +17,7 @@ electron microscopy, ring fits or polar transforms, needs the beam in the same p
 pattern. Descan changes smoothly across the scan, so a plane fitted to the beam's position
 follows it, without the jumps that strong diffraction near the beam causes at grain boundaries.
 
-This sample uses adftest900.im3, a 30 x 30 scan of a nanocrystalline film, and shows:
+This sample uses adftest900.im3, a 30 x 30 scan of a nanocrystalline gold film, and shows:
 
 1. the central beam's column and row in each pattern, across the scan;
 2. how far each beam is from the fitted plane, largest at the grain boundaries, where strong
