@@ -21,7 +21,7 @@
   "language": "eng",
   "related_identifiers": [
     {
-      "identifier": "https://github.com/emlab-solutions/pyemaps/tree/v2.17.0",
+      "identifier": "https://github.com/emlab-solutions/pyemaps/tree/v2.18.0",
       "relation": "isSupplementTo",
       "resource_type": "software"
     },

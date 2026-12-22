@@ -1,6 +1,133 @@
 Release Notes
 =============
 
+Version 2.18.0 Stable
+---------------------
+
+12-22-2026
+~~~~~~~~~~
+
+This release corrects powder peak intensities and several calculations in the
+engine, and turns inputs and sizes that ended the Python session into errors
+that say what to change. It requires emaps 2.15.0. Results change for powder
+profiles, for Bloch images with a sample deflection, for absorptive phases from
+:py:meth:`~pyemaps.crystals.Crystal.generateCSF`, and for 4D-STEM indexing and
+maps with the default ``filter_threshold``. Recalculate any saved results for
+those.
+
+Powder diffraction
+~~~~~~~~~~~~~~~~~~
+
+emaps 2.15.0 sums the squared structure factors of all the reflections at each
+peak's d-spacing, so peaks include their multiplicity. Earlier versions counted
+one reflection for every peak, and reflections of one d-spacing that symmetry
+doesn't relate all took the first one's structure factor. Relative peak
+intensities change for every crystal: with the default settings, Silicon's
+{220} peak rises from 64% to 96% of the {111} peak's height, and {311} from 22%
+to 62%.
+
+- Each reflection now gets its own structure factor, so large unit cells with
+  little symmetry take longer: a 100 Å cubic cell in P1 holding 20 atoms takes
+  about 25 s on a laptop, up from 3 s.
+- :py:meth:`~pyemaps.crystals.Crystal.generatePowder` raises the new
+  :py:class:`~pyemaps.errors.PowderError` when the calculation fails, for
+  example when more than 50,000 distinct d-spacings lie within ``smax``, as
+  they can for large unit cells. It used to print a line for each further
+  reflection and return an all-zero profile.
+
+Large unit cells
+~~~~~~~~~~~~~~~~
+
+Kinematic and dynamical diffraction compute at most 50,000 beams.
+:ref:`large_cells` describes the limit and what to lower.
+
+- :py:meth:`~pyemaps.crystals.Crystal.generateDif` and
+  :py:meth:`~pyemaps.crystals.Crystal.generateDP` could end the Python session
+  for a large unit cell, from about 150 Å for a cubic cell with the default
+  controls, and smaller cells searched for up to 40 s before failing. With
+  emaps 2.15.0 they fail within a few seconds.
+- A pattern or Bloch run with more than 50,000 beams fails with an error that
+  says so: "This crystal and zone have more than 50,000 beams, the most emaps
+  can handle. Lower gmax or the excitation error limits in em_controls, and
+  retry". Earlier versions said "failed to generate diffraction patterns" or
+  "Error bloch runtime1".
+- :py:meth:`~pyemaps.crystals.Crystal.beginBloch` and
+  :py:meth:`~pyemaps.crystals.Crystal.generateBloch` take ``sampling`` only as
+  a whole number of at least 1, and raise :py:class:`~pyemaps.errors.BlochError`
+  when it is too large for the beams in the aperture, from 5,056 for Silicon
+  with the defaults. Such a sampling used to crash Python while making the
+  images. The memory estimate for Bloch images now includes the sampling's
+  grid.
+
+Bloch images and structure factors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- A sample deflection, ``defl`` in :py:class:`~pyemaps.emcontrols.EMControl`,
+  moved Bloch images 57 times too little, so a deflection below about 0.2
+  degrees didn't move them at all. With emaps 2.15.0 they move as kinematic
+  patterns do: 0.1 degrees moves Silicon's [001] image 14 pixels at a 200 mm
+  camera length with 25 µm pixels.
+- If emaps couldn't allocate the memory for Bloch images, it didn't notice and
+  wrote to memory it didn't have. The run now stops with a
+  :py:class:`~pyemaps.errors.BlochError`.
+- :py:meth:`~pyemaps.crystals.Crystal.generateCSF` with ``sftype=4`` and
+  ``aptype=1`` (amplitude and phase): a reflection with no absorptive
+  amplitude kept the absorptive phase of the reflection before it. It now gets
+  0 or 180 degrees, as the elastic phase does.
+
+4D-STEM indexing
+~~~~~~~~~~~~~~~~
+
+``filter_threshold`` picks which database patterns
+:py:meth:`~pyemaps.stackimg.StackImage.indexImage`,
+:py:meth:`~pyemaps.stackimg.StackImage.mapOrientation` and
+:py:meth:`~pyemaps.stackimg.StackImage.mapPhases` match.
+
+- 0 now matches every pattern, as documented, and is the default; it was 0.2.
+  Earlier versions took 0 as a radial-correlation cutoff of 0.1. Patterns of
+  the database's own crystal index as before, since all its patterns pass both
+  cutoffs; other patterns may now match a pattern the cutoff left out.
+- A count larger than the database now matches every pattern. It used to fail
+  every pattern with "Error: unknown error occurred".
+- A cutoff below every pattern's correlation read before the start of an
+  internal list in emaps. It no longer does.
+
+Checking inputs
+~~~~~~~~~~~~~~~
+
+Some inputs ended the Python session at once, with no exception, so a Jupyter
+kernel died and a script stopped. pyEMAPS now checks them first and raises an
+error that says what to change:
+
+- A cell length of 0, or an angle of 0 or 180 degrees:
+  :py:class:`~pyemaps.errors.CellValueError`. A negative length, which used to
+  run, raises it too. A flat cell, such as angles of 60, 60 and 120 degrees:
+  :py:class:`~pyemaps.errors.CellDataError`.
+- :py:meth:`~pyemaps.crystals.Crystal.generateMxtal` raises
+  :py:class:`~pyemaps.errors.MxtalError` for a singular ``trMatrix``, or one
+  whose determinant is below 1e-7; a new cell over 1e7 Å³; an x or z direction
+  of (0, 0, 0); and parallel x and z directions, which returned every atom
+  position as NaN. With emaps 2.15.0, a ``trMatrix`` with large, skewed
+  elements, which crashed Python, raises it too: emaps refuses it as too many
+  atoms.
+
+Other fixes
+~~~~~~~~~~~
+
+- :py:meth:`~pyemaps.crystals.Crystal.generateDPDB`: a database file name of
+  253 to 256 characters lost the end of its ``.bin`` extension.
+
+Documentation and citation
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- :ref:`large_cells` in the kinematic diffraction guide gives the 50,000-beam
+  limit, how many beams some cells need, and what to lower.
+- The 4D-STEM test scan, *adftest900.im3*, is of a nanocrystalline gold film,
+  and the guides, samples and notebooks now say so.
+- Each release's Zenodo record now names EMLab Solutions Inc. as its author,
+  links the documentation and the papers that describe pyEMAPS, and leaves out
+  the test data.
+
 Version 2.17.0 Stable
 ---------------------
 
