@@ -81,7 +81,7 @@ image the strength of particular harmonics.
    adf = np.array(adf).reshape(30, 30)
 
 The sample *stem4d/cepstral_stem.py* does this for *adftest900.im3*, a 30 x 30 scan of a
-nanocrystalline film: its mean power cepstrum has rings at the interatomic distances, and
+nanocrystalline gold film: its mean power cepstrum has rings at the interatomic distances, and
 the grain boundaries show in its Cepstral annular dark field image. The 900 patterns of 512 x 512
 take a few seconds for each kind of cepstrum.
 

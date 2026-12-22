@@ -89,7 +89,7 @@ of 512 x 512 patterns.
 The sample
 ----------
 
-The sample *pca_map.py* analyzes adftest900.im3, a 30 x 30 scan of a nanocrystalline film,
+The sample *pca_map.py* analyzes adftest900.im3, a 30 x 30 scan of a nanocrystalline gold film,
 with the counting-noise scaling and the central beam left out. Each of the first three
 components holds the reflections of a grain, the red ones where the grain is and the blue ones
 of the grains it replaces, and its score map outlines the grain; the three maps together, in

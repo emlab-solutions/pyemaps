@@ -17,7 +17,7 @@ in each ring, V(k) = <I^2> / <I>^2 - 1. See M. M. J. Treacy and J. M. Gibson, Ac
 Crystallographica A 52 (1996) 212-220, and P. M. Voyles and D. A. Muller, Ultramicroscopy 93
 (2002) 147-159.
 
-This sample uses adftest900.im3, a 30 x 30 scan of a nanocrystalline film, and shows:
+This sample uses adftest900.im3, a 30 x 30 scan of a nanocrystalline gold film, and shows:
 
 1. the scan's fluctuation spectrum: the variance of each ring, averaged over the scan, with the
    rings' mean intensity;
