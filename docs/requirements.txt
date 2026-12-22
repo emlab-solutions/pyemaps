@@ -1,6 +1,7 @@
 # Docs build, pinned. GitHub Actions (.github/workflows/docs.yml) builds and deploys the
 # site; to build it locally, install these and pyemaps, then from the pyemaps folder:
 #   sphinx-build -E -b html docs/source docs/_build/html
+# Sphinx 9.2 needs Python 3.13 or later.
 sphinx==9.2.0
 docutils==0.23.2
 pydata-sphinx-theme==0.24.0

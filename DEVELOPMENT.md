@@ -125,7 +125,8 @@ The [CIF import specification and implementation plan](docs/CIF_IMPORT_PLAN.md)
 records the proposed validation rules and regression checks for crystal import.
 
 The documentation source is in `docs\source`. The API pages are generated from the docstrings, so
-the build imports pyEMAPS: install your build first. Then:
+the build imports pyEMAPS: install your build first, in Python 3.13 or later (Sphinx needs
+it). Then:
 
 ```
 pip install -r docs\requirements.txt
