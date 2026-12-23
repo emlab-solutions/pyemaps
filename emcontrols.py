@@ -85,8 +85,15 @@ Microscope control defaults
 """
 
 from . import  EMCError
+from .errors import PyemapsWarning
 import math
+import os
+import warnings
 EMC_TOLERANCE = 1.0e-07
+
+# A warning about the controls points at the caller's code: it skips the frames in this file
+# and in the simulation methods (pyemaps.diffract), which can call one another.
+_SKIP_FRAMES = (__file__, os.path.join(os.path.dirname(__file__), 'diffract', ''))
 
 sdefault = ' [**default**]'
 from pyemaps import (
@@ -600,7 +607,9 @@ class EMControl:
     * **aperture**: objective lens aperture
     * **pix_size**: detector pixel size, in µm
     * **det_size**: detector size, in pixels
-    * **xaxis**: the crystal's horizontal axis in reciprocal space
+    * **xaxis**: the crystal's horizontal axis in reciprocal space, perpendicular to the zone
+      axis. The simulation chooses one when it is (0, 0, 0), the default, and in place of one
+      that isn't perpendicular to the zone axis, with a warning.
 
     .. code-block:: python
 
@@ -659,9 +668,27 @@ class EMControl:
         for k, v in kwargs.items():
             if k not in DEF_EMC:
                 print(f'key {k} is not in pyemaps microscope control keys, ignored')
-                continue    
+                continue
             setattr(self, k, v)
-            
+
+    def _record_xaxis(self, used):
+        """
+        Record *used*, the horizontal axis a simulation ran with, as the simulation methods do.
+        The simulation chooses an axis when this one is (0, 0, 0), and in place of one that isn't
+        perpendicular to the zone axis: warn about the second, which replaces an axis the caller
+        gave.
+        """
+        used = tuple(int(v) for v in used)
+        given = self.xaxis
+        if used == given:
+            return
+        if given != DEF_XAXIS:
+            warnings.warn(f"The horizontal axis ({_indices(given)}) isn't perpendicular to the "
+                          f"zone axis [{_indices(self.zone)}], so the simulation used "
+                          f"({_indices(used)}) instead, and recorded it in the controls.",
+                          PyemapsWarning, skip_file_prefixes=_SKIP_FRAMES)
+        self.xaxis = used
+
     @classmethod
     def from_dict(cls, emc_dict):
 

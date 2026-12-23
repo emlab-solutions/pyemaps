@@ -142,7 +142,8 @@ def add_bloch(target):
         :type dbsize: float, optional
         :param em_controls: microscope and simulation controls. Defaults to a camera length of
             200 mm, ``gmax`` 1.0 and excitation error limits (0.3, 1.0). The object is updated with
-            the settings used and kept as the crystal's session controls.
+            the settings used, including the horizontal axis (see
+            :py:class:`~pyemaps.emcontrols.EMControl`), and kept as the crystal's session controls.
         :type em_controls: :py:class:`~pyemaps.emcontrols.EMControl`, optional
         :return: ``(n, points)``: the number of sampling points, and the points as a list of
             ``(i, j)`` tuples.
@@ -271,15 +272,9 @@ def add_bloch(target):
         em_controls.simc(omega = omega, 
                          sampling = sampling
                         )
-        # update x-axis if it was set to (0,0,0)
-        # and new xaxis is calculated by the backend
-
-        if em_controls.xaxis == DEF_XAXIS:
-            xa1 = 0
-            xa2 = 2
-            xa3 = 0
-            xa1, xa2, xa3 = dif.get_xaxis()
-            em_controls(xaxis = (xa1,xa2,xa3))
+        # record the horizontal axis the backend used: the one it chose for (0, 0, 0), or in
+        # place of one that isn't perpendicular to the zone axis (with a warning)
+        em_controls._record_xaxis(dif.get_xaxis())
 
         self.session_controls=em_controls
         return nsampling, sp

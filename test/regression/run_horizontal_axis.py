@@ -1,0 +1,162 @@
+# This file is part of pyEMAPS.
+# Copyright (C) 2021-2026 EMLab Solutions, Inc.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Additional permission under GPLv3 Section 7:
+# See license-exception.txt for the exception permitting
+# combination with the separately licensed backend, emaps.
+
+"""Check that a horizontal axis not perpendicular to the zone axis is recorded and warned about (#354).
+
+The simulation replaces a horizontal axis that isn't perpendicular to the zone axis with one it
+chooses. pyEMAPS 2.18.0 kept the axis given in the controls, without a word, so the panel beside
+a pattern, and a series' captions, showed an axis the pattern didn't use. generateDP (and
+generateDif through it), beginBloch (and generateBloch) and generateStereo now record the axis
+used, and warn that the axis given was replaced.
+
+Each test checks that the recorded axis is the one used: the same result comes out of the
+recorded axis given directly, with no warning. The warning points at the line that called
+pyEMAPS, even through generateDif and generateBloch.
+"""
+import os
+import sys
+import unittest
+import warnings
+
+os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
+
+import numpy as np
+
+from pyemaps import EMC, Crystal, DEF_XAXIS, PyemapsWarning
+
+# (zone axis, a horizontal axis that isn't perpendicular to it)
+CASES = [((1, 1, 1), (0, 2, 0)), ((0, 1, 1), (2, 2, 0)), ((1, 1, 0), (2, 0, 0))]
+HERE = os.path.normcase(os.path.abspath(__file__))
+
+
+def controls(zone, xaxis=DEF_XAXIS):
+    emc = EMC(zone=zone)
+    emc.xaxis = xaxis
+    return emc
+
+
+def dot(u, v):
+    return sum(a * b for a, b in zip(u, v))
+
+
+class HorizontalAxisTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.si = Crystal.from_builtin('Silicon')
+
+    def axis_warnings(self, call, emc):
+        """Run call(emc); return its result and the warnings about the horizontal axis."""
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            result = call(emc)
+        return result, [w for w in caught if 'horizontal axis' in str(w.message)]
+
+    def warned(self, call, zone, xaxis):
+        """Run call on controls with this zone and axis: check that it records an axis
+        perpendicular to the zone and warns once about the replacement, at this file. Return
+        the result and the controls."""
+        emc = controls(zone, xaxis)
+        result, caught = self.axis_warnings(call, emc)
+        used = emc.xaxis
+        self.assertNotEqual(used, xaxis)
+        self.assertEqual(dot(used, zone), 0, 'the axis used must be perpendicular to the zone')
+        self.assertEqual(len(caught), 1, [str(w.message) for w in caught])
+        w = caught[0]
+        self.assertTrue(issubclass(w.category, PyemapsWarning))
+        self.assertIn('({} {} {})'.format(*xaxis), str(w.message))
+        self.assertIn('({} {} {})'.format(*used), str(w.message))
+        self.assertEqual(os.path.normcase(os.path.abspath(w.filename)), HERE,
+                         'the warning must point at the caller')
+        return result, emc
+
+    def quiet(self, call, zone, xaxis=DEF_XAXIS):
+        """Run call on controls with this zone and axis: check that it doesn't warn. Return the
+        result and the controls."""
+        emc = controls(zone, xaxis)
+        result, caught = self.axis_warnings(call, emc)
+        self.assertEqual(caught, [])
+        return result, emc
+
+    def test_generateDP(self):
+        call = lambda e: self.si.generateDP(em_controls=e)[1]
+        for zone, xaxis in CASES:
+            with self.subTest(zone=zone, xaxis=xaxis):
+                dp, emc = self.warned(call, zone, xaxis)
+                dp_used, emc_used = self.quiet(call, zone, emc.xaxis)
+                self.assertEqual(emc_used.xaxis, emc.xaxis)
+                self.assertEqual(dp, dp_used)
+
+    def test_generateDif(self):
+        # generateDif calls generateDP: the warning still points here
+        for zone, xaxis in CASES:
+            with self.subTest(zone=zone, xaxis=xaxis):
+                _, emc = self.warned(lambda e: self.si.generateDif(em_controls=e), zone, xaxis)
+                _, emc_dp = self.warned(lambda e: self.si.generateDP(em_controls=e), zone, xaxis)
+                self.assertEqual(emc.xaxis, emc_dp.xaxis)
+
+    def test_beginBloch(self):
+        def begin(e):
+            n = self.si.beginBloch(em_controls=e)[0]
+            self.si.endBloch()
+            return n
+        for zone, xaxis in CASES:
+            with self.subTest(zone=zone, xaxis=xaxis):
+                n, emc = self.warned(begin, zone, xaxis)
+                n_used, emc_used = self.quiet(begin, zone, emc.xaxis)
+                self.assertEqual((n, emc_used.xaxis), (n_used, emc.xaxis))
+
+    def test_generateBloch(self):
+        # generateBloch calls beginBloch: the warning still points here, and the images are
+        # the ones made with the axis recorded
+        call = lambda e: self.si.generateBloch(em_controls=e, sampling=3, det_size=128,
+                                               device='cpu')
+        zone, xaxis = CASES[0]
+        imgs, emc = self.warned(call, zone, xaxis)
+        imgs_used, _ = self.quiet(call, zone, emc.xaxis)
+        self.assertEqual(len(imgs.blochList), len(imgs_used.blochList))
+        for (_, a), (_, b) in zip(imgs.blochList, imgs_used.blochList):
+            self.assertTrue(np.array_equal(a, b))
+
+    def test_generateStereo(self):
+        call = lambda e: self.si.generateStereo(em_controls=e)
+        for zone, xaxis in CASES:
+            with self.subTest(zone=zone, xaxis=xaxis):
+                stereo, emc = self.warned(call, zone, xaxis)
+                stereo_used, _ = self.quiet(call, zone, emc.xaxis)
+                self.assertEqual(stereo, stereo_used)
+
+    def test_perpendicular_axis_kept(self):
+        zone, xaxis = (1, 1, 1), (2, -2, 0)
+        for name, call in (('generateDP', lambda e: self.si.generateDP(em_controls=e)),
+                           ('generateStereo', lambda e: self.si.generateStereo(em_controls=e))):
+            with self.subTest(name):
+                _, emc = self.quiet(call, zone, xaxis)
+                self.assertEqual(emc.xaxis, xaxis)
+
+    def test_default_axis_recorded_quietly(self):
+        for zone, _ in CASES:
+            with self.subTest(zone=zone):
+                _, emc = self.quiet(lambda e: self.si.generateDP(em_controls=e), zone)
+                self.assertNotEqual(emc.xaxis, DEF_XAXIS)
+                self.assertEqual(dot(emc.xaxis, zone), 0)
+
+    def test_stereo_without_controls_quiet(self):
+        # Without controls there is nothing to record: the default xa, (0, 2, 0), isn't
+        # perpendicular to most zone axes, and the simulation chooses another quietly.
+        for zone, xaxis in CASES:
+            with self.subTest(zone=zone, xaxis=xaxis):
+                with warnings.catch_warnings():
+                    warnings.simplefilter('error', PyemapsWarning)
+                    self.si.generateStereo(zone=zone)
+                    self.si.generateStereo(xa=xaxis, zone=zone)
+
+
+if __name__ == '__main__':
+    # ci_sanity passes -bc all, but these checks require no saved baseline.
+    unittest.main(argv=[__file__] if sys.argv[1:] == ['-bc', 'all'] else None)

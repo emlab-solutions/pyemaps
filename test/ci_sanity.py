@@ -52,6 +52,7 @@ SUITES = [
     ('powder inputs', 'regression/run_powder_inputs.py', r'(?m)^OK$', 1),
     ('cell and mxtal inputs', 'regression/run_cell_mxtal_inputs.py', r'(?m)^OK$', 1),
     ('stereo axis', 'regression/run_stereo_axis.py', r'(?m)^OK$', 1),
+    ('horizontal axis', 'regression/run_horizontal_axis.py', r'(?m)^OK$', 1),
     # OK (skipped=1) with an emaps that doesn't yet say when a run is over the beam limit
     ('size limits', 'regression/run_size_limits.py', r'(?m)^OK( \(skipped=1\))?$', 1),
     ('bloch resources', 'run_bloch_resources.py', r'Bloch resource checks SUCCEEDED', 1),
