@@ -24,7 +24,7 @@ def add_stereo(target):
         the stereodiagram, including the horizontal axis it used.
 
         :param xa: the crystal's horizontal axis in reciprocal space, as three integers. Defaults
-            to (0, 2, 0).
+            to (0, 2, 0). If it isn't perpendicular to the zone axis, the simulation chooses one.
         :type xa: tuple of int, optional
         :param tilt: sample tilt ``(x, y)``, in degrees. Defaults to (0, 0).
         :type tilt: tuple of float, optional
@@ -33,7 +33,8 @@ def add_stereo(target):
         :param em_controls: microscope controls. The stereodiagram uses their zone axis, tilt
             and horizontal axis, and no other control. If the horizontal axis is (0, 0, 0), the
             default, the simulation chooses one and records it in *em_controls*, as
-            :py:meth:`~pyemaps.crystals.Crystal.generateDP` does.
+            :py:meth:`~pyemaps.crystals.Crystal.generateDP` does. It also chooses one, with a
+            warning, in place of an axis that isn't perpendicular to the zone axis.
         :type em_controls: :py:class:`~pyemaps.emcontrols.EMControl`, optional
         :return: the projected poles, one dictionary each:
 
@@ -102,9 +103,10 @@ def add_stereo(target):
         if ret != 1:
             raise StereodiagramError('Stereodiagram generation failed')
 
-        # (0, 0, 0) let the simulation choose the horizontal axis: record the one it used
-        if em_controls is not None and em_controls.xaxis == DEF_XAXIS:
-            em_controls(xaxis=tuple(int(v) for v in dif.get_xaxis()))
+        # record the horizontal axis the simulation used: the one it chose for (0, 0, 0), or in
+        # place of one that isn't perpendicular to the zone axis (with a warning)
+        if em_controls is not None:
+            em_controls._record_xaxis(dif.get_xaxis())
 
         stereo_list = []
         for i in range(ns):
