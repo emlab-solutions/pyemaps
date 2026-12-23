@@ -30,15 +30,14 @@ CONTROLS = ('tilt', 'zone')
 MAX_WORKERS = 4    # number of parallel processes
 
 
-def stereodiagram(name, emc, control):
-    """Return `emc` and the stereodiagram of crystal `name` at the `control` value in `emc`.
+def stereodiagram(name, emc):
+    """Return `emc` and the stereodiagram of crystal `name` for the controls in `emc`.
 
-    This runs in a worker process, so it loads the crystal itself.
+    This runs in a worker process, so it loads the crystal itself. generateStereo records the
+    horizontal axis it used in `emc`, so showStereo shows that axis beside the stereodiagram.
     """
     crystal = Crystal.from_builtin(name)
-    if control == 'tilt':
-        return emc, crystal.generateStereo(tilt=emc.tilt)
-    return emc, crystal.generateStereo(zone=emc.zone)
+    return emc, crystal.generateStereo(em_controls=emc)
 
 
 def generate_stereodiagrams(control='tilt', name='Silicon'):
@@ -55,7 +54,7 @@ def generate_stereodiagrams(control='tilt', name='Silicon'):
 
     stereo_list = []
     with concurrent.futures.ProcessPoolExecutor(max_workers=MAX_WORKERS) as executor:
-        futures = [executor.submit(stereodiagram, name, emc, control) for emc in emc_list]
+        futures = [executor.submit(stereodiagram, name, emc) for emc in emc_list]
 
         for future in concurrent.futures.as_completed(futures):
             try:
