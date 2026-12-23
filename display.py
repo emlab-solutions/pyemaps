@@ -1412,7 +1412,9 @@ def showStereo(slist, name,
     Plot stereodiagrams, one plot per stereodiagram.
 
     :param slist: the stereodiagrams, as a list of ``(emc, stereo)`` pairs: the controls, and
-        the output of :py:meth:`~pyemaps.crystals.Crystal.generateStereo` for them.
+        the output of :py:meth:`~pyemaps.crystals.Crystal.generateStereo` for them, as
+        ``generateStereo(em_controls=emc)``. That call records the horizontal axis it used in
+        *emc*, so the controls shown match the stereodiagram.
     :type slist: list of tuple
     :param name: the crystal name, used in the window title and in saved file names.
     :type name: str

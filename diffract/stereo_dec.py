@@ -12,18 +12,29 @@
 .. Date Created:       May 07, 2022  
 '''
 def add_stereo(target):
-    def generateStereo(self, xa = (0,2,0), 
-                            tilt=(0.0,0.0),
-                            zone = (0, 0, 1)):
+    def generateStereo(self, xa = None,
+                            tilt = None,
+                            zone = None,
+                            em_controls = None):
         """
         Calculate the crystal's stereographic projection (stereodiagram).
 
-        :param xa: the crystal's horizontal axis in reciprocal space, as three integers.
+        Give the orientation either as *em_controls* or as *xa*, *tilt* and *zone*, not both.
+        With *em_controls*, :py:func:`~pyemaps.display.showStereo` can show the controls beside
+        the stereodiagram, including the horizontal axis it used.
+
+        :param xa: the crystal's horizontal axis in reciprocal space, as three integers. Defaults
+            to (0, 2, 0).
         :type xa: tuple of int, optional
-        :param tilt: sample tilt ``(x, y)``.
+        :param tilt: sample tilt ``(x, y)``, in degrees. Defaults to (0, 0).
         :type tilt: tuple of float, optional
-        :param zone: zone axis, as three integers.
+        :param zone: zone axis, as three integers. Defaults to (0, 0, 1).
         :type zone: tuple of int, optional
+        :param em_controls: microscope controls. The stereodiagram uses their zone axis, tilt
+            and horizontal axis, and no other control. If the horizontal axis is (0, 0, 0), the
+            default, the simulation chooses one and records it in *em_controls*, as
+            :py:meth:`~pyemaps.crystals.Crystal.generateDP` does.
+        :type em_controls: :py:class:`~pyemaps.emcontrols.EMControl`, optional
         :return: the projected poles, one dictionary each:
 
             .. code-block:: python
@@ -35,17 +46,37 @@ def add_stereo(target):
                 }
 
         :rtype: list of dict
-        :raise ~pyemaps.errors.StereodiagramError: if the calculation fails.
+        :raise ~pyemaps.errors.StereodiagramError: if the calculation fails, or if *em_controls*
+            is given together with *xa*, *tilt* or *zone*.
+        :raise ~pyemaps.errors.EMCError: if *em_controls* isn't an
+            :py:class:`~pyemaps.emcontrols.EMControl`.
 
-        To display the result, use :py:func:`~pyemaps.display.showStereo`.
+        To display the result, use :py:func:`~pyemaps.display.showStereo`, with the controls:
+
+        .. code-block:: python
+
+            emc = EMC(zone=(1, 1, 1))
+            showStereo([(emc, si.generateStereo(em_controls=emc))], name='Silicon')
         """
         from . import dif, stereo
-        
+
         import numpy as np
         from numpy import asfortranarray as farray
 
-        from ..errors import StereodiagramError 
-        from .. import DEF_XAXIS
+        from ..errors import StereodiagramError
+        from .. import DEF_XAXIS, EMC, EMCError
+
+        if em_controls is not None:
+            if not isinstance(em_controls, EMC):
+                raise EMCError('em_controls must be an EMControl (EMC) object')
+            if xa is not None or tilt is not None or zone is not None:
+                raise StereodiagramError('give the orientation as em_controls or as xa, tilt '
+                                         'and zone, not both')
+            xa, tilt, zone = em_controls.xaxis, em_controls.tilt, em_controls.zone
+        else:
+            xa = (0, 2, 0) if xa is None else xa
+            tilt = (0.0, 0.0) if tilt is None else tilt
+            zone = (0, 0, 1) if zone is None else zone
 
         dif.initcontrols()
         dif.setzone(zone[0], zone[1], zone[2])        
@@ -70,6 +101,10 @@ def add_stereo(target):
 
         if ret != 1:
             raise StereodiagramError('Stereodiagram generation failed')
+
+        # (0, 0, 0) let the simulation choose the horizontal axis: record the one it used
+        if em_controls is not None and em_controls.xaxis == DEF_XAXIS:
+            em_controls(xaxis=tuple(int(v) for v in dif.get_xaxis()))
 
         stereo_list = []
         for i in range(ns):
