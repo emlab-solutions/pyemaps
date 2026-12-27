@@ -85,8 +85,15 @@ Microscope control defaults
 """
 
 from . import  EMCError
+from .errors import PyemapsWarning
 import math
+import os
+import warnings
 EMC_TOLERANCE = 1.0e-07
+
+# A warning about the controls points at the caller's code: it skips the frames in this file
+# and in the simulation methods (pyemaps.diffract), which can call one another.
+_SKIP_FRAMES = (__file__, os.path.join(os.path.dirname(__file__), 'diffract', ''))
 
 sdefault = ' [**default**]'
 from pyemaps import (
@@ -600,7 +607,9 @@ class EMControl:
     * **aperture**: objective lens aperture
     * **pix_size**: detector pixel size, in µm
     * **det_size**: detector size, in pixels
-    * **xaxis**: the crystal's horizontal axis in reciprocal space
+    * **xaxis**: the crystal's horizontal axis in reciprocal space, perpendicular to the zone
+      axis. The simulation chooses one when it is (0, 0, 0), the default, and in place of one
+      that isn't perpendicular to the zone axis, with a warning.
 
     .. code-block:: python
 
@@ -609,6 +618,10 @@ class EMControl:
         si = Crystal.from_builtin('Silicon')
         emc, dp = si.generateDP(em_controls=EMC(zone=(1, 1, 0), cl=1500))
     """
+
+    # True when a simulation chose the horizontal axis, not the caller. Set here too, for controls
+    # pickled by earlier versions.
+    _xaxis_chosen = False
 
     def __init__(self, tilt = DEF_TILT, 
                        zone = DEF_ZONE, 
@@ -659,9 +672,28 @@ class EMControl:
         for k, v in kwargs.items():
             if k not in DEF_EMC:
                 print(f'key {k} is not in pyemaps microscope control keys, ignored')
-                continue    
+                continue
             setattr(self, k, v)
-            
+
+    def _record_xaxis(self, used):
+        """
+        Record *used*, the horizontal axis a simulation ran with, as the simulation methods do.
+        The simulation chooses an axis when this one is (0, 0, 0), and in place of one that isn't
+        perpendicular to the zone axis: warn about the second if the caller gave that axis, but
+        not if an earlier simulation chose it, for controls used again with another zone axis.
+        """
+        used = tuple(int(v) for v in used)
+        given = self.xaxis
+        if used == given:
+            return
+        if given != DEF_XAXIS and not self._xaxis_chosen:
+            warnings.warn(f"The horizontal axis ({_indices(given)}) isn't perpendicular to the "
+                          f"zone axis [{_indices(self.zone)}], so the simulation used "
+                          f"({_indices(used)}) instead, and recorded it in the controls.",
+                          PyemapsWarning, skip_file_prefixes=_SKIP_FRAMES)
+        self.xaxis = used
+        self._xaxis_chosen = True
+
     @classmethod
     def from_dict(cls, emc_dict):
 
@@ -838,6 +870,7 @@ class EMControl:
                 raise EMCError('Invalid crystal horizon axis')
         
         self._xaxis = xv
+       self._xaxis_chosen = False
   
     
     @simc.setter
@@ -922,6 +955,8 @@ class EMControl:
         
         td = []
         for k in data:
+            if k == '_xaxis_chosen':    # not a control
+                continue
             if 'simc' not in k:
                 td.append(data[k])
             else:

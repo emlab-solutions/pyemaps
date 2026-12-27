@@ -158,8 +158,9 @@ def add_dif(target):
         :type em_controls: :py:class:`~pyemaps.emcontrols.EMControl`, optional
         :return: ``(emc, dp)``: the controls used and the diffraction pattern, a
             :py:class:`~pyemaps.kdiffs.diffPattern`. *emc* is the same object as *em_controls*,
-            updated with the mode, the disk size (CBED) and the x-axis the backend calculated if none
-            was set.
+            updated with the mode, the disk size (CBED) and the horizontal axis the backend used:
+            the one it chose if none was set, or in place of one that isn't perpendicular to the
+            zone axis, with a warning.
         :rtype: tuple
         :raise ~pyemaps.errors.EMCError: if *mode* isn't 1 or 2, *dsize* isn't numeric, or a control is missing.
         :raise ~pyemaps.errors.DPError: if the simulation fails, for example when the pattern would
@@ -200,16 +201,9 @@ def add_dif(target):
         if mode == 2:
             em_controls(dsize=dsize)
         
-        # @70323 merge
-        # update x-axis if it was set to (0,0,0)
-        # and new xaxis is calculated by the backend
-
-        if em_controls.xaxis == DEF_XAXIS:
-            xa1 = 0
-            xa2 = 2
-            xa3 = 0
-            xa1, xa2, xa3 = dif.get_xaxis()
-            em_controls(xaxis = (xa1,xa2,xa3))
+        # record the horizontal axis the backend used: the one it chose for (0, 0, 0), or in
+        # place of one that isn't perpendicular to the zone axis (with a warning)
+        em_controls._record_xaxis(dif.get_xaxis())
 
         return em_controls, DP(diffp)
 
