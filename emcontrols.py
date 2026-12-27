@@ -619,6 +619,10 @@ class EMControl:
         emc, dp = si.generateDP(em_controls=EMC(zone=(1, 1, 0), cl=1500))
     """
 
+    # True when a simulation chose the horizontal axis, not the caller. Set here too, for controls
+    # pickled by earlier versions.
+    _xaxis_chosen = False
+
     def __init__(self, tilt = DEF_TILT, 
                        zone = DEF_ZONE, 
                        defl = DEF_DEFL, 
@@ -675,19 +679,20 @@ class EMControl:
         """
         Record *used*, the horizontal axis a simulation ran with, as the simulation methods do.
         The simulation chooses an axis when this one is (0, 0, 0), and in place of one that isn't
-        perpendicular to the zone axis: warn about the second, which replaces an axis the caller
-        gave.
+        perpendicular to the zone axis: warn about the second if the caller gave that axis, but
+        not if an earlier simulation chose it, for controls used again with another zone axis.
         """
         used = tuple(int(v) for v in used)
         given = self.xaxis
         if used == given:
             return
-        if given != DEF_XAXIS:
+        if given != DEF_XAXIS and not self._xaxis_chosen:
             warnings.warn(f"The horizontal axis ({_indices(given)}) isn't perpendicular to the "
                           f"zone axis [{_indices(self.zone)}], so the simulation used "
                           f"({_indices(used)}) instead, and recorded it in the controls.",
                           PyemapsWarning, skip_file_prefixes=_SKIP_FRAMES)
         self.xaxis = used
+        self._xaxis_chosen = True
 
     @classmethod
     def from_dict(cls, emc_dict):
@@ -865,6 +870,7 @@ class EMControl:
                 raise EMCError('Invalid crystal horizon axis')
         
         self._xaxis = xv
+       self._xaxis_chosen = False
   
     
     @simc.setter
@@ -949,6 +955,8 @@ class EMControl:
         
         td = []
         for k in data:
+            if k == '_xaxis_chosen':    # not a control
+                continue
             if 'simc' not in k:
                 td.append(data[k])
             else:

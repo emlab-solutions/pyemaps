@@ -12,8 +12,9 @@
 The simulation replaces a horizontal axis that isn't perpendicular to the zone axis with one it
 chooses. pyEMAPS 2.18.0 kept the axis given in the controls, without a word, so the panel beside
 a pattern, and a series' captions, showed an axis the pattern didn't use. generateDP (and
-generateDif through it), beginBloch (and generateBloch) and generateStereo now record the axis
-used, and warn that the axis given was replaced.
+generateDif through it), beginBloch (and generateBloch), generateStereo and generateDPDB now
+record the axis used, and warn that the axis given was replaced. An axis an earlier simulation
+chose, in controls used again, is replaced quietly: the caller didn't give it.
 
 Each test checks that the recorded axis is the one used: the same result comes out of the
 recorded axis given directly, with no warning. The warning points at the line that called
@@ -23,16 +24,22 @@ import os
 import sys
 import unittest
 import warnings
+from unittest import mock
 
 os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
 
 import numpy as np
 
 from pyemaps import EMC, Crystal, DEF_XAXIS, PyemapsWarning
+from pyemaps.diffract import dif
 
 # (zone axis, a horizontal axis that isn't perpendicular to it)
 CASES = [((1, 1, 1), (0, 2, 0)), ((0, 1, 1), (2, 2, 0)), ((1, 1, 0), (2, 0, 0))]
 HERE = os.path.normcase(os.path.abspath(__file__))
+
+
+class Stop(Exception):
+    pass
 
 
 def controls(zone, xaxis=DEF_XAXIS):
@@ -145,6 +152,61 @@ class HorizontalAxisTest(unittest.TestCase):
                 _, emc = self.quiet(lambda e: self.si.generateDP(em_controls=e), zone)
                 self.assertNotEqual(emc.xaxis, DEF_XAXIS)
                 self.assertEqual(dot(emc.xaxis, zone), 0)
+
+    def test_reused_controls_quiet(self):
+        # The first run records the axis it chose. On another zone axis it isn't perpendicular,
+        # but the caller never gave it: no warning. An axis the caller then sets still warns.
+        for name, call in (('generateDP', lambda e: self.si.generateDP(em_controls=e)),
+                           ('generateStereo', lambda e: self.si.generateStereo(em_controls=e))):
+            with self.subTest(name):
+                _, emc = self.quiet(call, (0, 0, 1))
+                first = emc.xaxis
+                emc.zone = (1, 1, 1)
+                self.assertNotEqual(dot(first, emc.zone), 0)
+                _, caught = self.axis_warnings(call, emc)
+                self.assertEqual(caught, [])
+                self.assertEqual(dot(emc.xaxis, emc.zone), 0)
+                emc.xaxis = first
+                _, caught = self.axis_warnings(call, emc)
+                self.assertEqual(len(caught), 1)
+
+    def dpdb(self, **kw):
+        """A call to generateDPDB that stops short of making the database, which needs a license,
+        when it asks for the file name: the axis is settled by then. It returns the axis the
+        backend used."""
+        def call(emc):
+            with mock.patch.object(Crystal, '_getDPDBFN', side_effect=Stop), \
+                    self.assertRaises(Stop):
+                self.si.generateDPDB(emc=emc, **kw)
+            return tuple(int(v) for v in dif.get_xaxis())
+        return call
+
+    def test_generateDPDB(self):
+        for zone, xaxis in CASES:
+            with self.subTest(zone=zone, xaxis=xaxis):
+                # given in the controls, and as xa
+                used, emc = self.warned(self.dpdb(), zone, xaxis)
+                self.assertEqual(emc.xaxis, used)
+                emc = controls(zone)
+                used, caught = self.axis_warnings(self.dpdb(xa=xaxis), emc)
+                self.assertEqual((len(caught), emc.xaxis), (1, used))
+                # none given
+                used, emc = self.quiet(self.dpdb(), zone)
+                self.assertEqual(emc.xaxis, used)
+                self.assertEqual(dot(used, zone), 0)
+
+    def test_generateDPDB_axis_choice(self):
+        zone, a, b = (1, 1, 1), (0, 2, -2), (2, 0, -2)
+        used, emc = self.quiet(self.dpdb(), zone, a)
+        self.assertEqual((used, emc.xaxis), (a, a), 'the axis set in the controls is used')
+        used, emc = self.quiet(self.dpdb(xa=b), zone, a)
+        self.assertEqual((used, emc.xaxis), (b, b), 'xa comes before the one in the controls')
+        # an axis an earlier simulation chose isn't the caller's: the backend chooses again
+        emc = controls((0, 0, 1))
+        self.si.generateDP(em_controls=emc)
+        emc.zone = zone
+        used, caught = self.axis_warnings(self.dpdb(), emc)
+        self.assertEqual((used, caught), (self.dpdb()(controls(zone)), []))
 
     def test_stereo_without_controls_quiet(self):
         # Without controls there is nothing to record: the default xa, (0, 2, 0), isn't
