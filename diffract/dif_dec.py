@@ -42,7 +42,7 @@ def add_dif(target):
 
     from . import dif
     from .. import EMC, DP
-    from .. import DEF_MODE, DEF_CBED_DSIZE, DEF_XAXIS
+    from .. import DEF_MODE, DEF_XAXIS
     from .. import EMCError,DPListError,CrystalClassError,DPError
     from ._resources import BEAM_LIMIT_MESSAGE
 
@@ -149,10 +149,11 @@ def add_dif(target):
         """
         Simulate a kinematic diffraction pattern.
 
-        :param mode: 1 for normal diffraction or 2 for convergent beam (CBED). Defaults to 1.
+        :param mode: 1 for normal diffraction or 2 for convergent beam (CBED). Defaults to the
+            mode set in *em_controls*, or else 1.
         :type mode: int, optional
-        :param dsize: diffracted beam (disk) size, used only in CBED mode. Defaults to
-            *DEF_CBED_DSIZE* (0.16).
+        :param dsize: diffracted beam (disk) size, used only in CBED mode. Defaults to the one set
+            in *em_controls*, or else *DEF_CBED_DSIZE* (0.16).
         :type dsize: float, optional
         :param em_controls: microscope and simulation controls. Defaults to ``EMC()``.
         :type em_controls: :py:class:`~pyemaps.emcontrols.EMControl`, optional
@@ -183,11 +184,10 @@ def add_dif(target):
         else:
             xa = None
 
-        if not mode:
-            mode = DEF_MODE
-
-        if mode == 2 and dsize is None:
-            dsize = DEF_CBED_DSIZE
+        # the arguments, or else what the caller set in the controls, or else the defaults
+        mode = em_controls._setting('mode', mode or None)
+        if mode == 2:
+            dsize = em_controls._setting('dsize', dsize)
 
         ret, diffp = self._get_diffraction(zone,mode,tx0,ty0,dx0,dy0,cl,vt,dsize,xa,sc)
         
@@ -197,9 +197,9 @@ def add_dif(target):
 
         # update the controls
         
-        em_controls(mode=mode)
+        em_controls._record(mode=mode)
         if mode == 2:
-            em_controls(dsize=dsize)
+            em_controls._record(dsize=dsize)
         
         # record the horizontal axis the backend used: the one it chose for (0, 0, 0), or in
         # place of one that isn't perpendicular to the zone axis (with a warning)
@@ -366,9 +366,11 @@ def add_dif(target):
         .. deprecated::
             Use :py:meth:`~pyemaps.crystals.Crystal.generateDP`, which returns the pattern and its controls directly.
 
-        :param mode: 1 for normal diffraction or 2 for convergent beam (CBED). Defaults to 1.
+        :param mode: 1 for normal diffraction or 2 for convergent beam (CBED). Defaults to the
+            mode set in *em_controls*, or else 1.
         :type mode: int, optional
-        :param dsize: diffracted beam (disk) size, used only in CBED mode.
+        :param dsize: diffracted beam (disk) size, used only in CBED mode. Defaults to the one set
+            in *em_controls*, or else *DEF_CBED_DSIZE* (0.16).
         :type dsize: float, optional
         :param em_controls: microscope and simulation controls.
         :type em_controls: :py:class:`~pyemaps.emcontrols.EMControl`, optional
@@ -377,11 +379,9 @@ def add_dif(target):
         :raise ~pyemaps.errors.CrystalClassError: if the simulation fails.
         """
         from .. import DPList
-        if mode is None:
-            mode = 1
         try:
             emc, cdp = self.generateDP(mode = mode, dsize=dsize, em_controls = em_controls)
-            myDif = DPList(self._name, mode = mode)
+            myDif = DPList(self._name, mode = emc.mode)
             myDif.add(emc, cdp)
 
         except (DPListError, EMCError, DPError) as e:
