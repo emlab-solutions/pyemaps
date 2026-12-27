@@ -29,6 +29,10 @@ it used (*emc*) and the kinematic diffraction pattern (*pattern*), a
 :py:class:`~pyemaps.kdiffs.diffPattern`. Called without arguments, it uses the default controls.
 For all its parameters, see :py:meth:`~pyemaps.crystals.Crystal.generateDP`.
 
+For a CBED pattern, give the mode and disk size to *generateDP*, as in
+``generateDP(mode=2, dsize=0.2)``, or set them in the controls, as in ``emc(mode=2, dsize=0.2)``.
+An argument comes first, then the value set in the controls, then the default.
+
 :py:func:`~pyemaps.display.showDif`, from the :py:mod:`display module <pyemaps.display>`, shows
 the patterns in a :py:class:`DPList <pyemaps.kdiffs.Diffraction>`. Its options show or hide the
 Kikuchi lines (*kShow*), the Miller indices of the diffracted beams (*iShow*) and the non-default

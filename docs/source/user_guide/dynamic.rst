@@ -26,6 +26,24 @@ In this example, the number of sampling points along the disk radius is set to 2
 compared with the default value of 8. For a complete description of the available options
 and parameters, see :py:meth:`~pyemaps.crystals.Crystal.generateBloch`.
 
+The sampling, disk size, aperture, detector and thickness can also be set in the controls, for
+several simulations that share them. An argument comes first, then the value set in the controls,
+then the default:
+
+.. code-block:: python
+
+    from pyemaps import EMC, Crystal
+
+    if __name__ == '__main__':
+        silicon = Crystal.from_builtin('Silicon')
+
+        emc = EMC(zone=(1, 1, 1))
+        emc(dsize=0.2, det_size=256)
+        emc.simc(sampling=20, sth=1000)    # sth: the sample thickness, in Å
+
+        images = silicon.generateBloch(em_controls=emc)
+        finer = silicon.generateBloch(em_controls=emc, sampling=40)
+
 The function returns the simulated images as a :py:class:`BImgList <pyemaps.ddiffs.BlochImgs>`, and
 :py:func:`~pyemaps.display.showBloch`, from the :py:mod:`display module <pyemaps.display>`,
 shows the images.

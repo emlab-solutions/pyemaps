@@ -39,18 +39,12 @@ def add_bloch(target):
         :value: (200, 200, 100)
 
     .. data:: DEF_DSIZE_LIMITS
-        :value: (0.01, 0.5)
+        :value: (0.01, 1.0)
 
     """
     from . import bloch, dif
-    from .. import DEF_APERTURE, \
-                   DEF_THICKNESS, \
-                   DEF_SAMPLING, \
-                   DEF_PIXSIZE, \
-                   DEF_DETSIZE, \
+    from .. import DEF_THICKNESS, \
                    MAX_DEPTH, \
-                   DEF_OMEGA, \
-                   DEF_CBED_DSIZE, \
                    DEF_MODE, \
                    DEF_DSIZE_LIMITS, \
                    DEF_XAXIS
@@ -82,6 +76,10 @@ def add_bloch(target):
     MAX_GRID_VALUES = 2**31 - 1
     SAMPLING_RANGE = 4      # dobloch: the sampling is below 1, or its grid values don't fit
 
+    def _whole(v):
+        # 12.0 as 12: the controls keep a whole number written as a decimal as it is
+        return int(v) if isinstance(v, float) and v.is_integer() else v
+
     def _samplingError(sampling, nout=None):
         beams = f'the {nout:,} beams in the aperture' if nout else 'each beam in the aperture'
         return BlochError(f'sampling {sampling:,} is too large: emaps keeps (2 × sampling + 1)² '
@@ -108,10 +106,10 @@ def add_bloch(target):
 
         return cfn, ffn, l
         
-    def beginBloch(self, aperture = DEF_APERTURE,
-                         omega = DEF_OMEGA,
-                         sampling = DEF_SAMPLING,
-                         dbsize = DEF_CBED_DSIZE,
+    def beginBloch(self, aperture = None,
+                         omega = None,
+                         sampling = None,
+                         dbsize = None,
                          em_controls = None
                     ):
         """
@@ -127,6 +125,10 @@ def add_bloch(target):
         4. :py:meth:`~pyemaps.crystals.Crystal.getCalculatedBeams`: the diffracted beams used in the calculation.
 
         To get images in one call, use :py:meth:`~pyemaps.crystals.Crystal.generateBloch` instead.
+
+        Without *aperture*, *omega*, *sampling* or *dbsize*, the value set in *em_controls*
+        (``aperture`` and ``dsize``, and ``omega`` and ``sampling`` in its ``simc``) is used, or
+        else the default below.
 
         :param aperture: objective aperture. Defaults to *DEF_APERTURE* (1.0).
         :type aperture: float, optional
@@ -154,13 +156,25 @@ def add_bloch(target):
             simulation fails. The memory is checked before the session allocates it, and a
             Python warning says if it needs more than half of what's free.
         """
-        if aperture is None or not isinstance(aperture, (int, float)):
-            raise BlochError('Objective aperture must be valid numberal')
+        if em_controls is None:
+            em_controls = _default_bloch_controls()
 
-        if omega is None or not isinstance(omega, int):
-            raise BlochError('Diagnization cutoff value must be valid numberal')
+        if not isinstance(em_controls, EMC):
+            raise BlochError('Control object must be of EMControl type')
 
-        if dbsize is None or not isinstance(dbsize, (int,float)) or \
+        # the arguments, or else what the caller set in the controls, or else the defaults
+        aperture = em_controls._setting('aperture', aperture)
+        dbsize = em_controls._setting('dsize', dbsize)
+        omega = _whole(em_controls.simc._setting('omega', omega))
+        sampling = em_controls.simc._setting('sampling', sampling)
+
+        if not isinstance(aperture, (int, float)):
+            raise BlochError(f'aperture must be a number, not {aperture!r}')
+
+        if not isinstance(omega, int):
+            raise BlochError(f'omega must be a whole number, not {omega!r}')
+
+        if not isinstance(dbsize, (int,float)) or \
             dbsize < DEF_DSIZE_LIMITS[0] or dbsize > DEF_DSIZE_LIMITS[1]:
             raise BlochError(f'Diffracted beam size must be in range {DEF_DSIZE_LIMITS}')
 
@@ -170,13 +184,6 @@ def add_bloch(target):
         sampling = int(sampling)
         if (2 * sampling + 1) ** 2 > MAX_GRID_VALUES:
             raise _samplingError(sampling)
-
-        if em_controls is None:
-            em_controls = _default_bloch_controls()
-
-        if not isinstance(em_controls, EMC):
-            raise BlochError('Control object must be of EMControl type')
-
 
         dif.initcontrols()
         dif.setmode(CBED_MODE) # alway in CBED mode
@@ -265,13 +272,13 @@ def add_bloch(target):
         sp = [(list(p)[0].item(),list(p)[1].item()) for p in spoints]
 
         # updating controls with input params as optional attributes for easy handling
-        em_controls(mode = 2, 
-                    dsize = dbsize,
-                    aperture = aperture)                      
-        
-        em_controls.simc(omega = omega, 
-                         sampling = sampling
-                        )
+        em_controls._record(mode = 2,
+                            dsize = dbsize,
+                            aperture = aperture)
+
+        em_controls.simc._record(omega = omega,
+                                 sampling = sampling
+                                )
         # record the horizontal axis the backend used: the one it chose for (0, 0, 0), or in
         # place of one that isn't perpendicular to the zone axis (with a warning)
         em_controls._record_xaxis(dif.get_xaxis())
@@ -484,9 +491,9 @@ def add_bloch(target):
        return device, info, note, cpu
 
     def getBlochImages(self,
-                  sample_thickness = DEF_THICKNESS,
-                  pix_size = DEF_PIXSIZE,
-                  det_size = DEF_DETSIZE,
+                  sample_thickness = None,
+                  pix_size = None,
+                  det_size = None,
                   nType = TY_NORMAL,
                   bSave = False,
                   device = 'auto'):
@@ -494,6 +501,10 @@ def add_bloch(target):
        Get the dynamic diffraction images from the session started by :py:meth:`~pyemaps.crystals.Crystal.beginBloch`:
        one image per sample thickness, or, for large-angle CBED, one per thickness and calculated
        beam.
+
+       Without *sample_thickness*, *pix_size* or *det_size*, the value set in the session's
+       controls (``pix_size`` and ``det_size``, and ``sth`` in its ``simc``, one image at that
+       thickness) is used, or else the default below.
 
        :param sample_thickness: ``(start, end, step)``, in Å. Images are made at *start*,
            *start* + *step*, ... below *end*, and at *end*. At most *MAX_DEPTH* (200) thicknesses.
@@ -543,16 +554,24 @@ def add_bloch(target):
        """
        from copy import deepcopy
 
-       if pix_size is None or not isinstance(pix_size, int):
-            raise BlochListError('Pixel size input must be valid integert')
+       # the arguments, or else what the caller set in the controls, or else the defaults
+       session = self.session_controls or EMC()
+       pix_size = session._setting('pix_size', pix_size)
+       det_size = session._setting('det_size', det_size)
+       if sample_thickness is None:
+            sth = _whole(session.simc._setting('sth'))
+            sample_thickness = (sth, sth, DEF_THICKNESS[2])
 
-       if det_size is None or not isinstance(det_size, int):
-            raise BlochListError('Pixel size input must be valid integert')
+       if not isinstance(pix_size, int):
+            raise BlochListError(f'pix_size must be a whole number, not {pix_size!r}')
 
-       if sample_thickness is None or \
-          not all(isinstance(v, int) for v in sample_thickness) or \
+       if not isinstance(det_size, int):
+            raise BlochListError(f'det_size must be a whole number, not {det_size!r}')
+
+       if not all(isinstance(v, int) for v in sample_thickness) or \
           len(sample_thickness) !=3:
-            raise BlochListError('Sample thickness input must be valid tuple of three integers')
+            raise BlochListError(f'The sample thickness must be three whole numbers, '
+                                 f'(start, end, step), not {sample_thickness!r}')
 
        th_start, th_end, th_step = sample_thickness
 
@@ -661,13 +680,13 @@ def add_bloch(target):
        bimgs = BImgList(self.name)
        bimgs._set_device(use, gpu_name, note)
 
-       self.session_controls(pix_size=pix_size, det_size=det_size)
+       self.session_controls._record(pix_size=pix_size, det_size=det_size)
        # each LACBED image is one diffracted beam's, in the order emaps lists them
        beams = self.getCalculatedBeams()[1] if isLACBED else None
        
        for i, th in enumerate(thlist):
           emc = deepcopy(self.session_controls)
-          emc.simc(sth=th)
+          emc.simc._record(sth=th)
           if isLACBED:
                 for j in range(nout):
                     bimgs.add(emc, bimg[:,:,i*nout + j], beam=beams[j])
@@ -821,8 +840,8 @@ def add_bloch(target):
     #     return ev
 
     def getSCMatrix(self,
-                    ib_coords = (0,0), 
-                    sample_thickness = DEF_THICKNESS[0],
+                    ib_coords = (0,0),
+                    sample_thickness = None,
                     rvec = (0.0,0.0,0.0)
                     ):
         """
@@ -832,7 +851,8 @@ def add_bloch(target):
 
         :param ib_coords: the sampling point, as an ``(i, j)`` tuple of integers.
         :type ib_coords: tuple, optional
-        :param sample_thickness: sample thickness, in Å. Defaults to 200.
+        :param sample_thickness: sample thickness, in Å. Defaults to ``sth`` in the simulation
+            controls if it was set there, or else 200.
         :type sample_thickness: int, optional
         :param rvec: the R vector, three numbers between 0.0 and 1.0, that shifts the atom
             positions in the crystal.
@@ -855,8 +875,10 @@ def add_bloch(target):
         if ib_coords is None or len(ib_coords) != 2 or not all(isinstance(v, int) for v in ib_coords):  
             raise BlochError("Invalid incident beam coordinates input, must be tuple of two integers2")   
 
-        if sample_thickness is None or not isinstance(sample_thickness, int):
-            raise BlochError("Sample thickness ")
+        session = self.session_controls or EMC()
+        sample_thickness = _whole(session.simc._setting('sth', sample_thickness))
+        if not isinstance(sample_thickness, int):
+            raise BlochError(f'sample_thickness must be a whole number, not {sample_thickness!r}')
 
         if rvec is None or not all(isinstance(v, (int,float)) for v in rvec) or len(rvec) != 3:
             raise BlochError("Invalid R-vector input, must be tuple of three floats")
@@ -884,13 +906,13 @@ def add_bloch(target):
        dif.diff_delete()
        bloch.free_bloch()
         
-    def generateBloch(self, aperture = DEF_APERTURE,                    
-                            omega = DEF_OMEGA,                          
-                            sampling = DEF_SAMPLING,                    
-                            pix_size = DEF_PIXSIZE,                     
-                            det_size = DEF_DETSIZE,                     
-                            disk_size = DEF_CBED_DSIZE,                 
-                            sample_thickness = DEF_THICKNESS,           
+    def generateBloch(self, aperture = None,
+                            omega = None,
+                            sampling = None,
+                            pix_size = None,
+                            det_size = None,
+                            disk_size = None,
+                            sample_thickness = None,
                             em_controls = None,
                             nType = TY_NORMAL,
                             bSave = False,
@@ -898,6 +920,11 @@ def add_bloch(target):
         """
         Simulate dynamic diffraction (Bloch wave) images in one call. It's the same as calling
         :py:meth:`~pyemaps.crystals.Crystal.beginBloch`, :py:meth:`~pyemaps.crystals.Crystal.getBlochImages` and :py:meth:`~pyemaps.crystals.Crystal.endBloch`.
+
+        Without one of the arguments from *aperture* to *sample_thickness*, the value set in
+        *em_controls* is used, or else the default below. The controls call *disk_size*
+        ``dsize``; ``omega``, ``sampling`` and ``sth``, the sample thickness, are in the
+        simulation controls, ``simc``.
 
         :param aperture: objective aperture. Defaults to *DEF_APERTURE* (1.0).
         :type aperture: float, optional
