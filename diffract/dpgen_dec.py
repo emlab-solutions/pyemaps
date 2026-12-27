@@ -22,7 +22,6 @@ def add_dpgen(target):
         LOW_RES = dpgen.get_lowres()
         HIGH_RES = dpgen.get_highres()
     
-    import numpy as np
     from numpy import asfortranarray as farray
     from .. import DEF_XAXIS, DEF_KV, DEF_ZONE, DEF_CL, \
                    SIMC, EMC
@@ -79,13 +78,14 @@ def add_dpgen(target):
             along its radius, from 100 to 500. Higher resolutions put more patterns in the database.
             Defaults to 100.
         :type res: int, optional
-        :param vertices: three or four zone axes, each ``[h, k, l]``, that enclose the orientation
-            range to cover (see the figure below). Defaults to ``[[0,0,1], [1,1,1], [0,1,1]]``, the
-            standard triangle for a cubic crystal.
+        :param vertices: three or four zone axes, each ``[h, k, l]`` in whole numbers, that enclose
+            the orientation range to cover (see the figure below). Defaults to
+            ``[[0,0,1], [1,1,1], [0,1,1]]``, the standard triangle for a cubic crystal.
         :type vertices: list of list of int, optional
         :return: ``(status, file_name)``: 0 and the database file's path on success, or -1 and
             ``None`` (or the intended path) on failure. A message is printed either way.
         :rtype: tuple
+        :raise ~pyemaps.errors.DPError: if *vertices* aren't whole numbers.
         :raise ~pyemaps.errors.LicenseError: without an active pyEMAPS license (emaps 2.6.0
             and later).
 
@@ -95,9 +95,13 @@ def add_dpgen(target):
         """
         import os
         
+        from ._inputs import whole_numbers
+
         if (res > HIGH_RES) or (res < LOW_RES):
             print(f'Resolution input {res} is out of range: ({LOW_RES}, {HIGH_RES})')
             return -1, None
+
+        vertices = whole_numbers(vertices, (None, 3), 'vertices', DPError)
 
         if emc is None:
             emc = EMC()
@@ -137,8 +141,7 @@ def add_dpgen(target):
         # record the horizontal axis the backend used, as generateDP does
         emc._record_xaxis(dif.get_xaxis())
 
-        vert = np.array(vertices).transpose()    
-        vertices = farray(vert, dtype=int)
+        vertices = farray(vertices.transpose(), dtype=int)
         
         output_fn = self._getDPDBFN()
         

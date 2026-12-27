@@ -149,7 +149,7 @@ def add_mxtal(target):
             ``[0, 0, 0]``.
         :type trShift: list or array, optional
         :param cellbox: the range of cells to fill, as ``[[x0, y0, z0], [x1, y1, z1]]`` in cell
-            units. Defaults to ``[[0, 0, 0], [3, 3, 3]]``.
+            units, whole numbers. Defaults to ``[[0, 0, 0], [3, 3, 3]]``.
         :type cellbox: list or array, optional
         :param xz: two real-space directions, ``[x_direction, z_direction]``, to align with the
             output's x and z axes. Defaults to ``[[1, 0, 0], [0, 0, 1]]``. z follows
@@ -168,8 +168,8 @@ def add_mxtal(target):
         :type bound: float, optional
         :return: the atomic structure.
         :rtype: :py:class:`~pyemaps.xtal.Xtal`
-        :raise ~pyemaps.errors.MxtalError: if *trMatrix* or *xz* isn't valid (see above), or the
-            structure can't be built or retrieved.
+        :raise ~pyemaps.errors.MxtalError: if *trMatrix*, *cellbox* or *xz* isn't valid (see
+            above), or the structure can't be built or retrieved.
         :raise ~pyemaps.errors.CellError: if the crystal's cell isn't valid; see
             :py:meth:`~pyemaps.crystals.Crystal.load`.
 
@@ -179,9 +179,11 @@ def add_mxtal(target):
         from numpy import asfortranarray as farray
         from . import mxtal as MX
         from ..crystals import _cell_volume
+        from ._inputs import whole_numbers
 
         tm = _numbers(trMatrix, (3, 3), 'trMatrix')
         pxz0 = _numbers(xz, (2, 3), 'xz')
+        cellbox = whole_numbers(cellbox, (2, 3), 'cellbox', MxtalError)
 
         dif.initcontrols()
 
