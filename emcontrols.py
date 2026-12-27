@@ -233,14 +233,15 @@ class SIMControl:
         :type gmax: float, optional
         :param bmin: beta perturbation cutoff. Defaults to 0.1.
         :type bmin: float, optional
-        :param intensity: kinematic intensity cutoff level and scale, ``(level, scale)``. Defaults
-            to (0.0, 5).
+        :param intensity: kinematic intensity cutoff level and scale, ``(level, scale)``. The
+            scale is a whole number. Defaults to (0.0, 5).
         :type intensity: tuple of float, optional
         :param gctl: maximum index for the g-list. Defaults to 6.
         :type gctl: int, optional
         :param zctl: maximum zone axis index. Defaults to 5.
         :type zctl: int, optional
-        :raise ~pyemaps.errors.EMCError: if a value is invalid, or a range isn't in ascending order.
+        :raise ~pyemaps.errors.EMCError: if a value is invalid, the intensity scale isn't a whole
+            number, or a range isn't in ascending order.
         """
         setattr(self, 'excitation', excitation)
         setattr(self, 'gmax', gmax)
@@ -363,6 +364,10 @@ class SIMControl:
           not isinstance(intv[1], (int, float)) or \
           intv[0] > intv[1]:
             raise EMCError('Kinematic intensity must be a tuple of two numbers in ascending order')
+
+       # emaps takes the scale as an integer: 5.7 ran as 5, while the controls said 5.7
+       if not float(intv[1]).is_integer():
+            raise EMCError(f'The kinematic intensity scale must be a whole number, not {intv[1]}')
        
        self._intensity = intv
 

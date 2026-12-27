@@ -47,8 +47,8 @@ def add_stereo(target):
                 }
 
         :rtype: list of dict
-        :raise ~pyemaps.errors.StereodiagramError: if the calculation fails, or if *em_controls*
-            is given together with *xa*, *tilt* or *zone*.
+        :raise ~pyemaps.errors.StereodiagramError: if the calculation fails, *xa* or *zone* isn't
+            three whole numbers, or *em_controls* is given together with *xa*, *tilt* or *zone*.
         :raise ~pyemaps.errors.EMCError: if *em_controls* isn't an
             :py:class:`~pyemaps.emcontrols.EMControl`.
 
@@ -66,6 +66,7 @@ def add_stereo(target):
 
         from ..errors import StereodiagramError
         from .. import DEF_XAXIS, EMC, EMCError
+        from ._inputs import whole_numbers
 
         if em_controls is not None:
             if not isinstance(em_controls, EMC):
@@ -78,6 +79,9 @@ def add_stereo(target):
             xa = (0, 2, 0) if xa is None else xa
             tilt = (0.0, 0.0) if tilt is None else tilt
             zone = (0, 0, 1) if zone is None else zone
+            # (the controls check theirs)
+            xa, zone = (tuple(whole_numbers(v, (3,), name, StereodiagramError).tolist())
+                        for v, name in ((xa, 'xa'), (zone, 'zone')))
 
         dif.initcontrols()
         dif.setzone(zone[0], zone[1], zone[2])        
