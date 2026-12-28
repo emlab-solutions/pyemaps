@@ -1981,7 +1981,10 @@ class StackImage():
 
         A pattern with too few peaks, or one that fails to index, has the status
         ``OM_FEW_PEAKS`` or ``OM_FAILED`` in the map. Judge the indexed ones by their
-        reliability index (above 5.0 means the indexing succeeded), as for *indexImage*.
+        reliability index (above 5.0, the best orientation stands out from the others), as for
+        *indexImage*, and by the peaks indexed and the share of the peaks' intensity they hold
+        (``explained``, with emaps 2.16.0 or later): see
+        :py:meth:`OrientationMap.reliable <pyemaps.orientmap.OrientationMap.reliable>`.
 
         The best scaling depends on the data, so try more than one on a few patterns, and check
         the map against patterns you can index by hand. On simulated patterns of Aluminium and
@@ -2061,6 +2064,7 @@ class StackImage():
         npeaks = np.zeros(npat, dtype=np.int32)
         nindexed = np.zeros(npat, dtype=np.int32)
         orientation = np.full((npat, 3, 3), np.nan)
+        explained = np.full(npat, np.nan, dtype=np.float32)
         searched = np.zeros(npat, dtype=bool)
 
         edc = stem4d.cvar.edc
@@ -2086,6 +2090,10 @@ class StackImage():
                 return OM_FAILED
             (_, dp[k], fields['rotation'][k], fields['correlation'][k],
              fields['map_peak'][k], fields['rindex'][k], npeaks[k], nindexed[k]) = r[:8]
+            if hasattr(stem4d, 'getIndexExplained'):        # emaps 2.16.0 and later
+                ret, share = stem4d.getIndexExplained()
+                if ret == 0:
+                    explained[k] = share
             orientation[k] = geometry.orientation(dp[k], fields['rotation'][k])
             return OM_INDEXED
 
@@ -2115,7 +2123,8 @@ class StackImage():
         return OrientationMap(scan_shape, status, dp, fields['rotation'],
                               fields['correlation'], fields['map_peak'], fields['rindex'],
                               npeaks, nindexed, orientation, geometry.basis,
-                              geometry.corners, database=dpdbfn, params=params)
+                              geometry.corners, database=dpdbfn, params=params,
+                              explained=explained)
 
     def mapPhases(self,
                   phases,

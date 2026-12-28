@@ -40,6 +40,10 @@ _STATUS_NAMES = {OM_INDEXED: 'indexed', OM_FEW_PEAKS: 'too few peaks',
 _FIELDS = ('status', 'dp', 'rotation', 'correlation', 'map_peak', 'rindex', 'npeaks',
            'nindexed', 'orientation')
 
+#: The fewest peaks a reliable match indexes, by default. Of the simulated patterns matched on
+#: just 3 peaks, more were wrong than right.
+MIN_INDEXED = 4
+
 
 def direct_basis(gmx):
     '''
@@ -184,13 +188,19 @@ class OrientationMap:
 
     A kinematic diffraction pattern from the zero-order Laue zone looks the same for an
     orientation and for the same orientation rotated 180 degrees about the beam, so an
-    orientation is only known up to that rotation (and the crystal's symmetry). Use the
-    reliability index (``rindex``), the number of peaks indexed and the correlation to judge
-    each pattern; :py:meth:`reliable` selects the patterns that pass.
+    orientation is only known up to that rotation (and the crystal's symmetry).
+
+    :py:meth:`reliable` selects the patterns whose indexing can be trusted, by the reliability
+    index (``rindex``) and the number of peaks indexed (``nindexed``). The reliability index
+    tells how far the best orientation stands out from the second best. It says nothing about
+    how well the best one fits: a wrong orientation can stand out too. ``explained``, the share
+    of the found peaks' intensity that the match indexed, tells how much of the pattern it
+    accounts for, and *reliable* can test it too.
     '''
 
     def __init__(self, scan_shape, status, dp, rotation, correlation, map_peak, rindex,
-                 npeaks, nindexed, orientation, basis, corners, database='', params=None):
+                 npeaks, nindexed, orientation, basis, corners, database='', params=None,
+                 explained=None):
         '''
         :param scan_shape: ``(rows, columns)``.
         :param status: per pattern, one of ``OM_INDEXED``, ``OM_FEW_PEAKS``, ``OM_FAILED``,
@@ -209,6 +219,10 @@ class OrientationMap:
             as rows of [u, v, w].
         :param database: the database file.
         :param params: the indexing parameters used.
+        :param explained: the share, 0 to 1, of the intensity of the peaks found between *rmin*
+            and *rmax* that the match indexed. NaN where it isn't known: where the pattern isn't
+            indexed, and everywhere in a map made with emaps 2.15.0 or earlier. (A
+            :py:class:`~pyemaps.phasemap.PhaseMap`'s *explained* counts peaks instead.)
         '''
         self.scan_shape = tuple(int(n) for n in scan_shape)
         shape = self.scan_shape
@@ -221,6 +235,8 @@ class OrientationMap:
         self.npeaks = np.asarray(npeaks, dtype=np.int32).reshape(shape)
         self.nindexed = np.asarray(nindexed, dtype=np.int32).reshape(shape)
         self.orientation = np.asarray(orientation, dtype=float).reshape(shape + (3, 3))
+        self.explained = (np.full(shape, np.nan, dtype=np.float32) if explained is None
+                          else np.asarray(explained, dtype=np.float32).reshape(shape))
         self.basis = np.asarray(basis, dtype=float).reshape(3, 3)
         self.corners = np.asarray(corners, dtype=float).reshape(-1, 3)
         self.database = str(database)
@@ -233,15 +249,29 @@ class OrientationMap:
                            if np.count_nonzero(self.status == k))
         return (f'OrientationMap: {self.scan_shape[0]} x {self.scan_shape[1]} scan, {n} '
                 f'patterns: {counts}; {np.count_nonzero(self.reliable())} reliable '
-                f'(reliability index >= 5)')
+                f'(reliability index >= 5, at least {MIN_INDEXED} peaks indexed)')
 
-    def reliable(self, min_rindex=5.0, min_indexed=3):
+    def reliable(self, min_rindex=5.0, min_indexed=MIN_INDEXED, min_explained=0.0,
+                 enough_indexed=7):
         '''
-        The patterns indexed with a reliability index of at least *min_rindex* and at least
-        *min_indexed* peaks indexed, as a boolean array of the scan's shape.
+        The patterns whose indexing can be trusted, as a boolean array of the scan's shape.
+
+        :param min_rindex: the lowest reliability index.
+        :param min_indexed: the fewest peaks indexed.
+        :param min_explained: the lowest share of the peaks' intensity explained (``explained``),
+            0 to 1, for a pattern with fewer than *enough_indexed* peaks indexed. The default, 0,
+            leaves this test out. A value such as 0.7 drops more wrong orientations, and suits
+            scans of large, separate grains. Where grains overlap it drops right ones too, since
+            part of such a pattern's intensity belongs to another grain. A pattern whose share
+            isn't known passes it.
+        :param enough_indexed: the number of peaks indexed from which *min_explained* doesn't
+            apply: a wrong orientation seldom indexes that many. A large number, such as 1000,
+            applies it to every pattern.
         '''
+        enough = ((self.nindexed >= enough_indexed) | np.isnan(self.explained)
+                  | (self.explained >= min_explained))
         return ((self.status == OM_INDEXED) & (self.rindex >= min_rindex)
-                & (self.nindexed >= min_indexed))
+                & (self.nindexed >= min_indexed) & enough)
 
     def beam_directions(self):
         '''
@@ -269,7 +299,7 @@ class OrientationMap:
         '''
         return euler_from_matrix(self.orientation)
 
-    def ipf_colors(self, min_rindex=5.0, background=(0.0, 0.0, 0.0)):
+    def ipf_colors(self, min_rindex=5.0, background=(0.0, 0.0, 0.0), min_explained=0.0):
         '''
         Inverse pole figure colours of the beam direction, shape (rows, columns, 3), values
         0 to 1. The corners of the database's orientation region are red, green and blue (and
@@ -284,7 +314,7 @@ class OrientationMap:
         peak = rgb.max(axis=-1, keepdims=True)
         peak[peak == 0] = 1.0
         rgb = rgb / peak
-        ok = self.reliable(min_rindex)
+        ok = self.reliable(min_rindex, min_explained=min_explained)
         rgb[~ok] = background
         return rgb
 
@@ -354,18 +384,21 @@ class OrientationMap:
         t = 1.0 + dirs @ m
         return np.stack([(dirs @ e1) / t, (dirs @ e2) / t], -1)
 
-    def show(self, kind='ipf', min_rindex=5.0, title=None, show=True):
+    def show(self, kind='ipf', min_rindex=5.0, title=None, show=True, min_explained=0.0):
         '''
         Plot the map.
 
         :param kind: ``'ipf'`` for the inverse pole figure colours of the beam direction, with
-            their colour key; or one of ``'rindex'``, ``'correlation'``, ``'nindexed'``,
-            ``'npeaks'`` and ``'status'`` for that value at each pattern.
+            their colour key; or one of ``'rindex'``, ``'explained'``, ``'correlation'``,
+            ``'nindexed'``, ``'npeaks'`` and ``'status'`` for that value at each pattern.
         :param min_rindex: for ``'ipf'``, the reliability index below which a pattern is
             black.
         :param title: the figure title.
         :param show: call ``matplotlib.pyplot.show``; with False, the figure is returned for
             you to save or change.
+        :param min_explained: for ``'ipf'``, the share of the peaks' intensity explained below
+            which a pattern with few peaks indexed is black. The default, 0, leaves this test
+            out; see :py:meth:`reliable`.
         :return: the matplotlib figure.
         '''
         import matplotlib.pyplot as plt
@@ -373,7 +406,8 @@ class OrientationMap:
         if kind == 'ipf':
             fig, (ax, kax) = plt.subplots(1, 2, figsize=(10, 4.8),
                                           gridspec_kw={'width_ratios': [3, 1.4]})
-            ax.imshow(self.ipf_colors(min_rindex), interpolation='nearest')
+            ax.imshow(self.ipf_colors(min_rindex, min_explained=min_explained),
+                      interpolation='nearest')
             ax.set_title(title or 'Orientation map (beam direction)')
             xy, rgb, labels = self.color_key()
             kax.scatter(xy[:, 0], xy[:, 1], c=rgb, s=6, marker='s', linewidths=0)
@@ -384,8 +418,9 @@ class OrientationMap:
             kax.axis('off')
             kax.set_title('Colour key', pad=14)     # above the corner labels
         else:
-            values = {'rindex': self.rindex, 'correlation': self.correlation,
-                      'nindexed': self.nindexed, 'npeaks': self.npeaks, 'status': self.status}
+            values = {'rindex': self.rindex, 'explained': self.explained,
+                      'correlation': self.correlation, 'nindexed': self.nindexed,
+                      'npeaks': self.npeaks, 'status': self.status}
             if kind not in values:
                 raise ValueError(f"kind must be 'ipf' or one of {sorted(values)}, not {kind!r}")
             fig, ax = plt.subplots(figsize=(6, 5))
@@ -407,7 +442,7 @@ class OrientationMap:
         np.savez_compressed(path, scan_shape=np.array(self.scan_shape),
                             basis=self.basis, corners=self.corners,
                             database=np.array(self.database),
-                            params=np.array(repr(self.params)),
+                            params=np.array(repr(self.params)), explained=self.explained,
                             **{f: getattr(self, f) for f in _FIELDS})
 
     @classmethod
@@ -417,8 +452,10 @@ class OrientationMap:
         with np.load(path, allow_pickle=False) as z:
             kw = {f: z[f] for f in _FIELDS}
             params = ast.literal_eval(str(z['params']))
+            # a map saved before pyEMAPS 2.19.0 doesn't have it
+            explained = z['explained'] if 'explained' in z.files else None
             return cls(tuple(z['scan_shape']), basis=z['basis'], corners=z['corners'],
-                       database=str(z['database']), params=params, **kw)
+                       database=str(z['database']), params=params, explained=explained, **kw)
 
 
 class _DatabaseGeometry:

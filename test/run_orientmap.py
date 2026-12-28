@@ -154,6 +154,34 @@ def c_ipf_background():
     return 'low reliability, too few indexed and unindexed patterns get the background'
 
 
+def c_explained():
+    from pyemaps.orientmap import MIN_INDEXED
+    nan = np.nan
+    ups = [with_beam([0, 0, 1])] * 5
+    m = make_map(ups, explained=[0.95, 0.71, 0.69, nan, 0.95],
+                 rindex=[20.0, 20.0, 20.0, 20.0, 2.0], nindexed=np.full(5, 6))
+    # off by default
+    assert m.reliable().tolist() == [[True, True, True, True, False]], m.reliable()
+    assert m.reliable(min_explained=0.7).tolist() == [[True, True, False, True, False]]
+    assert m.reliable(min_explained=0.9).tolist() == [[True, False, False, True, False]]
+    black = (m.ipf_colors() == 0).all(axis=-1)[0]
+    assert black.tolist() == [False, False, False, False, True], black
+    black = (m.ipf_colors(min_explained=0.7) == 0).all(axis=-1)[0]
+    assert black.tolist() == [False, False, True, False, True], black
+    assert '4 reliable' in repr(m), repr(m)
+    # enough peaks indexed count by themselves, and too few never do
+    m = make_map(ups[:4], explained=[0.3, 0.3, 1.0, 1.0],
+                 nindexed=[7, 6, MIN_INDEXED, MIN_INDEXED - 1])
+    assert m.reliable().tolist() == [[True, True, True, False]], m.reliable()
+    assert m.reliable(min_explained=0.7).tolist() == [[True, False, True, False]]
+    assert m.reliable(min_explained=0.7, enough_indexed=1000).tolist() == \
+        [[False, False, True, False]]
+    # a map without the value (an emaps or a saved map from before it) passes the test
+    old = make_map(ups)
+    assert np.isnan(old.explained).all() and old.reliable(min_explained=0.7).all()
+    return f'at least {MIN_INDEXED} peaks; the share is tested only when asked; unknown passes'
+
+
 def c_region4():
     from pyemaps.orientmap import _region_weights
     c = np.array([[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1.0]])
@@ -196,24 +224,50 @@ def c_hexagonal():
 def c_save_load():
     from pyemaps.orientmap import OrientationMap
     m = make_map([random_rotation() for _ in range(6)], database='x.bin',
-                 params={'cc': 29.0, 'img_center': (99.9, 99.9)})
+                 params={'cc': 29.0, 'img_center': (99.9, 99.9)},
+                 explained=[0.1, 0.5, 0.7, 0.9, 1.0, np.nan])
     with tempfile.TemporaryDirectory() as tmp:
         fn = os.path.join(tmp, 'map.npz')
         m.save(fn)
         m2 = OrientationMap.load(fn)
+        # a map saved before 'explained' existed
+        with np.load(fn) as z:
+            np.savez(fn, **{k: z[k] for k in z.files if k != 'explained'})
+        old = OrientationMap.load(fn)
+    assert np.array_equal(m.explained, m2.explained, equal_nan=True), 'explained'
+    assert np.isnan(old.explained).all() and np.array_equal(old.dp, m.dp), 'an older file'
     for f in ('status', 'dp', 'rotation', 'correlation', 'map_peak', 'rindex', 'npeaks',
               'nindexed', 'orientation', 'basis', 'corners'):
         assert np.array_equal(getattr(m, f), getattr(m2, f)), f
     assert m2.params == m.params and m2.database == 'x.bin' and m2.scan_shape == (1, 6)
-    return 'every field round trips'
+    return "every field round trips; a file without 'explained' loads"
+
+
+def c_phasemap_save_load():
+    from pyemaps.phasemap import PhaseMap
+    maps = [make_map([random_rotation() for _ in range(3)], explained=e)
+            for e in ([0.2, 0.7, np.nan], [0.9, 0.3, 0.6])]
+    one, two = np.zeros((1, 3)), np.zeros((1, 3, 2))
+    pm = PhaseMap(['a', 'b'], maps, one.astype(int), one.astype(bool), one, one, two, two, two)
+    with tempfile.TemporaryDirectory() as tmp:
+        fn = os.path.join(tmp, 'phases.npz')
+        pm.save(fn)
+        pm2 = PhaseMap.load(fn)
+        with np.load(fn) as z:
+            np.savez(fn, **{k: z[k] for k in z.files if not k.endswith('_explained')})
+        old = PhaseMap.load(fn)
+    for m, m2, m0 in zip(pm.maps, pm2.maps, old.maps):
+        assert np.array_equal(m.explained, m2.explained, equal_nan=True), 'explained'
+        assert np.isnan(m0.explained).all(), 'an older file'
+    return "each phase's orientation map keeps 'explained'"
 
 
 def c_show():
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    m = make_map([random_rotation() for _ in range(4)])
-    for kind in ('ipf', 'rindex', 'correlation', 'nindexed', 'npeaks', 'status'):
+    m = make_map([random_rotation() for _ in range(4)], explained=[0.2, 0.8, 1.0, np.nan])
+    for kind in ('ipf', 'rindex', 'explained', 'correlation', 'nindexed', 'npeaks', 'status'):
         fig = m.show(kind, show=False)
         plt.close(fig)
     try:
@@ -234,10 +288,12 @@ def main():
                      ('Bunge Euler angles', c_euler),
                      ('IPF colours at the corners', c_ipf_corners),
                      ('unreliable patterns', c_ipf_background),
+                     ("share of the peaks' intensity explained", c_explained),
                      ('four-corner regions', c_region4),
                      ('beam direction indices', c_beam_indices),
                      ('a hexagonal crystal: corners in reciprocal components', c_hexagonal),
                      ('save and load', c_save_load),
+                     ('save and load a phase map', c_phasemap_save_load),
                      ('plots', c_show)):
         check(name, fn)
     for name, ok, msg in RESULTS:

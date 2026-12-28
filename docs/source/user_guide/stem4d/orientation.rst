@@ -40,6 +40,7 @@ an :py:class:`~pyemaps.orientmap.OrientationMap`. It takes the same parameters a
    print(omap)              # how many patterns were indexed, and how many reliably
    omap.show()              # the orientation map, coloured by beam direction, with its key
    omap.show('rindex')      # the reliability index at each scan point
+   omap.show('explained')   # how much of each pattern its orientation explains, 0 to 1
    omap.save('scan_map.npz')
 
 Indexing uses all the computer's cores. On a 6-core laptop it takes about 0.03 seconds per
@@ -76,6 +77,8 @@ The map holds, for each pattern:
 - *dp* and *rotation*: the best matching database pattern and its in-plane rotation, as
   *indexImage* reports them; *correlation*, *rindex* (the reliability index), *npeaks* and
   *nindexed*.
+- *explained*: the share, 0 to 1, of the intensity of the diffraction peaks found that the
+  orientation accounts for. It needs emaps 2.16.0 or later.
 - *orientation*: the orientation matrix U, which turns a vector's components in the crystal
   frame into its components in the image frame: x along the image columns, y down the rows and
   z into the image, along the beam. The crystal frame has x along a, and y in the plane of a and
@@ -87,7 +90,15 @@ The map holds, for each pattern:
 direction within the database's orientation region: for a cubic crystal, [001] is red, [011]
 green and [111] blue. Patterns that aren't
 :py:meth:`~pyemaps.orientmap.OrientationMap.reliable`, with a reliability index below 5 or
-fewer than 3 peaks indexed, are black.
+fewer than 4 peaks indexed, are black.
+
+The reliability index tells how far the best orientation stands out from the second best, not how
+well it fits, so a wrong orientation can pass. ``omap.show('explained')`` shows how much of each
+pattern its orientation explains: a low value means bright spots it doesn't account for. For a
+scan of large, separate grains, ``omap.show(min_explained=0.7)`` also blackens the patterns with
+fewer than 7 peaks indexed whose orientation explains less than 70% of the intensity. Where grains
+overlap, that drops right orientations too: part of the pattern's intensity belongs to another
+grain, so no single orientation explains all of it.
 
 A diffraction pattern from the zero-order Laue zone looks the same for an orientation and for
 the same orientation turned 180 degrees about the beam, so the map can't tell those two apart.

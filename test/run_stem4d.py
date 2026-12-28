@@ -37,6 +37,9 @@ What it checks:
   lattice, not the database), al.img and a blank pattern. The synthetic ones must come back
   within 1 degree of their orientation, al.img with the same result as indexImage (the
   baseline), the blank one unindexed, and nothing printed for each pattern.
+- explained: the share of the found peaks' intensity a match indexes agrees with the engine's own
+  peak list, on al.img and on two overlapping grains, and indexing the same peaks again leaves no
+  marks from the first match. emaps 2.15.0 and earlier don't have it, so the check is skipped there.
 - phase map: StackImage.mapPhases on a 3 x 3 scan of synthetic Aluminium and Copper
   patterns (both FCC, 4.05 and 3.61 A) and a blank one, against both phases' databases: at
   least 3 in 4 of the Al and Cu patterns decided, every decided one right, the blank one without
@@ -2379,6 +2382,7 @@ def run_indexing():
     results += check_firstpass(dbfn)
     results += check_rmaxreach(dbfn)
     results += check_filter(dbfn)
+    results += check_explained(dbfn)
     try:
         os.remove(dbfn)
     except OSError:
@@ -2641,6 +2645,103 @@ def case_filter(dbfn):
     print(f'RESULT FAIL {bad}' if bad else
           f'RESULT PASS 0 matches all {ndp} patterns, as counts of {ndp} and {2 * ndp} do; '
           f'a cutoff of 0.1 differs for {len(old)} of {len(pats) - nal} wrong-lattice patterns')
+
+
+def case_explained(dbfn):
+    '''
+    getIndexExplained, the share of the peaks' intensity a match indexes, against the same share
+    worked out from the engine's peak list: on al.img, a sound match that indexes under half of
+    the peaks found but most of their intensity, and on two overlapping grains. Then the same
+    peaks indexed again at a wrong camera constant: no peak may stay marked from the first match.
+    '''
+    import numpy as np
+    from io import StringIO
+    from contextlib import redirect_stdout
+    from importlib.metadata import version
+    from pyemaps import StackImage, E_NPY
+    from pyemaps.orientmap import direct_basis, reciprocal_basis
+    from pyemaps.stackimg import stem4d, ediom, _index_peaks, _outer_radius, _search_peaks
+
+    headless_plots()
+    if not hasattr(stem4d, 'getIndexExplained'):
+        print(f'RESULT SKIP emaps {version("emaps")} has no getIndexExplained')
+        return
+    StackImage.loadDPDB(dbfn)
+    _, gmx = stem4d.getDPDBMetric(9)
+    A = direct_basis(gmx)
+    B = reciprocal_basis(A)
+    al = StackImage(str(ALIMG))
+    al.loadImage()
+    pats = {'al.img': np.array(al.data, dtype=np.float32).reshape(200, 200),
+            'two grains': (synth_pattern(zone_orientation((1, 1, 2), 141.0, A), B)
+                           + 0.7 * synth_pattern(zone_orientation((1, 1, 1), 17.0, A), B))}
+    p, sigma = INDEX_PARAMS, INDEX_PARAMS['sigma']
+    rmin, rmax = p['rmin'], _outer_radius(p['img_center'], (200, 200), None)
+    soption = p['scaling_option'][0] * 10 + p['scaling_option'][1]
+    edc = stem4d.cvar.edc
+
+    def index(cc):
+        '''Index the peaks found; return the marked peaks, the result and both shares.'''
+        edc.cc = cc
+        ret = _index_peaks(rmin, soption, p['filter_threshold'], None)
+        r = stem4d.getIndexResult()
+        code, share = stem4d.getIndexExplained()
+        if ret != 0 or r[0] != 0 or code != 0:
+            raise RuntimeError(f'indexing at cc {cc} failed: {ret}, {r[0]}, {code}')
+        peaks = ediom.getXKDif(ediom.getExpImagePeaks() + 1)[1]
+        c0, r0 = peaks[0][:2]
+        # a peak's drawn radius is sigma times the log of its intensity, and at least 0.3 sigma
+        x = np.array([(np.hypot(k[0] - c0, k[1] - r0), 10 ** (k[2] / sigma), k[-1] == 2)
+                      for k in peaks[1:]])
+        x[x[:, 1] < 2.01, 1] = 1.0          # drawn at the smallest radius: anything up to 2
+        used = (x[:, 0] >= rmin) & (x[:, 0] <= rmax)
+        marked = x[:, 2] == 1
+        # the unknown faint intensities add at most this to the share's error
+        slack = np.sum(x[used, 1] == 1.0) / x[used, 1].sum()
+        return marked.sum(), r, share, x[used & marked, 1].sum() / x[used, 1].sum(), slack
+
+    bad, said = [], []
+    for name, pat in pats.items():
+        si = StackImage(None, nformat=E_NPY)
+        si.data = pat
+        with redirect_stdout(StringIO()):
+            si.loadImage()
+            # after the image: the StackImage it replaces frees the database when it goes
+            StackImage.loadDPDB(dbfn)
+        stem4d.setVerbose(0)
+        edc.cc, edc.sigma = p['cc'], sigma
+        edc.set_center(*p['img_center'])
+        stem4d.prepareSearch(*p['img_center'], rmin)
+        n = _search_peaks(p['search_box'], p['peak_threshold'], 0)
+        marked, r, share, expect, slack = index(p['cc'])
+        said.append(f'{name} {share:.2f} with {r[7]} of {n} peaks')
+        if abs(share - expect) > slack + 0.002 or not 0.0 < share < 1.0:
+            bad.append(f'{name}: share {share:.4f}, {expect:.4f} from the peak list')
+        if name == 'al.img' and not (share > 0.9 and r[7] < n / 2):
+            bad.append(f'al.img: {r[7]} of {n} peaks hold {share:.2f} of the intensity')
+        if marked != r[7]:
+            bad.append(f'{name}: {marked} peaks marked, {r[7]} indexed')
+        marked2, r2, share2, expect2, slack = index(1.31 * p['cc'])
+        if marked2 != r2[7] or abs(share2 - expect2) > slack + 0.002:
+            bad.append(f'{name} indexed again: {marked2} peaks marked, {r2[7]} indexed; share '
+                       f'{share2:.4f}, {expect2:.4f} from the peak list')
+        if share2 >= share:
+            bad.append(f'{name}: a wrong camera constant explains {share2:.2f}, the right one '
+                       f'{share:.2f}')
+    stem4d.setVerbose(1)
+    print(f'RESULT FAIL {bad}' if bad else f'RESULT PASS {"; ".join(said)}; indexed again, no '
+                                           f'peak keeps an old mark')
+
+
+def check_explained(dbfn):
+    code, out, err = run_child('explained', dbfn)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    if line is not None and line.startswith('RESULT SKIP'):
+        print(f'  explained share: skipped, {line[12:]}')
+        return []
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    return [("share of the peaks' intensity explained", ok,
+             line[7:] if line else child_failure(code, err))]
 
 
 def check_filter(dbfn):
@@ -3250,6 +3351,8 @@ if __name__ == '__main__':
             case_rmaxreach(*rest)
         elif kind == 'filter':
             case_filter(*rest)
+        elif kind == 'explained':
+            case_explained(*rest)
         elif kind == 'scananalysis':
             case_scananalysis(*rest)
         elif kind == 'scanlicense':
