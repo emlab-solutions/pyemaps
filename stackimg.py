@@ -81,6 +81,14 @@ SCAN_MEMORY_SHARE = 0.25
 # _SCAN_PART_VALUES values, 256 MB of floats.
 _MAX_CALL_VALUES = 2 ** 31 - 1
 _SCAN_PART_VALUES = 2 ** 26
+# The patterns cepstralImage has emaps do in one call on the CPU and on the GPU, which takes a
+# moment to start each: Ctrl-C can stop it between calls. With device 'auto', the time the first
+# _CEPSTRA_TIMED patterns take on the CPU decides: the GPU makes the image if the rest would take
+# more than _GPU_SECONDS on the CPU.
+_CEPSTRA_PER_CALL = 4096
+_CEPSTRA_PER_GPU_CALL = 65536
+_CEPSTRA_TIMED = 128
+_GPU_SECONDS = 2.0
 
 
 def _available_memory():
@@ -2708,11 +2716,31 @@ class StackImage():
         :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
             without a valid license.
         """
+        code = self._cepstrum_kind(kind)
+        _need_routine('stackCepstrum', 'cepstrum')
+        npat, _, shape = self._scan_for('cepstrum')
+        size, fft_size, blur, floor = self._cepstrum_sizes(kind, size, fft_size, blur, floor, shape)
+        if pattern is not None and not 0 <= int(pattern) < npat:
+            raise ValueError(f'pattern must be 0 to {npat - 1}, not {pattern}')
+        ref = self._cepstrum_reference(kind, reference, shape)
+        page = -1 if pattern is None else int(pattern)
+        count = npat if pattern is None else 1
+        out = _all_pages(lambda pg, olen: stem4d.stackCepstrum(code, ref, fft_size, size, blur,
+                                                               floor, pg, olen),
+                         page, count, size * size, 'The cepstrum').reshape(count, size, size)
+        return out if pattern is None else out[0]
+
+    @staticmethod
+    def _cepstrum_kind(kind):
+        """emaps' number for a kind of cepstrum."""
         kinds = {'power': 0, 'differential': 1, 'patterson': 2}
         if kind not in kinds:
             raise ValueError(f"kind must be 'power', 'differential' or 'patterson', not {kind!r}")
-        _need_routine('stackCepstrum', 'cepstrum')
-        npat, _, shape = self._scan_for('cepstrum')
+        return kinds[kind]
+
+    @staticmethod
+    def _cepstrum_sizes(kind, size, fft_size, blur, floor, shape):
+        """A cepstrum's (size, fft_size, blur, floor), checked, for patterns of *shape*."""
         size, fft_size = int(size), int(fft_size)
         if size < 2 or size % 2 or size > fft_size:
             raise ValueError(f'size must be even, from 2 to fft_size ({fft_size}), not {size}')
@@ -2725,22 +2753,161 @@ class StackImage():
             raise ValueError(f'blur must be 0 or more, not {blur}')
         if kind != 'patterson' and not (np.isfinite(floor) and floor > 0):
             raise ValueError(f'floor must be more than 0, not {floor}')
-        if pattern is not None and not 0 <= int(pattern) < npat:
-            raise ValueError(f'pattern must be 0 to {npat - 1}, not {pattern}')
-        if kind == 'differential':
-            if reference is None:
-                reference = self.averagePattern()
-            ref = _pattern_like(reference, shape, 'The reference')
-        else:
-            ref = np.zeros(1, dtype=np.float32)
-        page = -1 if pattern is None else int(pattern)
-        count = npat if pattern is None else 1
-        out = _all_pages(lambda pg, olen: stem4d.stackCepstrum(kinds[kind], ref, fft_size, size,
-                                                               float(blur), float(floor), pg,
-                                                               olen),
-                         page, count, size * size, 'The cepstrum').reshape(count, size, size)
-        return out if pattern is None else out[0]
+        return size, fft_size, float(blur), float(floor)
 
+    def _cepstrum_reference(self, kind, reference, shape):
+        """The differential cepstrum's reference pattern, by default the scan's average, as emaps
+        takes it; the other kinds have none."""
+        if kind != 'differential':
+            return np.zeros(1, dtype=np.float32)
+        return _pattern_like(self.averagePattern() if reference is None else reference, shape,
+                             'The reference')
+
+    @staticmethod
+    def _cepstral_detectors(rads, center, mask, size):
+        """The detectors of cepstralImage as weights, (detectors, size, size) in float32, and
+        whether there is only one."""
+        if (rads is None) == (mask is None):
+            raise ValueError('Give either rads, for ring detectors, or mask')
+        if mask is not None:
+            if center is not None:
+                raise ValueError('center is for the ring detectors of rads, not for a mask')
+            det = np.asarray(mask)
+            if det.ndim not in (2, 3) or det.shape[-2:] != (size, size) or len(det) < 1:
+                raise ValueError(f'mask must be {size} x {size} like the cepstra, or several '
+                                 f'such masks, not {"x".join(str(n) for n in det.shape)}')
+            det = det.astype(np.float32)
+            if not np.all(np.isfinite(det)):
+                raise ValueError('mask must be finite')
+            return det.reshape(-1, size, size), det.ndim == 2
+        try:
+            r = np.asarray(rads, dtype=np.float64)
+        except (TypeError, ValueError):
+            r = np.empty(0)
+        if r.shape[-1:] != (2,) or r.ndim > 2 or r.size < 2:
+            raise ValueError(f'rads must be a pair of radii in pixels, inner and outer, or a list '
+                             f'of pairs, not {rads!r}')
+        ccol, crow = (size / 2, size / 2) if center is None else _polar_center(center)
+        edge = min(ccol, crow, size - 1 - ccol, size - 1 - crow)
+        # distances and radii in single precision, as generateBDF compares them
+        y, x = np.ogrid[:size, :size]
+        dist = np.sqrt((y - crow) ** 2 + (x - ccol) ** 2).astype(np.float32)
+        det = np.empty((r.size // 2, size, size), dtype=np.float32)
+        for d, (inner, outer) in zip(det, r.reshape(-1, 2)):
+            if not 0 <= inner < outer:
+                raise ValueError(f'A ring needs 0 <= inner < outer, not {inner:g} and {outer:g}')
+            if not outer <= edge:
+                raise ValueError(f'The ring of outer radius {outer:g} about ({ccol:g}, {crow:g}) '
+                                 f'must lie inside the {size} x {size} cepstra: use a larger '
+                                 f'size, or a radius of {max(edge, 0):g} or less')
+            d[...] = (dist >= np.float32(inner)) & (dist <= np.float32(outer))
+            if not d.any():
+                raise ValueError(f'The ring from {inner:g} to {outer:g} holds no pixels')
+        return det, r.ndim == 1
+
+    def cepstralImage(self, kind='power', rads=None, center=None, mask=None, reference=None,
+                      size=256, fft_size=1024, blur=None, floor=1.0, scan_shape=None,
+                      device='auto'):
+        r"""
+        Cepstral STEM images of the scan: at each scan point, the sum of its pattern's cepstrum
+        over a virtual detector. A ring about the origin, a Cepstral annular dark field image,
+        integrates the cepstra over a range of interatomic distances. This is a licensed
+        feature, computed in emaps.
+
+        The images are those of :py:meth:`cepstrum`'s cepstra, with the same parameters, but the
+        cepstra themselves aren't kept or returned: only the part of each under a detector is
+        computed. So it takes less time, and memory for the images only, where the cepstra of a
+        256 x 256 scan take 16 GB at the default *size*. An NVIDIA GPU makes the images of large
+        scans faster still. To choose the detectors, look at the cepstrum of one pattern, or a
+        few, first.
+
+        .. code-block:: python
+
+            adf = scan.cepstralImage('differential', rads=(10, 40))
+            shells = scan.cepstralImage('power', rads=[(10, 20), (20, 30), (30, 40)])
+
+        :param kind: ``'power'``, ``'differential'`` or ``'patterson'``, as for
+            :py:meth:`cepstrum`.
+        :type kind: str, optional
+        :param rads: a ring detector's inner and outer radius, in cepstral pixels, or a list of
+            such pairs for several images at once. Pixels at both radii are included, as in
+            :py:meth:`generateBDF`. An inner radius of 0 makes a disk. The rings must lie inside
+            the cepstra.
+        :type rads: tuple of float, or list of tuple
+        :param center: the rings' center in the cepstra, ``(column, row)`` in pixels; by default
+            the origin, ``(size / 2, size / 2)``.
+        :type center: tuple of float, optional
+        :param mask: the detector as an array, in place of *rads*: ``(size, size)`` weights that
+            multiply the cepstrum before it is summed, such as ``True`` where the detector is
+            and ``False`` elsewhere, or ``(images, size, size)`` for several images at once.
+        :type mask: numpy.ndarray, optional
+        :param reference: the differential cepstrum's reference pattern, by default the scan's
+            average, as for :py:meth:`cepstrum`.
+        :type reference: numpy.ndarray, optional
+        :param size: the side of the cepstra, in pixels, which the detectors must fit in; as for
+            :py:meth:`cepstrum`.
+        :type size: int, optional
+        :param fft_size: the side of the padded transform, as for :py:meth:`cepstrum`: a cepstral
+            pixel is ``cc / fft_size`` Å.
+        :type fft_size: int, optional
+        :param blur: the window's Gaussian width, in pixels, as for :py:meth:`cepstrum`.
+        :type blur: float, optional
+        :param floor: the least intensity used, as for :py:meth:`cepstrum`.
+        :type floor: float, optional
+        :param scan_shape: ``(rows, columns)`` of the scan; by default the shape the scan was
+            read with.
+        :type scan_shape: tuple of int, optional
+        :param device: where to make the images. ``'auto'`` uses the NVIDIA GPU when there is one
+            that can, and the images would take more than about 2 seconds on the CPU; ``'cpu'``
+            and ``'gpu'`` ask for one. The GPU needs the ``gpu`` extra (see :ref:`install_gpu`).
+            Its images differ from the CPU's in the last digits only.
+        :type device: str, optional
+        :return: the image, ``(scan rows, scan columns)``, or ``(images, scan rows, scan
+            columns)`` for a list of rings or several masks.
+        :rtype: numpy.ndarray
+        :raise ValueError: if a parameter is out of range.
+        :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old,
+            without a valid license, or if the GPU, asked for with ``device='gpu'``, can't make
+            the images; the message says why.
+        """
+        code = self._cepstrum_kind(kind)
+        if device not in ('auto', 'cpu', 'gpu'):
+            raise ValueError(f"device must be 'auto', 'cpu' or 'gpu', not {device!r}")
+        _need_routine('stackCepstrumImage', 'cepstralImage')
+        npat, scan_shape, shape = self._scan_for('cepstralImage', scan_shape)
+        size, fft_size, blur, floor = self._cepstrum_sizes(kind, size, fft_size, blur, floor, shape)
+        det, single = self._cepstral_detectors(rads, center, mask, size)
+        ref = self._cepstrum_reference(kind, reference, shape)
+        ndet, det = len(det), det.ravel()
+        out = np.empty((npat, ndet), dtype=np.float32)
+
+        def sums(routine, start, stop, per_call):
+            # the sums of patterns start to stop - 1, or False if the GPU can't do them
+            for f, n in _parts(stop - start, ndet, min(per_call * ndet, _MAX_CALL_VALUES)):
+                ret, part = routine(code, ref, fft_size, size, blur, floor, det, start + f,
+                                    n * ndet)
+                if ret == stem4d.STACK_GPU_FAILED:
+                    return False
+                _check_scan_call(ret, 'The Cepstral STEM image')
+                out[start + f:start + f + n] = part.reshape(n, ndet)
+            return True
+
+        done, gpu = 0, device == 'gpu'
+        if device == 'auto':
+            import time
+            done = min(npat, _CEPSTRA_TIMED)
+            start = time.perf_counter()
+            sums(stem4d.stackCepstrumImage, 0, done, done)
+            gpu = (time.perf_counter() - start) * (npat - done) / done > _GPU_SECONDS
+        # the GPU makes the whole image, so all of it comes from one device
+        if gpu and sums(stem4d.stackCepstrumImageGPU, 0, npat, _CEPSTRA_PER_GPU_CALL):
+            done = npat
+        elif device == 'gpu':
+            raise XDPImageError(f"The GPU can't make Cepstral STEM images: "
+                                f'{stem4d.stackGpuMessage()}')
+        sums(stem4d.stackCepstrumImage, done, npat, _CEPSTRA_PER_CALL)
+        images = out.T.reshape(ndet, *scan_shape)
+        return images[0].copy() if single else images.copy()
 
     def _known_scan_shape(self, npat):
         """The scan's shape if it is known and holds *npat* patterns, else None."""

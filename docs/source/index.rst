@@ -68,7 +68,7 @@
 
                pyemaps --device
 
-         #. Install NVIDIA's libraries, about 650 MB:
+         #. Install NVIDIA's libraries, about 1 GB:
 
             .. code-block:: console
 

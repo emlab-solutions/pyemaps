@@ -942,6 +942,243 @@ def case_cepstrumlicense(tmp):
             print(f'RESULT FAIL the error does not mention the license: {e}')
 
 
+def case_cepstralimage(tmp, out_file=None):
+    """
+    StackImage.cepstralImage (stackCepstrumImage in stem4d's StackDP.cpp) against the detector
+    sums of StackImage.cepstrum's cepstra and of numpy_cepstrum's: the three kinds, rings,
+    disks, weighted masks, off-centre rings, other sizes (the whole transform among them),
+    patterns that aren't square or have an odd number of rows, several calls to emaps, and
+    refused arguments. With out_file, saves the images for the thread-count comparison.
+    """
+    import numpy as np
+    from io import StringIO
+    from contextlib import redirect_stdout
+    from pyemaps import StackImage, stackimg
+
+    rng = np.random.default_rng(12)
+    pats, truth, scan = scan_groups(rng, rows=4, cols=6)
+    bad, worst, worst_np, got, nimg = [], 0.0, 0.0, {}, 0
+
+    def ring(size, inner, outer, center=None):
+        y, x = np.mgrid[0:size, 0:size]
+        col, row = center or (size / 2, size / 2)
+        d = np.hypot(x - col, y - row)
+        return ((d >= inner) & (d <= outer)).astype(np.float64)
+
+    out = StringIO()
+    with redirect_stdout(out):
+        si = StackImage.from_array(pats, scan_shape=scan)
+        rings = [(0, 3), (5, 20), (10.5, 40.25)]
+        weights = rng.normal(size=(2, 100, 100))
+        settings = [({}, {'rads': rings}, [ring(256, *r) for r in rings]),
+                    ({'size': 128, 'fft_size': 512, 'blur': 0}, {'rads': rings},
+                     [ring(128, *r) for r in rings]),
+                    ({'size': 100, 'fft_size': 735, 'floor': 20.0, 'blur': 40.0},
+                     {'mask': weights}, weights),
+                    ({'size': 100, 'fft_size': 512}, {'rads': [(2, 9)], 'center': (30.5, 71)},
+                     [ring(100, 2, 9, (30.5, 71))]),
+                    ({'size': 144, 'fft_size': 144}, {'mask': np.ones((144, 144), dtype=bool)},
+                     [np.ones((144, 144))])]
+        for kind in ('power', 'differential', 'patterson'):
+            for k, (kw, detector, dets) in enumerate(settings):
+                img = si.cepstralImage(kind, **detector, **kw)
+                single = 'mask' in detector and np.ndim(detector['mask']) == 2
+                if img.shape != (scan if single else (len(dets), *scan)) or img.dtype != np.float32:
+                    bad.append(f'{kind} {kw}: shape {img.shape}, {img.dtype}')
+                    continue
+                img = img.reshape(len(dets), -1).astype(np.float64)
+                cep = si.cepstrum(kind, **kw).astype(np.float64)
+                exact = numpy_cepstrum(pats, kind, ref=pats.astype(float).mean(0), **kw)
+                for d, im in zip(dets, img):
+                    # against the sum of the weights' magnitudes, as weighted sums can cancel
+                    scale = np.einsum('ij,pij->p', np.abs(d), exact)
+                    e = np.abs(im - np.einsum('ij,pij->p', d, cep)) / scale
+                    e_np = np.abs(im - np.einsum('ij,pij->p', d, exact)) / scale
+                    worst, worst_np = max(worst, e.max()), max(worst_np, e_np.max())
+                    nimg += 1
+                    if e.max() > 1e-6 or e_np.max() > 1e-5:
+                        bad.append(f'{kind} {kw} {list(detector)}: differs from the cepstra by '
+                                   f'{e.max():.2g} and from numpy by {e_np.max():.2g}')
+                got[f'{kind}{k}'] = img
+        if out_file:
+            np.savez(out_file, **got)
+
+        # patterns with an odd number of rows, not square
+        odd = pats[:, :127, :131].copy()
+        so = StackImage.from_array(odd, scan_shape=scan)
+        img = so.cepstralImage('power', rads=(5, 20), size=64, fft_size=256)
+        want = (so.cepstrum('power', size=64, fft_size=256) * ring(64, 5, 20)).sum(axis=(1, 2))
+        if img.shape != scan or not np.allclose(img.ravel(), want, rtol=1e-5):
+            bad.append('patterns of 127 x 131 pixels: the image differs from the cepstra')
+
+        # one ring's image is generateBDF's on a scan of the cepstra
+        kw = {'size': 128, 'fft_size': 512}
+        one = si.cepstralImage('power', rads=(5, 40), **kw)
+        cs = StackImage.from_array(si.cepstrum('power', **kw), scan_shape=scan)
+        code, adf = cs.generateBDF(center=(64.0, 64.0), rads=(5.0, 40.0))
+        if code != 0 or not np.allclose(one, np.array(adf).reshape(scan), rtol=1e-5):
+            bad.append(f'the image differs from generateBDF of the cepstra (code {code})')
+
+        # the image is the same whatever the number of patterns in each call to emaps
+        per_call = stackimg._CEPSTRA_PER_CALL
+        try:
+            stackimg._CEPSTRA_PER_CALL = 5
+            if not np.array_equal(si.cepstralImage('power', rads=(5, 40), **kw), one):
+                bad.append('the image depends on the number of patterns in each call')
+        finally:
+            stackimg._CEPSTRA_PER_CALL = per_call
+        # so is one given as the default reference, and another scan shape
+        avg = si.averagePattern()
+        if not np.array_equal(si.cepstralImage('differential', rads=rings, reference=avg)
+                              .reshape(3, -1), got['differential0'].astype(np.float32)):
+            bad.append('the default reference is not the average pattern')
+        if not np.array_equal(si.cepstralImage('power', rads=(5, 40), scan_shape=(3, 8), **kw),
+                              one.reshape(3, 8)):
+            bad.append('scan_shape does not only reshape the image')
+
+        refusals = (('kind', lambda: si.cepstralImage('mean', rads=(5, 40))),
+                    ('detector: none', lambda: si.cepstralImage()),
+                    ('detector: two', lambda: si.cepstralImage(rads=(5, 40),
+                                                               mask=np.ones((256, 256)))),
+                    ('ring', lambda: si.cepstralImage(rads=(40, 5))),
+                    ('list of rings', lambda: si.cepstralImage(rads=(5, 10, 20))),
+                    ('ring past the edge', lambda: si.cepstralImage(rads=(5, 128))),
+                    ('ring without pixels', lambda: si.cepstralImage(rads=(0.2, 0.4))),
+                    ('ring of NaN', lambda: si.cepstralImage(rads=(5, float('nan')))),
+                    ('center', lambda: si.cepstralImage(rads=(5, 40), center=(20, 128))),
+                    ('mask size', lambda: si.cepstralImage(mask=np.ones((128, 128)))),
+                    ('mask of NaN', lambda: si.cepstralImage(mask=np.full((256, 256), np.nan))),
+                    ('mask with a center', lambda: si.cepstralImage(mask=np.ones((256, 256)),
+                                                                    center=(128, 128))),
+                    ('odd size', lambda: si.cepstralImage(rads=(5, 40), size=255)),
+                    ('fft_size', lambda: si.cepstralImage(rads=(5, 40), fft_size=1022)),
+                    ('floor', lambda: si.cepstralImage(rads=(5, 40), floor=0)),
+                    ('reference', lambda: si.cepstralImage('differential', rads=(5, 40),
+                                                           reference=avg[:-1])))
+        for what, call in refusals:
+            try:
+                call()
+                bad.append(f'a wrong {what} was accepted')
+            except ValueError:
+                pass
+    if bad:
+        print(f'RESULT FAIL {bad}')
+    else:
+        print(f'RESULT PASS {nimg} images of {len(pats)} patterns match the sums of their cepstra '
+              f'(worst {worst:.1g}) and numpy ({worst_np:.1g}): 3 kinds at 5 settings, rings, '
+              f'disks and masks; generateBDF, odd patterns, blocks, scan_shape and '
+              f'{len(refusals)} refusals all right')
+
+
+def case_cepstralgpu(tmp, hidden=''):
+    """
+    StackImage.cepstralImage on the GPU against the CPU: the three kinds, rings and weighted
+    masks, sizes with other prime factors, patterns that aren't square or have an odd number of
+    rows, 16-bit scans, several calls to emaps, batches of any size (EMAPS_STEM4D_GPU_MEM), and
+    repeat runs; and with too little GPU memory, 'gpu' says so and 'auto' uses the CPU. Passes,
+    saying why, if the GPU can't be used. With *hidden*, CUDA_VISIBLE_DEVICES hides the GPU: it
+    mustn't be used then.
+    """
+    import numpy as np
+    from io import StringIO
+    from contextlib import redirect_stdout
+    from pyemaps import StackImage, XDPImageError, stackimg
+
+    rng = np.random.default_rng(13)
+    pats, truth, scan = scan_groups(rng, rows=16, cols=25)
+    bad, worst, nimg = [], 0.0, 0
+    kw = {'size': 128, 'fft_size': 512}
+    out = StringIO()
+    with redirect_stdout(out):
+        si = StackImage.from_array(pats, scan_shape=scan)
+        cpu = si.cepstralImage('power', rads=(5, 40), device='cpu', **kw)
+        # 'auto' as it is for a scan that takes long on the CPU: the GPU if it can
+        stackimg._GPU_SECONDS = 0.0
+        auto = si.cepstralImage('power', rads=(5, 40), **kw)
+        try:
+            gpu = si.cepstralImage('power', rads=(5, 40), device='gpu', **kw)
+        except XDPImageError as e:
+            why = str(e)
+            gpu = None
+    if gpu is None or hidden:
+        if gpu is not None:
+            print('RESULT FAIL the GPU was used though it is hidden')
+        elif not np.array_equal(auto, cpu):
+            print("RESULT FAIL without a GPU, 'auto' differs from the CPU")
+        elif "can't make Cepstral STEM images: " not in why or why.endswith(': '):
+            print(f'RESULT FAIL without a GPU, the message gives no reason: {why}')
+        else:
+            print(f"RESULT PASS 'auto' uses the CPU, and 'gpu' says: {why}")
+        return
+    with redirect_stdout(out):
+        if not np.array_equal(auto, gpu):
+            bad.append("'auto' differs from 'gpu'")
+        if np.array_equal(gpu, cpu):
+            bad.append('the GPU image is the CPU image, digit for digit: was the GPU used?')
+        odd = StackImage.from_array(pats[:, :127, :131].copy(), scan_shape=scan)
+        i16 = StackImage.from_array(np.round(pats).astype(np.int16), scan_shape=scan)
+        rings = [(0, 3), (5, 20), (10.5, 40.25)]
+        weights = rng.normal(size=(2, 100, 100))
+        settings = [(si, {'rads': rings}, kw), (si, {'rads': rings}, {}),
+                    (odd, {'mask': weights},
+                     {'size': 100, 'fft_size': 735, 'floor': 20.0, 'blur': 40.0}),
+                    (i16, {'mask': np.ones((144, 144))}, {'size': 144, 'fft_size': 144, 'blur': 0})]
+        for kind in ('power', 'differential', 'patterson'):
+            for k, (s, detector, kws) in enumerate(settings):
+                a, b = (s.cepstralImage(kind, device=d, **detector, **kws).astype(np.float64)
+                        for d in ('cpu', 'gpu'))
+                # against the sum of the weights' magnitudes, as weighted sums can cancel
+                scale = a
+                if 'mask' in detector:
+                    scale = s.cepstralImage(kind, device='cpu', mask=np.abs(detector['mask']), **kws)
+                e = (np.abs(a - b) / scale).max()
+                worst, nimg = max(worst, e), nimg + (len(a) if a.ndim == 3 else 1)
+                if a.shape != b.shape or not e < 1e-5:
+                    bad.append(f'{kind}, setting {k}: the GPU differs from the CPU by {e:.2g}')
+        # the same, bit for bit, however the patterns are divided
+        def same(what):
+            if not np.array_equal(si.cepstralImage('power', rads=(5, 40), device='gpu', **kw), gpu):
+                bad.append(f'the GPU image depends on {what}')
+        same('the run')
+        per_call, stackimg._CEPSTRA_PER_GPU_CALL = stackimg._CEPSTRA_PER_GPU_CALL, 150
+        same('the number of patterns in each call')
+        stackimg._CEPSTRA_PER_GPU_CALL = per_call
+        os.environ['EMAPS_STEM4D_GPU_MEM'] = '20'
+        same('the memory')
+        # too little memory for one pattern
+        os.environ['EMAPS_STEM4D_GPU_MEM'] = '1'
+        try:
+            si.cepstralImage('power', rads=(5, 40), device='gpu', **kw)
+            bad.append('the GPU made the image in 1 MB')
+        except XDPImageError as e:
+            if 'too little GPU memory' not in str(e):
+                bad.append(f'1 MB of GPU memory gives: {e}')
+        if not np.array_equal(si.cepstralImage('power', rads=(5, 40), **kw), cpu):
+            bad.append("'auto' with 1 MB of GPU memory differs from the CPU")
+    if bad:
+        print(f'RESULT FAIL {bad}')
+    else:
+        print(f'RESULT PASS {nimg} images of {len(pats)} patterns on the GPU match the CPU '
+              f'(worst {worst:.1g}): 3 kinds at 4 settings; the same bit for bit in repeat runs, '
+              f"several calls and small batches; without memory for it, 'auto' uses the CPU")
+
+
+def case_cepstralimagelicense(tmp):
+    """Without a license the Cepstral STEM images are refused, with a license message."""
+    import numpy as np
+    from pyemaps import StackImage, XDPImageError
+    try:
+        si = StackImage.from_array(np.ones((4, 128, 128), dtype=np.float32))
+        si.cepstralImage(rads=(5, 40))
+        print('RESULT FAIL cepstralImage ran without a license')
+    except XDPImageError as e:
+        if 'license' in str(e).lower():
+            print(f'RESULT PASS without a license, cepstralImage raises XDPImageError: '
+                  f'{str(e)[:60]}...')
+        else:
+            print(f'RESULT FAIL the error does not mention the license: {e}')
+
+
 def centering_scan(rows=5, cols=6, h=128, w=136):
     """A synthetic scan whose central beam drifts by a known sub-pixel amount: (patterns, true
     beam (column, row) per pattern)."""
@@ -2868,35 +3105,37 @@ def check_scananalysis():
     return results
 
 
-def check_cepstrum():
+def check_cepstrum(case='cepstrum', name='cepstrum'):
+    """The checks of *case*: the case itself, without a license (*case* + 'license'), and that
+    what it saves doesn't depend on the number of threads."""
     import tempfile
     import numpy as np
     results = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        code, out, err = run_child('cepstrum', tmp)
+        code, out, err = run_child(case, tmp)
     line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
     ok = code == 0 and line is not None and line.startswith('RESULT PASS')
-    results.append(('cepstrum', ok, line[7:] if line else child_failure(code, err)))
+    results.append((name, ok, line[7:] if line else child_failure(code, err)))
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         empty = os.path.join(tmp, 'nolicense')
         os.makedirs(empty)
         env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
         p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
-                            'cepstrumlicense', tmp], capture_output=True, text=True, cwd=HERE,
+                            f'{case}license', tmp], capture_output=True, text=True, cwd=HERE,
                            env=env)
     line = next((l for l in p.stdout.splitlines() if l.startswith('RESULT')), None)
     ok = p.returncode == 0 and line is not None and line.startswith('RESULT PASS')
-    results.append(('cepstrum without a license', ok,
+    results.append((f'{name} without a license', ok,
                     line[7:] if line else child_failure(p.returncode, p.stderr)))
 
-    # the cepstra mustn't depend on the number of threads
+    # the results mustn't depend on the number of threads
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         saved, ok = {}, False
         for n in ('1', '4'):
             out_file = os.path.join(tmp, f'cep{n}.npz')
             p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
-                                'cepstrum', tmp, out_file], capture_output=True, text=True,
+                                case, tmp, out_file], capture_output=True, text=True,
                                cwd=HERE, env=dict(os.environ, OMP_NUM_THREADS=n))
             if p.returncode != 0 or not os.path.exists(out_file):
                 msg = f'{n} threads: {child_failure(p.returncode, p.stderr)}'
@@ -2906,9 +3145,26 @@ def check_cepstrum():
         else:
             differ = [k for k in saved['1'] if not np.array_equal(saved['1'][k], saved['4'][k])]
             ok = not differ
-            msg = (f'{len(saved["1"])} kinds identical with OMP_NUM_THREADS 1 and 4' if ok
+            msg = (f'{len(saved["1"])} arrays identical with OMP_NUM_THREADS 1 and 4' if ok
                    else f'1 and 4 threads differ in {differ}')
-    results.append(('cepstrum: thread count', ok, msg))
+    results.append((f'{name}: thread count', ok, msg))
+    return results
+
+
+def check_cepstralimage():
+    import tempfile
+    results = check_cepstrum('cepstralimage', 'Cepstral STEM images')
+    # on the GPU, and with the GPU hidden
+    for name, args, env in (('Cepstral STEM images on the GPU', [], {}),
+                            ('Cepstral STEM images: no GPU', ['hidden'],
+                             {'CUDA_VISIBLE_DEVICES': '-1'})):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                                'cepstralgpu', tmp, *args], capture_output=True, text=True,
+                               cwd=HERE, env=dict(os.environ, **env))
+        line = next((l for l in p.stdout.splitlines() if l.startswith('RESULT')), None)
+        ok = p.returncode == 0 and line is not None and line.startswith('RESULT PASS')
+        results.append((name, ok, line[7:] if line else child_failure(p.returncode, p.stderr)))
     return results
 
 
@@ -3176,6 +3432,7 @@ def main():
         results += check_peak_snr()
         results += check_scananalysis()
         results += check_cepstrum()
+        results += check_cepstralimage()
         results += check_centering()
         results += check_fem()
         results += check_rings()
@@ -3262,6 +3519,12 @@ if __name__ == '__main__':
             case_cepstrum(*rest)
         elif kind == 'cepstrumlicense':
             case_cepstrumlicense(*rest)
+        elif kind == 'cepstralimage':
+            case_cepstralimage(*rest)
+        elif kind == 'cepstralgpu':
+            case_cepstralgpu(*rest)
+        elif kind == 'cepstralimagelicense':
+            case_cepstralimagelicense(*rest)
         elif kind == 'centering':
             case_centering(*rest)
         elif kind == 'centeringlicense':

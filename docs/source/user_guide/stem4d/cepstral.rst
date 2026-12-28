@@ -67,22 +67,63 @@ Every pattern's cepstrum together can be large, patterns x *size* x *size* float
 Cepstral STEM images
 --------------------
 
-:py:meth:`~pyemaps.stackimg.StackImage.from_array` makes a scan of the cepstra, so the virtual
-detectors of :doc:`imaging` work on them. A ring about the origin integrates the cepstra over a
-range of interatomic distances: a Cepstral annular dark field image. Detectors on single peaks
-image the strength of particular harmonics.
+:py:meth:`~pyemaps.stackimg.StackImage.cepstralImage` goes straight from the scan to an image:
+at each scan point, the sum of the pattern's cepstrum over a virtual detector. A ring about the
+origin integrates the cepstra over a range of interatomic distances: a Cepstral annular dark field
+image. A mask on single peaks images the strength of particular harmonics.
 
 .. code-block:: python
 
-   import numpy as np
+   adf = scan.cepstralImage('differential', rads=(10, 40))          # 30 x 30
+
+   # several rings at once: 3 x 30 x 30
+   shells = scan.cepstralImage('power', rads=[(10, 20), (20, 30), (30, 40)])
+
+   # any detector, as weights on the 256 x 256 cepstra
+   peaks = scan.cepstralImage('power', mask=mask)
+
+*kind*, *reference*, *size*, *fft_size*, *blur* and *floor* are those of
+:py:meth:`~pyemaps.stackimg.StackImage.cepstrum`, and the radii are in cepstral pixels. To choose
+them, look at one pattern's cepstrum, or at the mean of a few.
+
+The cepstra themselves aren't kept: emaps computes only the part of each under the detectors. So
+large scans need no more memory than for the scan, and take less time. The power cepstrum of a
+256 x 256 scan of 124 x 124 pixel patterns, over a ring of 8 to 40 pixels, took these times on a
+2019 laptop, with 12 CPU threads and a GeForce GTX 1650:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 20 20 20
+
+   * - *fft_size*, *size*
+     - All the cepstra
+     - The image, CPU
+     - The image, GPU
+   * - 512, 128
+     - 30 s
+     - 13 s
+     - 2 s
+   * - 1024, 256 (the ring twice as large)
+     - 83 s
+     - 29 s
+     - 4 s
+
+With *device* ``'auto'``, the default, the images are made on the NVIDIA GPU if there is one that
+can and they would take more than about 2 seconds on the CPU. This needs the ``gpu`` extra; see
+:ref:`install_gpu`. ``'gpu'`` asks for the GPU, and says why if it can't be used; ``'cpu'`` asks
+for the CPU. The GPU computes in single precision; its images differ from the CPU's by a few
+millionths of their contrast.
+
+The sample *stem4d/cepstral_stem.py* makes such an image of *adftest900.im3*, a 30 x 30 scan of a
+nanocrystalline gold film: its mean power cepstrum has rings at the interatomic distances, and
+the grain boundaries show in its Cepstral annular dark field image.
+
+With the cepstra themselves, :py:meth:`~pyemaps.stackimg.StackImage.from_array` makes a scan of
+them, for the virtual detectors of :doc:`imaging` and the other methods for scans:
+
+.. code-block:: python
 
    cepstra = StackImage.from_array(diff, scan_shape=(30, 30))
-   ret, adf = cepstra.generateBDF(center=(128.0, 128.0), rads=(10.0, 40.0))
-   adf = np.array(adf).reshape(30, 30)
+   mean = cepstra.averagePattern()
 
-The sample *stem4d/cepstral_stem.py* does this for *adftest900.im3*, a 30 x 30 scan of a
-nanocrystalline gold film: its mean power cepstrum has rings at the interatomic distances, and
-the grain boundaries show in its Cepstral annular dark field image. The 900 patterns of 512 x 512
-take a few seconds for each kind of cepstrum.
-
-These are computed in emaps, and every kind is stored as floats.
+These are computed in emaps, and the results are stored as floats.

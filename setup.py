@@ -54,8 +54,9 @@ install_requires = [
 # pip install "pyemaps[emd]": h5py (BSD), to read EMD files (Thermo Fisher Velox and Berkeley
 # EMD) with pyemaps.read_image and StackImage.from_file. h5py has no Windows wheels for
 # Python 3.15 yet, so the extra installs nothing there, and reading EMD files says so.
-# pip install "pyemaps[gpu]": emaps' own gpu extra, NVIDIA's cuBLAS (about 650 MB), for Bloch
-# images on NVIDIA GPUs. Only emaps calls CUDA; see getting_started.rst for who should install it.
+# pip install "pyemaps[gpu]": emaps' own gpu extra, NVIDIA's cuBLAS and cuFFT (about 1 GB), for
+# Bloch and Cepstral STEM images on NVIDIA GPUs. Only emaps calls CUDA; see getting_started.rst for
+# who should install it.
 extras_require = {
     'emd': ['h5py >= 3.10; python_version < "3.15"'],
     'gpu': ['emaps[gpu] >= 2.9.0'],
