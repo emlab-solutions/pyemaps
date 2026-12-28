@@ -77,8 +77,8 @@ _loaded_scan = None
 SCAN_MEMORY_SHARE = 0.25
 
 # The most values one emaps call returns, as its output's length is a 32-bit int: larger results
-# come in parts. The scans emaps makes (shiftPatterns, averageNeighbors) come in parts of at most
-# _SCAN_PART_VALUES values, 256 MB of floats.
+# come in parts of at most _SCAN_PART_VALUES values, 256 MB of floats, and so do the scans emaps
+# makes (shiftPatterns, averageNeighbors), of any size.
 _MAX_CALL_VALUES = 2 ** 31 - 1
 _SCAN_PART_VALUES = 2 ** 26
 
@@ -149,16 +149,19 @@ def _parts(count, per, limit=None):
 def _all_pages(call, page, count, per, what):
     """The values call(page, olen) returns, for *count* patterns of *per* values each, as a
     (count, per) array: one call (page -1 for all), or with *page* -1 and more values than one
-    call returns, a call for each pattern."""
+    call returns, a call for each block of patterns: *page* is its first pattern, and *olen* says
+    how many. An emaps before 2.16.0 (without STACK_BLOCKS) takes one pattern a call, which leaves
+    all but one of its threads idle."""
     if page >= 0 or count * per <= _MAX_CALL_VALUES:
         ret, out = call(page, count * per)
         _check_scan_call(ret, what)
         return out.reshape(count, per)
     out = np.empty((count, per), np.float32)
-    for p in range(count):
-        ret, o = call(p, per)
+    limit = _SCAN_PART_VALUES if hasattr(stem4d, 'STACK_BLOCKS') else per
+    for first, n in _parts(count, per, limit):
+        ret, part = call(first, n * per)
         _check_scan_call(ret, what)
-        out[p] = o
+        out[first:first + n] = part.reshape(n, per)
     return out
 
 
