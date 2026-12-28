@@ -62,6 +62,13 @@ the spots are often fainter and noisier, and it can miss them all. Try 0.6 to 0.
 *min_snr* 3 to keep the background out of the peak list. A higher *min_snr*, such as 5, starts
 dropping weak real peaks.
 
+The direct beam's background is taken out of each pattern before the search, as in *indexImage*,
+so that the spots on the beam's shoulder are found too (see :doc:`indexing`). Without them a
+pattern can match a wrong orientation, and with a high reliability index: on simulated Aluminium
+patterns whose innermost spots are 12 pixels from the center of a beam 14 pixels wide at half
+height, every [011] pattern came out wrong without it, and every one right with it. Keep *rmin*
+smaller than the distance of the innermost spots.
+
 The best *scaling_option* and *peak_threshold* depend on the data, so try a few on some patterns
 first, and check the map against patterns you can index by hand. ``(2, 2)`` compares intensities
 on a logarithmic scale, and ``(5, 5)`` compares peak positions only. On simulated patterns of

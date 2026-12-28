@@ -69,8 +69,15 @@ sample runs this whole example.
 maximum is *sigma*, both for the starting kernel of the peak search and for the database
 patterns, but the value that works is about half the width you measure across your peaks at
 half their height. The peaks in *al.img* are about 6 pixels wide at half height, and *sigma* 3.0
-indexes it best. From 3.5 to 5.0 it finds the same orientation with fewer peaks indexed, and
-2.5 or 6.0 find too few peaks to index at all.
+indexes it best. From 2.7 to 8.0 it finds the same orientation, with fewer peaks indexed and a
+lower reliability index at the larger values, and 2.5 finds too few peaks to index at all.
+
+The spots nearest the center sit on the steep shoulder of the direct beam, where the peak search
+would miss them. So before the search, *indexImage* takes the beam's round background, estimated
+from the pattern itself, out of the pattern; the image you see doesn't change. *rmin* only needs
+to leave out the beam itself: keep it smaller than the distance of the innermost spots.
+``remove_beam=False`` searches the pattern as it is. Taking the beam out needs emaps 2.16.0 or
+later.
 
 .. note::
 
