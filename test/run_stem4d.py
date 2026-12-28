@@ -1348,7 +1348,7 @@ def numpy_shift(pats, shifts, subpixel):
 
 def numpy_align_shifts(pats, ref, mask, m):
     """The shifts that line each pattern up with ref over the mask: the best whole-pixel shift
-    by correlation, refined by a parabola along each axis."""
+    by correlation, refined by a parabola along each axis; NaN for a pattern flat at every shift."""
     import numpy as np
     idx = np.flatnonzero(mask > 0.5)
     mr, mc = np.divmod(idx, pats.shape[2])
@@ -1368,6 +1368,8 @@ def numpy_align_shifts(pats, ref, mask, m):
                 n = np.linalg.norm(v - v.mean())
                 if n > 0:
                     corr[dr + m, dc + m] = z @ (v - v.mean()) / n
+        if corr.max() <= -2:
+            continue
         bi, bj = np.unravel_index(np.argmax(corr), corr.shape)
         fc = vertex(*corr[bi, bj - 1:bj + 2]) if 0 < bj < 2 * m else 0.0
         fr = vertex(*corr[bi - 1:bi + 2, bj]) if 0 < bi < 2 * m else 0.0
@@ -1443,6 +1445,23 @@ def case_centering(tmp, out_file=None):
         fails.append('findShifts: the default reference is not the first pattern')
     saved['align'] = got
 
+    # the same with every pixel, with all but a saturated beam's, and with the disks, also for a flat
+    # pattern and a blank one (not flat where the shift brings the beam into the mask)
+    some = pats[:8].astype(np.float32)
+    some[5], some[6] = 7.0, 0.0
+    hot = some.copy()
+    hot[:, np.hypot(xx - 68, yy - 64) < 5] = 1e6
+    for name, data, m, none in (
+            ('every pixel', some, np.ones((h, w)), [5, 6]),
+            ('all but the beam', hot, np.hypot(xx - 68, yy - 64) > 9, []),
+            ('disks', some, mask, [5, 6])):
+        got = StackImage.from_array(data).findShifts(mask=m, max_shift=6)
+        ref = numpy_align_shifts(data, data[0], np.asarray(m, dtype=np.float32), 6)
+        bad = np.flatnonzero(np.isnan(got[:, 0])).tolist()
+        if bad != none or not np.allclose(got, ref, rtol=0, atol=1e-4, equal_nan=True):
+            fails.append(f'findShifts, {name}: {np.nanmax(np.abs(got - ref)):.1e} px from numpy, '
+                         f'NaN for patterns {bad}, not {none}')
+        saved[f'align {name}'] = got
     # centering, then averaging neighbors
     centered, centers = si.centerPatterns((68, 64), 14, rmax=8.0)
     spread = np.ptp(centered.findBeamCenters((68, 64), 14, rmax=8.0), axis=0).max()

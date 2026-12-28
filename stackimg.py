@@ -3071,7 +3071,8 @@ class StackImage():
             few disks. By default all of them.
         :type mask: numpy.ndarray, optional
         :param max_shift: the largest shift tried each way, in pixels: 1 to a quarter of the
-            patterns' smaller side. The time grows with its square.
+            patterns' smaller side. Before emaps 2.16.0, the time grows with its
+            square.
         :type max_shift: int, optional
         :param pattern: one pattern's index, from 0, or ``None`` for all of them.
         :type pattern: int, optional
