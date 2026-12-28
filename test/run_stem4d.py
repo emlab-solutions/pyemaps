@@ -35,8 +35,19 @@ What it checks:
 - orientation map: StackImage.mapOrientation on a 2 x 3 scan of four synthetic Aluminium
   patterns at known orientations (zones [111], [112], [114], [012], made from the crystal
   lattice, not the database), al.img and a blank pattern. The synthetic ones must come back
-  within 1 degree of their orientation, al.img with the same result as indexImage (the
-  baseline), the blank one unindexed, and nothing printed for each pattern.
+  within 1 degree of their orientation, al.img within 0.5 degrees of the baseline, and with
+  the same result as indexImage (the baseline) when searched as it is, the blank one
+  unindexed, and nothing printed for each pattern.
+- explained: the share of the found peaks' intensity a match indexes agrees with the engine's own
+  peak list, on al.img and on two overlapping grains, and indexing the same peaks again leaves no
+  marks from the first match. emaps 2.15.0 and earlier don't have it, so the check is skipped there.
+- remove_beam: in noisy Aluminium patterns, the spots on the direct beam's shoulder are found with
+  the beam's background out, and missed without; the peaks are those of the pattern less the same
+  background worked out with NumPy; a pattern with the beam blocked is searched as before; and the
+  orientations come out right. Skipped on emaps 2.15.0 and earlier.
+- near_best: noisy Aluminium [012] patterns, whose bright row of spots several orientations match
+  alike, come out right by the peaks explained, with a reliability index of 0, and wrong by the
+  best score alone; [111] and al.img don't change. Skipped on emaps 2.15.0 and earlier.
 - phase map: StackImage.mapPhases on a 3 x 3 scan of synthetic Aluminium and Copper
   patterns (both FCC, 4.05 and 3.61 A) and a blank one, against both phases' databases: at
   least 3 in 4 of the Al and Cu patterns decided, every decided one right, the blank one without
@@ -74,6 +85,8 @@ BASELINE = HERE / 'baseline' / 'stem4d' / 'al_index.txt'
 INDEX_PARAMS = dict(cc=29.0, sigma=3.0, img_center=(99.923, 99.919), rmin=10,
                     search_box=10.0, scaling_option=(1, 2), filter_threshold=0.0,
                     peak_threshold=0.8)
+# The stored baseline is of the pattern searched as it is, with the direct beam in.
+BASELINE_PARAMS = dict(INDEX_PARAMS, remove_beam=False)
 
 # name: (shape, dtype, layout); layout C, F (Fortran order) or T (transposed view)
 LOAD_CASES = {
@@ -238,7 +251,7 @@ def case_index(mode, dbfn, npyfile):
         si = StackImage(None, nformat=E_NPY)
         si.data = arr
     sys.stdout.flush()
-    ret = si.indexImage(dbfn, **INDEX_PARAMS)
+    ret = si.indexImage(dbfn, **BASELINE_PARAMS)
     sys.stdout.flush()
     print(f'INDEXRET {ret}', flush=True)
     if mode == 'file':
@@ -365,6 +378,8 @@ def case_orientmap(dbfn, tmp):
 
     sys.stdout.flush()
     m = StackImage(scan).mapOrientation(dbfn, scan_shape=(2, 3), progress=False, **INDEX_PARAMS)
+    # al.img searched as it is, as for the baseline
+    base = StackImage(str(ALIMG)).mapOrientation(dbfn, progress=False, **BASELINE_PARAMS)
     sys.stdout.flush()
     print(m)
 
@@ -372,6 +387,7 @@ def case_orientmap(dbfn, tmp):
         return a.reshape((-1,) + a.shape[2:])
 
     status, U = flat(m.status), flat(m.orientation)
+    has_near_best = backend_has_near_best()
     bad = []
     for i, (zone, angle) in enumerate(MAP_ZONES):
         if status[i] != OM_INDEXED:
@@ -380,10 +396,17 @@ def case_orientmap(dbfn, tmp):
         mis = cubic_misorientation(truth[i], U[i])
         print(f'MAP {zone}: misorientation {mis:.3f} deg, reliability {flat(m.rindex)[i]:.2f}, '
               f'{flat(m.nindexed)[i]} indexed')
-        if mis > 1.0 or not flat(m.reliable())[i]:
+        # [012]: a bright row of spots, so other orientations about it score a little higher; the
+        # right one is taken for the peaks it explains, with a reliability index of 0 (near_best)
+        ok = flat(m.rindex)[i] == 0 if zone == (0, 1, 2) and has_near_best else flat(m.reliable())[i]
+        if mis > 1.0 or not ok:
             bad.append(f'{zone}: {mis:.2f} deg, reliability {flat(m.rindex)[i]:.2f}')
-    print(f'MAPAL {flat(m.dp)[4]} {flat(m.rotation)[4]:.3f} {flat(m.rindex)[4]:.4f} '
-          f'{flat(m.nindexed)[4]}')
+    print(f'MAPAL {base.dp[0, 0]} {base.rotation[0, 0]:.3f} {base.rindex[0, 0]:.4f} '
+          f'{base.nindexed[0, 0]}')
+    mis = cubic_misorientation(base.orientation[0, 0], U[4])
+    if not (status[4] == OM_INDEXED and mis < 0.5 and flat(m.rindex)[4] > 20):
+        bad.append(f'al.img, beam taken out: {mis:.2f} deg from the baseline, reliability '
+                   f'{flat(m.rindex)[4]:.2f}')
     if status[5] not in (OM_FEW_PEAKS, OM_FAILED):
         bad.append(f'blank pattern has status {status[5]}')
     if bad:
@@ -2358,7 +2381,7 @@ def case_nonsquare(name, dbfn):
     img[r0:r0 + nrow, c0:c0 + ncol] = a
     si = StackImage(None, nformat=E_NPY)
     si.data = img
-    params = dict(INDEX_PARAMS)
+    params = dict(BASELINE_PARAMS)
     params['img_center'] = (params['img_center'][0] + c0, params['img_center'][1] + r0)
     sys.stdout.flush()
     ret = si.indexImage(dbfn, **params)
@@ -2440,6 +2463,9 @@ def run_indexing():
     results += check_firstpass(dbfn)
     results += check_rmaxreach(dbfn)
     results += check_filter(dbfn)
+    results += check_explained(dbfn)
+    results += check_beam(dbfn)
+    results += check_nearbest(dbfn)
     try:
         os.remove(dbfn)
     except OSError:
@@ -2702,6 +2728,324 @@ def case_filter(dbfn):
     print(f'RESULT FAIL {bad}' if bad else
           f'RESULT PASS 0 matches all {ndp} patterns, as counts of {ndp} and {2 * ndp} do; '
           f'a cutoff of 0.1 differs for {len(old)} of {len(pats) - nal} wrong-lattice patterns')
+
+
+def case_explained(dbfn):
+    '''
+    getIndexExplained, the share of the peaks' intensity a match indexes, against the same share
+    worked out from the engine's peak list: on al.img, a sound match that indexes under half of
+    the peaks found but most of their intensity, and on two overlapping grains. Then the same
+    peaks indexed again at a wrong camera constant: no peak may stay marked from the first match.
+    '''
+    import numpy as np
+    from io import StringIO
+    from contextlib import redirect_stdout
+    from importlib.metadata import version
+    from pyemaps import StackImage, E_NPY
+    from pyemaps.orientmap import direct_basis, reciprocal_basis
+    from pyemaps.stackimg import stem4d, ediom, _index_peaks, _outer_radius, _search_peaks
+
+    headless_plots()
+    if not hasattr(stem4d, 'getIndexExplained'):
+        print(f'RESULT SKIP emaps {version("emaps")} has no getIndexExplained')
+        return
+    StackImage.loadDPDB(dbfn)
+    _, gmx = stem4d.getDPDBMetric(9)
+    A = direct_basis(gmx)
+    B = reciprocal_basis(A)
+    al = StackImage(str(ALIMG))
+    al.loadImage()
+    pats = {'al.img': np.array(al.data, dtype=np.float32).reshape(200, 200),
+            'two grains': (synth_pattern(zone_orientation((1, 1, 2), 141.0, A), B)
+                           + 0.7 * synth_pattern(zone_orientation((1, 1, 1), 17.0, A), B))}
+    p, sigma = INDEX_PARAMS, INDEX_PARAMS['sigma']
+    rmin, rmax = p['rmin'], _outer_radius(p['img_center'], (200, 200), None)
+    soption = p['scaling_option'][0] * 10 + p['scaling_option'][1]
+    edc = stem4d.cvar.edc
+
+    def index(cc):
+        '''Index the peaks found; return the marked peaks, the result and both shares.'''
+        edc.cc = cc
+        ret = _index_peaks(rmin, soption, p['filter_threshold'], None)
+        r = stem4d.getIndexResult()
+        code, share = stem4d.getIndexExplained()
+        if ret != 0 or r[0] != 0 or code != 0:
+            raise RuntimeError(f'indexing at cc {cc} failed: {ret}, {r[0]}, {code}')
+        peaks = ediom.getXKDif(ediom.getExpImagePeaks() + 1)[1]
+        c0, r0 = peaks[0][:2]
+        # a peak's drawn radius is sigma times the log of its intensity, and at least 0.3 sigma
+        x = np.array([(np.hypot(k[0] - c0, k[1] - r0), 10 ** (k[2] / sigma), k[-1] == 2)
+                      for k in peaks[1:]])
+        x[x[:, 1] < 2.01, 1] = 1.0          # drawn at the smallest radius: anything up to 2
+        used = (x[:, 0] >= rmin) & (x[:, 0] <= rmax)
+        marked = x[:, 2] == 1
+        # the unknown faint intensities add at most this to the share's error
+        slack = np.sum(x[used, 1] == 1.0) / x[used, 1].sum()
+        return marked.sum(), r, share, x[used & marked, 1].sum() / x[used, 1].sum(), slack
+
+    bad, said = [], []
+    for name, pat in pats.items():
+        si = StackImage(None, nformat=E_NPY)
+        si.data = pat
+        with redirect_stdout(StringIO()):
+            si.loadImage()
+            # after the image: the StackImage it replaces frees the database when it goes
+            StackImage.loadDPDB(dbfn)
+        stem4d.setVerbose(0)
+        edc.cc, edc.sigma = p['cc'], sigma
+        edc.set_center(*p['img_center'])
+        stem4d.prepareSearch(*p['img_center'], rmin)
+        n = _search_peaks(p['search_box'], p['peak_threshold'], 0)
+        marked, r, share, expect, slack = index(p['cc'])
+        said.append(f'{name} {share:.2f} with {r[7]} of {n} peaks')
+        if abs(share - expect) > slack + 0.002 or not 0.0 < share < 1.0:
+            bad.append(f'{name}: share {share:.4f}, {expect:.4f} from the peak list')
+        if name == 'al.img' and not (share > 0.9 and r[7] < n / 2):
+            bad.append(f'al.img: {r[7]} of {n} peaks hold {share:.2f} of the intensity')
+        if marked != r[7]:
+            bad.append(f'{name}: {marked} peaks marked, {r[7]} indexed')
+        marked2, r2, share2, expect2, slack = index(1.31 * p['cc'])
+        if marked2 != r2[7] or abs(share2 - expect2) > slack + 0.002:
+            bad.append(f'{name} indexed again: {marked2} peaks marked, {r2[7]} indexed; share '
+                       f'{share2:.4f}, {expect2:.4f} from the peak list')
+        if share2 >= share:
+            bad.append(f'{name}: a wrong camera constant explains {share2:.2f}, the right one '
+                       f'{share:.2f}')
+    stem4d.setVerbose(1)
+    print(f'RESULT FAIL {bad}' if bad else f'RESULT PASS {"; ".join(said)}; indexed again, no '
+                                           f'peak keeps an old mark')
+
+
+def backend_has_near_best():
+    '''Whether the installed emaps can choose by the peaks explained (emaps 2.16.0 and later).'''
+    from pyemaps.stackimg import ediom
+    try:
+        # a wrong type for it, so nothing runs: an emaps without it counts the arguments instead
+        ediom.indexXPeaks(10.0, 12, 0.0, 1, 0, 0, 0, -1, 1, 0.0, 'x')
+    except TypeError as e:
+        return 'at most' not in str(e)
+    return True
+
+def case_nearbest(dbfn):
+    '''
+    near_best: noisy Aluminium [012] patterns, a bright row of spots and four faint ones beside
+    it. By the best score alone they match another orientation about the row; among the
+    orientations within 10% of it, the right one explains the most peaks and must be taken, with
+    a reliability index of 0. Where nothing else scores within 10%, as on al.img and [111], and
+    where nothing explains more peaks, near_best changes nothing. Values outside 0 to 1 are
+    refused.
+    '''
+    import numpy as np
+    from importlib.metadata import version
+    from pyemaps import StackImage, write_im3, OM_INDEXED
+    from pyemaps.orientmap import direct_basis, reciprocal_basis
+    from pyemaps.stackimg import stem4d
+
+    headless_plots()
+    if not backend_has_near_best():
+        print(f'RESULT SKIP emaps {version("emaps")} takes the best score')
+        return
+    StackImage.loadDPDB(dbfn)
+    _, gmx = stem4d.getDPDBMetric(9)
+    A = direct_basis(gmx)
+    B = reciprocal_basis(A)
+    rng = np.random.default_rng(12)
+    truth = [zone_orientation((0, 1, 2), a, A) for a in (20.0, 95.0, 170.0, 245.0, 320.0)]
+    truth += [zone_orientation((1, 1, 1), 17.0, A)]
+    n12 = len(truth) - 1
+    pats = np.array([rng.poisson(synth_pattern(U, B) * 0.4 + 5.0) for U in truth], np.float32)
+    al = StackImage(str(ALIMG))
+    al.loadImage()
+    pats = np.concatenate([pats, np.array(al.data, np.float32).reshape(1, 200, 200)])
+    p = dict(INDEX_PARAMS, peak_threshold=0.6, min_snr=3.0, progress=False,
+             scan_shape=(1, len(pats)))
+    scan = os.path.join(os.path.dirname(dbfn), f'nearbest_{os.getpid()}.im3')
+    write_im3(scan, pats)
+    bad = []
+    try:
+        best, near = (StackImage(scan).mapOrientation(dbfn, near_best=v, **p) for v in (0, 0.1))
+        for v in (-0.1, 1.0):
+            try:
+                StackImage(scan).mapOrientation(dbfn, near_best=v, **p)
+                bad.append(f'near_best {v} was accepted')
+            except ValueError:
+                pass
+    finally:
+        os.remove(scan)
+    if np.any(near.status != OM_INDEXED) or np.any(best.status != OM_INDEXED):
+        print(f'RESULT FAIL not indexed: {best.status.tolist()}, {near.status.tolist()}')
+        return
+
+    def err(m):
+        return np.array([cubic_misorientation(truth[i], m.orientation[0, i]) for i in range(n12)])
+
+    if err(near).max() > 1.0 or np.any(near.rindex[0, :n12] != 0):
+        bad.append(f'[012] errors {np.round(err(near), 1).tolist()} deg, reliability indexes '
+                   f'{np.round(near.rindex[0, :n12], 1).tolist()}')
+    if err(best).min() < 5.0:
+        bad.append(f'the best score alone is right for a [012] pattern: the case no longer tests '
+                   f'near_best ({np.round(err(best), 1).tolist()} deg)')
+    if np.any(near.nindexed[0, :n12] <= best.nindexed[0, :n12]):
+        bad.append(f'[012]: {near.nindexed[0, :n12].tolist()} peaks indexed, '
+                   f'{best.nindexed[0, :n12].tolist()} by the best score')
+    for f in ('dp', 'rotation', 'rindex', 'nindexed', 'map_peak', 'correlation'):
+        a, c = getattr(best, f)[0, n12:], getattr(near, f)[0, n12:]
+        if not np.array_equal(a, c):
+            bad.append(f'{f} changed for [111] or al.img: {a.tolist()} to {c.tolist()}')
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS {n12} noisy [012] patterns within {err(near).max():.1f} degrees, '
+          f'{err(best).min():.0f} or more off by the best score alone; al.img and [111] unchanged')
+
+
+def check_nearbest(dbfn):
+    code, out, err = run_child('nearbest', dbfn)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    if line is not None and line.startswith('RESULT SKIP'):
+        print(f'  near_best: skipped, {line[12:]}')
+        return []
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    return [('orientation by the peaks explained', ok, line[7:] if line else child_failure(code, err))]
+
+
+def ring_background(img, center):
+    '''
+    The direct beam's round background as emaps takes it out before the peak search, worked out
+    here with NumPy: the lower quartile of each ring 1 pixel wide around *center*, never rising
+    outwards, interpolated between the rings.
+    '''
+    import numpy as np
+    yy, xx = np.mgrid[0:img.shape[0], 0:img.shape[1]]
+    r = np.hypot(xx - center[0], yy - center[1])
+    ring = np.floor(r + 0.5).astype(int)
+    rings = np.unique(ring)
+    low = np.minimum.accumulate([np.quantile(img[ring == k], 0.25) for k in rings])
+    return np.interp(r, rings, low)
+
+
+def case_beam(dbfn):
+    '''
+    The peak search with the direct beam's background taken out (remove_beam). Noisy Aluminium
+    zone patterns whose innermost spots sit on the beam's shoulder: the search of the pattern as
+    it is misses those spots, and with remove_beam it finds every one. The peaks are the ones
+    found in the pattern less the background worked out here, and a pattern with the beam blocked
+    is searched as before. In a map of the [011] and [001] patterns, all the orientations come
+    out right and reliable, and without remove_beam at least one is wrong; the [123] patterns
+    match several orientations equally well either way, so they aren't mapped.
+    '''
+    import numpy as np
+    from io import StringIO
+    from contextlib import redirect_stdout
+    from importlib.metadata import version
+    from pyemaps import StackImage, E_NPY, write_im3, OM_INDEXED
+    from pyemaps.orientmap import direct_basis, reciprocal_basis
+    from pyemaps.stackimg import stem4d, ediom, _search_peaks
+
+    headless_plots()
+    try:
+        ediom.searchXPeaks(10.0, 0.6, 3.0, 1)       # no image yet: an error, but the option is there
+    except TypeError:
+        print(f'RESULT SKIP emaps {version("emaps")} searches the pattern as it is')
+        return
+    StackImage.loadDPDB(dbfn)
+    _, gmx = stem4d.getDPDBMetric(9)
+    A = direct_basis(gmx)
+    B = reciprocal_basis(A)
+    p = dict(INDEX_PARAMS, peak_threshold=0.6, min_snr=3.0)
+    center, cc = p['img_center'], p['cc']
+    # zone axis, in-plane angle and the shortest reflections in the zone, up to sign
+    zones = [((0, 1, 1), 40.0, [(1, 1, -1), (1, -1, 1), (2, 0, 0)]),
+             ((0, 1, 1), 100.0, [(1, 1, -1), (1, -1, 1), (2, 0, 0)]),
+             ((0, 0, 1), 15.0, [(2, 0, 0), (0, 2, 0)]),
+             ((1, 2, 3), 75.0, [(1, 1, -1)]),
+             ((1, 2, 3), 160.0, [(1, 1, -1)])]
+    rng = np.random.default_rng(28)
+    truth = [zone_orientation(z, a, A) for z, a, _ in zones]
+    pats = np.array([rng.poisson(synth_pattern(U, B) * 0.4 + 5.0) for U in truth], np.float32)
+
+    def search(img, remove_beam):
+        si = StackImage(None, nformat=E_NPY)
+        si.data = np.ascontiguousarray(img, dtype=np.float32)
+        with redirect_stdout(StringIO()):
+            si.loadImage()
+        stem4d.setVerbose(0)
+        edc = stem4d.cvar.edc
+        edc.cc, edc.sigma = cc, p['sigma']
+        edc.set_center(*center)
+        stem4d.prepareSearch(*center, p['rmin'])
+        n = _search_peaks(p['search_box'], p['peak_threshold'], p['min_snr'], remove_beam)
+        stem4d.setVerbose(1)
+        return np.array([k[:3] for k in ediom.getXKDif(n + 1)[1][1:]], float).reshape(-1, 3)
+
+    bad = []
+    missed, total, found = 0, 0, 0
+    for (zone, _, inner), U, img in zip(zones, truth, pats):
+        g = np.array(inner + [tuple(-h for h in hkl) for hkl in inner]) @ B @ U.T
+        spots = np.array(center) + cc * g[:, :2]
+        old, new = search(img, False), search(img, True)
+        d_old = np.hypot(*(spots[:, None] - old[None, :, :2]).transpose(2, 0, 1)).min(1)
+        d_new = np.hypot(*(spots[:, None] - new[None, :, :2]).transpose(2, 0, 1)).min(1)
+        total += len(spots)
+        missed += int(np.sum(d_old > 2.0))
+        found += int(np.sum(d_new <= 1.0))
+        same = search(img - ring_background(img.astype(float), center), False)
+        if new.shape != same.shape or np.abs(new - same).max() > 0.01:
+            bad.append(f'{zone}: not the peaks of the pattern less its background')
+    if found != total:
+        bad.append(f'{total - found} of {total} spots on the shoulder missed or over 1 pixel off')
+    if missed < total / 2:
+        bad.append(f'the search of the patterns as they are misses only {missed} of {total}: the '
+                   f'case no longer tests remove_beam')
+
+    yy, xx = np.mgrid[0:200, 0:200]
+    blocked = np.where(np.hypot(xx - center[0], yy - center[1]) < 9, 0, pats[0])
+    if not np.array_equal(search(blocked, False), search(blocked, True)):
+        bad.append('a blocked beam is searched differently')
+
+    scan = os.path.join(os.path.dirname(dbfn), f'beam_{os.getpid()}.im3')
+    keep = [i for i, z in enumerate(zones) if z[0] != (1, 2, 3)]
+    pats, truth = pats[keep], [truth[i] for i in keep]
+    write_im3(scan, pats)
+    err = {}
+    try:
+        for remove_beam in (False, True):
+            m = StackImage(scan).mapOrientation(dbfn, scan_shape=(1, len(pats)), progress=False,
+                                                remove_beam=remove_beam, **p)
+            err[remove_beam] = [cubic_misorientation(truth[i], m.orientation[0, i])
+                                if m.status[0, i] == OM_INDEXED else 180.0
+                                for i in range(len(pats))]
+    finally:
+        os.remove(scan)
+    if max(err[True]) > 1.0 or not m.reliable().all():
+        bad.append(f'errors {np.round(err[True], 1).tolist()} deg, reliability indexes '
+                   f'{np.round(m.rindex[0], 1).tolist()}')
+    if max(err[False]) < 10.0:
+        bad.append('no wrong orientation without remove_beam: the case no longer tests it')
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS all {total} spots on the beam\'s shoulder found, {missed} of them missed '
+          f'without remove_beam; {len(pats)} orientations within {max(err[True]):.1f} degrees, '
+          f'{sum(e > 10 for e in err[False])} wrong without it')
+
+
+def check_beam(dbfn):
+    code, out, err = run_child('beam', dbfn)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    if line is not None and line.startswith('RESULT SKIP'):
+        print(f'  remove_beam: skipped, {line[12:]}')
+        return []
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    return [("spots on the direct beam's shoulder", ok,
+             line[7:] if line else child_failure(code, err))]
+
+
+def check_explained(dbfn):
+    code, out, err = run_child('explained', dbfn)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    if line is not None and line.startswith('RESULT SKIP'):
+        print(f'  explained share: skipped, {line[12:]}')
+        return []
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    return [("share of the peaks' intensity explained", ok,
+             line[7:] if line else child_failure(code, err))]
 
 
 def check_filter(dbfn):
@@ -3324,6 +3668,12 @@ if __name__ == '__main__':
             case_rmaxreach(*rest)
         elif kind == 'filter':
             case_filter(*rest)
+        elif kind == 'explained':
+            case_explained(*rest)
+        elif kind == 'beam':
+            case_beam(*rest)
+        elif kind == 'nearbest':
+            case_nearbest(*rest)
         elif kind == 'scananalysis':
             case_scananalysis(*rest)
         elif kind == 'scanlicense':

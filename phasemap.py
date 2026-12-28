@@ -205,7 +205,7 @@ class PhaseMap:
             data[f'map{p}_corners'] = m.corners
             data[f'map{p}_database'] = np.array(m.database)
             data[f'map{p}_params'] = np.array(repr(m.params))
-            for f in _FIELDS:
+            for f in _FIELDS + ('explained',):
                 data[f'map{p}_{f}'] = getattr(m, f)
         np.savez_compressed(path, **data)
 
@@ -218,6 +218,8 @@ class PhaseMap:
             maps = []
             for p in range(len(names)):
                 kw = {f: z[f'map{p}_{f}'] for f in _FIELDS}
+                if f'map{p}_explained' in z.files:      # not in maps from before pyEMAPS 2.19.0
+                    kw['explained'] = z[f'map{p}_explained']
                 maps.append(OrientationMap(
                     tuple(z[f'map{p}_scan_shape']), basis=z[f'map{p}_basis'],
                     corners=z[f'map{p}_corners'], database=str(z[f'map{p}_database']),

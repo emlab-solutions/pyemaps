@@ -40,6 +40,7 @@ an :py:class:`~pyemaps.orientmap.OrientationMap`. It takes the same parameters a
    print(omap)              # how many patterns were indexed, and how many reliably
    omap.show()              # the orientation map, coloured by beam direction, with its key
    omap.show('rindex')      # the reliability index at each scan point
+   omap.show('explained')   # how much of each pattern its orientation explains, 0 to 1
    omap.save('scan_map.npz')
 
 Indexing uses all the computer's cores. On a 6-core laptop it takes about 0.03 seconds per
@@ -61,6 +62,13 @@ the spots are often fainter and noisier, and it can miss them all. Try 0.6 to 0.
 *min_snr* 3 to keep the background out of the peak list. A higher *min_snr*, such as 5, starts
 dropping weak real peaks.
 
+The direct beam's background is taken out of each pattern before the search, as in *indexImage*,
+so that the spots on the beam's shoulder are found too (see :doc:`indexing`). Without them a
+pattern can match a wrong orientation, and with a high reliability index: on simulated Aluminium
+patterns whose innermost spots are 12 pixels from the center of a beam 14 pixels wide at half
+height, every [011] pattern came out wrong without it, and every one right with it. Keep *rmin*
+smaller than the distance of the innermost spots.
+
 The best *scaling_option* and *peak_threshold* depend on the data, so try a few on some patterns
 first, and check the map against patterns you can index by hand. ``(2, 2)`` compares intensities
 on a logarithmic scale, and ``(5, 5)`` compares peak positions only. On simulated patterns of
@@ -76,6 +84,8 @@ The map holds, for each pattern:
 - *dp* and *rotation*: the best matching database pattern and its in-plane rotation, as
   *indexImage* reports them; *correlation*, *rindex* (the reliability index), *npeaks* and
   *nindexed*.
+- *explained*: the share, 0 to 1, of the intensity of the diffraction peaks found that the
+  orientation accounts for. It needs emaps 2.16.0 or later.
 - *orientation*: the orientation matrix U, which turns a vector's components in the crystal
   frame into its components in the image frame: x along the image columns, y down the rows and
   z into the image, along the beam. The crystal frame has x along a, and y in the plane of a and
@@ -87,7 +97,23 @@ The map holds, for each pattern:
 direction within the database's orientation region: for a cubic crystal, [001] is red, [011]
 green and [111] blue. Patterns that aren't
 :py:meth:`~pyemaps.orientmap.OrientationMap.reliable`, with a reliability index below 5 or
-fewer than 3 peaks indexed, are black.
+fewer than 4 peaks indexed, are black.
+
+When several orientations score within 10% of the best, the map takes the one that explains the
+most of the peaks found (*near_best*; needs emaps 2.16.0 or later). This matters where a row of
+bright spots dominates the pattern, as in Aluminium [012]: every orientation about that row scores
+alike, and only the faint spots beside it tell them apart. When the orientation taken isn't the
+best-scoring one its reliability index is 0, so it stays out of the reliable ones: check such a
+pattern by hand, or try ``(2, 2)`` scaling, which weighs the faint spots more.
+``near_best=0`` always takes the best score.
+
+The reliability index tells how far the best orientation stands out from the second best, not how
+well it fits, so a wrong orientation can pass. ``omap.show('explained')`` shows how much of each
+pattern its orientation explains: a low value means bright spots it doesn't account for. For a
+scan of large, separate grains, ``omap.show(min_explained=0.7)`` also blackens the patterns with
+fewer than 7 peaks indexed whose orientation explains less than 70% of the intensity. Where grains
+overlap, that drops right orientations too: part of the pattern's intensity belongs to another
+grain, so no single orientation explains all of it.
 
 A diffraction pattern from the zero-order Laue zone looks the same for an orientation and for
 the same orientation turned 180 degrees about the beam, so the map can't tell those two apart.
