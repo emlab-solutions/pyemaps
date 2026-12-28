@@ -42,7 +42,7 @@ import sys
 
 import numpy as np
 
-from pyemaps import EM_INT, StackImage, XDPImageError, fit_window
+from pyemaps import EM_INT, StackImage, fit_window
 from pyemaps.fileutils import sample_data
 
 SCAN_SHAPE = (30, 30)       # scan rows and columns
@@ -55,14 +55,9 @@ def cepstral_stem(image_file):
     scan = StackImage(image_file, ndtype=EM_INT)
     average = scan.averagePattern()
     power = scan.cepstrum('power', size=SIZE)                   # 900 x 256 x 256
-    differential = scan.cepstrum('differential', size=SIZE)     # against the average pattern
-
-    # the differential cepstra as a scan of their own, for a virtual detector on them
-    cepstra = StackImage.from_array(differential, scan_shape=SCAN_SHAPE)
-    ret, adf = cepstra.generateBDF(center=(SIZE / 2, SIZE / 2), rads=RING)
-    if ret != 0:
-        raise XDPImageError('The Cepstral ADF image failed')
-    return average, power.mean(axis=0), np.array(adf, dtype=float).reshape(SCAN_SHAPE)
+    # straight from the scan to the image, against the average pattern
+    adf = scan.cepstralImage('differential', rads=RING, size=SIZE, scan_shape=SCAN_SHAPE)
+    return average, power.mean(axis=0), adf
 
 
 def show(average, mean_power, adf):

@@ -102,7 +102,7 @@ shows the pattern. If the installation fails, see the
 [FAQ](https://emlab-solutions.github.io/pyemaps/faq.html).
 
 **Have an NVIDIA GPU?** Large dynamical diffraction (Bloch) runs are 5 to 11 times faster on it.
-Check that pyEMAPS can use it, then install NVIDIA's libraries (about 650 MB):
+Check that pyEMAPS can use it, then install NVIDIA's libraries (about 1 GB):
 
 ```
 pyemaps --device

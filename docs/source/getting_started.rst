@@ -61,7 +61,8 @@ Dynamic diffraction on an NVIDIA GPU
 
 Large dynamic diffraction (Bloch) runs are several times faster on an NVIDIA GPU from 2018 or
 newer (Turing: GeForce GTX 16 and RTX 20 series, or later), with NVIDIA driver 580 or newer.
-First check that yours qualifies:
+Cepstral STEM images of large scans are too (see :doc:`user_guide/stem4d/cepstral`). First check
+that yours qualifies:
 
 .. code-block:: console
 
@@ -69,7 +70,7 @@ First check that yours qualifies:
 
 It prints the CPU, and on a computer with an NVIDIA GPU, whether Bloch images can use it. If they
 can, or it tells you to install NVIDIA's CUDA libraries, install the ``gpu`` extra, which adds
-them (about 650 MB):
+them (about 1 GB):
 
 .. code-block:: console
 
