@@ -52,6 +52,9 @@ What it checks:
   on the aluminium patterns as a cutoff of 0.05, which they all pass; a cutoff of 0.1 must
   differ for some wrong-lattice pattern. emaps 2.14.0 and earlier took 0 as a cutoff of 0.1
   and failed counts above the database size, so the check is skipped there.
+- rmin: the peak search leaves out the spots within rmin of the center, and finds those beyond
+  it, in every direction. emaps 2.15.0 and earlier had the circle half a search kernel off,
+  toward the pattern's top left, so the check is skipped there.
 
 Each case runs in its own process, so a crash in the native code fails that case instead
 of the whole run. indexImage always shows its plots; the indexing cases draw them off screen,
@@ -470,6 +473,64 @@ def case_peaksnr():
     else:
         print(f'RESULT PASS min_snr 5 finds {rec5:.0%} of {len(spots)} spots with {false5} false '
               f'peaks; without it, {len(loose)} peaks')
+
+
+def case_rmincircle():
+    '''
+    rmin's circle is centered on the pattern: of single spots in 16 directions, the peak search
+    leaves out those within rmin and finds those beyond, close to the circle on both sides. The
+    pattern isn't square and its center lies between pixels, off the middle, so swapped rows and
+    columns show too.
+    '''
+    from importlib.metadata import version
+    import numpy as np
+    from io import StringIO
+    from contextlib import redirect_stdout
+    from pyemaps import StackImage, E_NPY
+    from pyemaps.stackimg import stem4d, ediom, _search_peaks
+
+    emaps_version = version('emaps')
+    if tuple(int(x) for x in re.findall(r'\d+', emaps_version)[:3]) <= (2, 15, 0):
+        print(f"RESULT SKIP emaps {emaps_version} has rmin's circle off the center")
+        return
+
+    (rows, cols), (cc, cr), rmin = (220, 250), (131.3, 104.6), 40.0
+    yy, xx = np.mgrid[0:rows, 0:cols].astype(float)
+
+    def spot(col, row, height):                        # 6 pixels wide at half its height
+        return height * np.exp(-4 * np.log(2) * ((xx - col) ** 2 + (yy - row) ** 2) / 36)
+
+    # spots far from the circle, so that every pattern has peaks to find
+    far = 10.0 + sum(spot(cc + 80 * np.cos(a), cr + 80 * np.sin(a), 1000.0)
+                     for a in np.radians((20, 110, 200, 290)))
+    stem4d.setVerbose(0)
+    edc = stem4d.cvar.edc
+
+    def found(radius, angle):
+        col, row = cc + radius * np.cos(angle), cr + radius * np.sin(angle)
+        si = StackImage(None, nformat=E_NPY)
+        si.data = (far + spot(col, row, 900.0)).astype(np.float32)
+        with redirect_stdout(StringIO()):
+            si.loadImage()
+        edc.sigma = 3.0
+        edc.set_center(cc, cr)
+        stem4d.prepareSearch(cc, cr, rmin)
+        n = _search_peaks(10.0, 0.8, 0)
+        if n is None or n < 4:
+            raise RuntimeError(f'the search found {n} peaks, fewer than the 4 far spots')
+        pk = np.array([(k[0], k[1]) for k in ediom.getXKDif(n + 1)[1]], float)
+        return bool(np.any(np.hypot(pk[:, 0] - col, pk[:, 1] - row) < 2))
+
+    directions = np.arange(0, 360, 22.5).tolist()
+    bad = []
+    for radius in (36.0, 38.5, 41.5, 44.0):
+        wrong = [d for d in directions if found(radius, np.radians(d)) != (radius > rmin)]
+        if wrong:
+            what = 'missed' if radius > rmin else 'not left out'
+            bad.append(f'spots {radius} pixels out {what} at {wrong} degrees (0 right, 90 down)')
+    print(f'RESULT FAIL rmin {rmin}: {bad}' if bad else
+          f'RESULT PASS rmin {rmin}: spots 36 and 38.5 pixels out are left out, those at 41.5 and '
+          f'44 found, in {len(directions)} directions')
 
 
 def scan_groups(rng, rows=12, cols=12, size=128):
@@ -2818,6 +2879,16 @@ def check_peak_snr():
     return [('peak search min_snr', ok, line[7:] if line else child_failure(code, err))]
 
 
+def check_rmin_circle():
+    code, out, err = run_child('rmincircle')
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    if line is not None and line.startswith('RESULT SKIP'):
+        print(f'  peak search rmin: skipped, {line[12:]}')
+        return []
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    return [('peak search rmin', ok, line[7:] if line else child_failure(code, err))]
+
+
 def check_scananalysis():
     import tempfile
     results = []
@@ -3174,6 +3245,7 @@ def main():
         results += check_files()
         results += check_rowcol()
         results += check_peak_snr()
+        results += check_rmin_circle()
         results += check_scananalysis()
         results += check_cepstrum()
         results += check_centering()
@@ -3246,6 +3318,8 @@ if __name__ == '__main__':
             case_phaselicense()
         elif kind == 'peaksnr':
             case_peaksnr()
+        elif kind == 'rmincircle':
+            case_rmincircle()
         elif kind == 'rmaxreach':
             case_rmaxreach(*rest)
         elif kind == 'filter':
