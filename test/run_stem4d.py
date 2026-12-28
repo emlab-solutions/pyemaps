@@ -2298,6 +2298,85 @@ def case_scanmemory(tmp):
               f'parts and the 16-bit file header all check out')
 
 
+def case_scanblocks():
+    """Results larger than one emaps call returns come in blocks of patterns (emaps 2.16.0;
+    earlier, one pattern a call): identical to one call's, whatever the size of the blocks, and
+    emaps refuses a block that the scan or the output doesn't hold."""
+    import numpy as np
+    from pyemaps import StackImage, stackimg, stem4d
+    pats = fem_scan()
+    n, h, w = pats.shape
+    c = (68.3, 63.7)
+    scan = StackImage.from_array(pats, (4, 5))
+    methods = {
+        'cepstrum, power': ('stackCepstrum', lambda: scan.cepstrum(size=32, fft_size=256)),
+        'cepstrum, differential': ('stackCepstrum',
+                                   lambda: scan.cepstrum('differential', size=64, fft_size=256)),
+        'polarTransform': ('stackPolarTransform', lambda: scan.polarTransform(c)),
+    }
+    blocks = hasattr(stem4d, 'STACK_BLOCKS')
+    flag = getattr(stem4d, 'STACK_BLOCKS', None)
+    lim = stackimg._MAX_CALL_VALUES, stackimg._SCAN_PART_VALUES
+    fails, made = [], []
+    for name, (routine, call) in methods.items():
+        whole = call()
+        per = whole[0].size
+        real = getattr(stem4d, routine)
+
+        def spy(*args):
+            made.append((args[-2], args[-1] / per))      # the first pattern, and how many
+            return real(*args)
+
+        def expect(step, what):
+            made.clear()
+            got = call()
+            want = [(f, min(step, n - f)) for f in range(0, n, step)]
+            if made != want:
+                fails.append(f'{name}, {what}: the calls were {made}, not {want}')
+            if not np.array_equal(got, whole):
+                fails.append(f'{name}, {what}: differs from one call')
+
+        try:
+            setattr(stem4d, routine, spy)
+            stackimg._MAX_CALL_VALUES = n * per - 1      # one value too many for one call
+            for step in (1, 3, 7, n - 1) if blocks else ():
+                stackimg._SCAN_PART_VALUES = step * per + per // 2     # a part-filled block
+                expect(step, f'blocks of {step}')
+            stackimg._SCAN_PART_VALUES = lim[1]
+            if blocks:
+                del stem4d.STACK_BLOCKS
+            expect(1, 'an emaps without blocks')
+            stackimg._MAX_CALL_VALUES = n * per          # just fits in one call
+            made.clear()
+            if not np.array_equal(call(), whole) or made != [(-1, n)]:
+                fails.append(f'{name}: results that fit in one call took {made}')
+        finally:
+            setattr(stem4d, routine, real)
+            stackimg._MAX_CALL_VALUES, stackimg._SCAN_PART_VALUES = lim
+            if blocks:
+                stem4d.STACK_BLOCKS = flag
+        # the routine itself: (first pattern, output values), refused
+        args = ((0, np.zeros(1, np.float32), 256, whole.shape[1], 80.0, 1.0)
+                if routine == 'stackCepstrum' else (*c, 360.0 / whole.shape[2]))
+        ok = [(-1, n * per), (0, per), (n - 1, per)]
+        bad = [(n, per), (n - 1, 2 * per), (0, (n + 1) * per), (0, per - 1), (0, per + 1),
+               (-1, per), (-1, (n + 1) * per)]
+        if blocks:
+            ok += [(0, n * per), (4, 9 * per), (n - 2, 2 * per)]
+            bad += [(3, 2 * per + 1)]
+        for page, olen in ok + bad:
+            code = real(*args, page, olen)[0]
+            if (code == 0) != ((page, olen) in ok):
+                fails.append(f'{routine} for {olen / per:g} patterns from {page}: code {code}')
+    if fails:
+        print('RESULT FAIL ' + '; '.join(fails))
+    else:
+        print(f'RESULT PASS {len(methods)} results of {n} patterns are identical '
+              + ('in blocks of 1, 3, 7 and 19 patterns, ' if blocks else '')
+              + 'one pattern a call and in one call; blocks past the end of the scan or of part '
+                'of a pattern are refused')
+
+
 def run_child(*args):
     p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case', *args],
                        capture_output=True, text=True, cwd=HERE)
@@ -3556,10 +3635,14 @@ def check_pca():
 def check_scanmemory():
     import tempfile
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        code, out, err = run_child('scanmemory', tmp)
-    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
-    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
-    return [('Scans in memory', ok, line[7:] if line else child_failure(code, err))]
+        runs = [('Scans in memory', run_child('scanmemory', tmp)),
+                ('Results in blocks', run_child('scanblocks'))]
+    results = []
+    for name, (code, out, err) in runs:
+        line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+        ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+        results.append((name, ok, line[7:] if line else child_failure(code, err)))
+    return results
 
 
 def summary_line(lines, key):
@@ -3708,5 +3791,7 @@ if __name__ == '__main__':
             case_pcalicense(*rest)
         elif kind == 'scanmemory':
             case_scanmemory(*rest)
+        elif kind == 'scanblocks':
+            case_scanblocks(*rest)
         sys.exit(0)
     sys.exit(main())
