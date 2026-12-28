@@ -99,6 +99,14 @@ green and [111] blue. Patterns that aren't
 :py:meth:`~pyemaps.orientmap.OrientationMap.reliable`, with a reliability index below 5 or
 fewer than 4 peaks indexed, are black.
 
+When several orientations score within 10% of the best, the map takes the one that explains the
+most of the peaks found (*near_best*; needs emaps 2.16.0 or later). This matters where a row of
+bright spots dominates the pattern, as in Aluminium [012]: every orientation about that row scores
+alike, and only the faint spots beside it tell them apart. When the orientation taken isn't the
+best-scoring one its reliability index is 0, so it stays out of the reliable ones: check such a
+pattern by hand, or try ``(2, 2)`` scaling, which weighs the faint spots more.
+``near_best=0`` always takes the best score.
+
 The reliability index tells how far the best orientation stands out from the second best, not how
 well it fits, so a wrong orientation can pass. ``omap.show('explained')`` shows how much of each
 pattern its orientation explains: a low value means bright spots it doesn't account for. For a

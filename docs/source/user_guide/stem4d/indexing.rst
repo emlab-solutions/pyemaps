@@ -79,6 +79,11 @@ to leave out the beam itself: keep it smaller than the distance of the innermost
 ``remove_beam=False`` searches the pattern as it is. Taking the beam out needs emaps 2.16.0 or
 later.
 
+*indexImage* takes the orientation whose database pattern matches best. When others score within
+10% of it, it takes the one of them that explains the most peaks, and reports a reliability index
+of 0 if that isn't the best-scoring one; see *near_best* in
+:py:obj:`StackImage.indexImage <pyemaps.stackimg.StackImage.indexImage>`.
+
 .. note::
 
    Diffraction pattern indexing supports crystals of any crystal system, with these limits:

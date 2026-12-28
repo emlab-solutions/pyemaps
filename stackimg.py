@@ -255,11 +255,23 @@ def _check_rmax(rmax, rmin):
                          f'not {rmax!r}')
 
 
-def _index_peaks(rmin, soption, filter_threshold, rmax):
+def _check_near_best(near_best):
+    '''Raise ValueError unless *near_best* is a fraction from 0 to below 1.'''
+    if not 0 <= near_best < 1:
+        raise ValueError(f'near_best must be 0 or more and below 1, not {near_best}')
+
+
+def _index_peaks(rmin, soption, filter_threshold, rmax, near_best=0.1):
     '''
     Run the backend indexing. *rmax* needs an emaps that has it; with None (the automatic outer
-    radius), indexing runs as in every emaps.
+    radius), indexing runs as in every emaps. An emaps without *near_best* takes the best score.
     '''
+    if near_best:
+        try:
+            return ediom.indexXPeaks(rmin, soption, filter_threshold, 1, 0, 0, 0, -1, 1,
+                                     float(rmax or 0), float(near_best))
+        except TypeError:
+            pass                        # emaps 2.15.0 or earlier
     if rmax is None:
         return ediom.indexXPeaks(rmin, soption, filter_threshold)
     try:
@@ -1675,7 +1687,8 @@ class StackImage():
                    bDebug                  = False,
                    min_snr                 = 0.0,
                    rmax                    = None,
-                   remove_beam             = True
+                   remove_beam             = True,
+                   near_best               = 0.1
               ):
         """
         Find the diffraction peaks in the experimental image and index them against a diffraction
@@ -1741,13 +1754,21 @@ class StackImage():
             and earlier did. Needs emaps 2.16.0 or later; an earlier one searches the pattern as
             it is.
         :type remove_beam: bool, optional
+        :param near_best: of the orientations whose matching score is within this fraction of the
+            best one, take the one that explains the most of the peaks found. Where a few bright
+            spots in a row dominate a pattern, every orientation about that row scores alike,
+            and the faint spots beside the row tell which one is right. The reliability index is
+            0 when the orientation taken isn't the best-scoring one. 0 takes the best score, as
+            pyEMAPS 2.18 and earlier did. Needs emaps 2.16.0 or later; an earlier one takes the
+            best score.
+        :type near_best: float, optional
         :return: 0 on success. -1, or the backend's error code, if the peak search or the indexing
             fails; fewer than four peaks found counts as a failure.
         :rtype: int
         :raise ~pyemaps.errors.XDPImageError: if *scaling_option* is out of range, or the database or
             the image can't be loaded.
-        :raise ValueError: if *img_center* is outside the image, or *rmax* isn't larger than
-            *rmin*.
+        :raise ValueError: if *img_center* is outside the image, *rmax* isn't larger than
+            *rmin*, or *near_best* isn't from 0 to below 1.
 
         The image measurements, *cc* to *rmin*, need to be accurate: errors in them can spoil the
         peak search and the indexing. The remaining parameters tune the search and the indexing.
@@ -1859,7 +1880,7 @@ class StackImage():
         edc.sigma = sigma
 
         # validate image center
-        
+        _check_near_best(near_best)
         if img_center[0] < 0 or img_center[0] > self.dim[0] or \
             img_center[1] < 0 or img_center[1] >self.dim[1]:
             raise ValueError('Point of interest on Experimental image invalid')
@@ -1893,7 +1914,7 @@ class StackImage():
         if bDebug:
             self.viewExpImage(peakDP=True, title = 'Experimental Diffraction Image', iShow = False)
         
-        ret = _index_peaks(rmin, soption, filter_threshold, rmax)
+        ret = _index_peaks(rmin, soption, filter_threshold, rmax, near_best)
 
         if ret != 0:
             print(f'Error indexing experimental image for DP')
@@ -1925,7 +1946,8 @@ class StackImage():
                        progress                = True,
                        min_snr                 = 0.0,
                        rmax                    = None,
-                       remove_beam             = True
+                       remove_beam             = True,
+                       near_best               = 0.1
                        ):
         """
         Index every pattern of a scan against a diffraction pattern database, giving the
@@ -1987,12 +2009,18 @@ class StackImage():
             found too. Needs emaps 2.16.0 or later; an earlier one searches the patterns as they
             are.
         :type remove_beam: bool, optional
+        :param near_best: of the orientations scoring within this fraction of the best one, take
+            the one that explains the most peaks, as in *indexImage*; its reliability index is 0
+            when another scores higher. 0 takes the best score. Needs emaps 2.16.0 or later; an
+            earlier one takes the best score.
+        :type near_best: float, optional
         :return: the orientation map.
         :rtype: :py:class:`~pyemaps.orientmap.OrientationMap`
         :raise ~pyemaps.errors.XDPImageError: if *scaling_option* or *scan_shape* is invalid,
             the database or the image can't be loaded, or the installed emaps is too old for
             orientation mapping.
-        :raise ValueError: if *img_center* is outside the image.
+        :raise ValueError: if *img_center* is outside the image, or *near_best* isn't from 0 to
+            below 1.
 
         Indexing takes about 0.03 seconds per pattern, so a 64 x 64 scan takes about 2 minutes.
         Try the parameters on a few patterns with
@@ -2026,11 +2054,11 @@ class StackImage():
         """
         return self._map_scan(dpdbfn, cc, sigma, img_center, rmin, search_box,
                               scaling_option, filter_threshold, peak_threshold, scan_shape,
-                              progress, min_snr, rmax, remove_beam)
+                              progress, min_snr, rmax, remove_beam, near_best)
 
     def _map_scan(self, dpdbfn, cc, sigma, img_center, rmin, search_box, scaling_option,
                   filter_threshold, peak_threshold, scan_shape, progress, min_snr, rmax,
-                  remove_beam, on_loaded=None, on_pattern=None, label='Orientation map'):
+                  remove_beam, near_best, on_loaded=None, on_pattern=None, label='Orientation map'):
         # mapOrientation's work, with two hooks: on_loaded() once the database is loaded, and
         # on_pattern(k, status, searched) after pattern k, searched telling whether its peak
         # search ran
@@ -2076,6 +2104,7 @@ class StackImage():
            img_center[1] < 0 or img_center[1] > self.dim[1]:
             raise ValueError('Point of interest on Experimental image invalid')
         _check_rmax(rmax, rmin)
+        _check_near_best(near_best)
         _check_reach(dpdbfn, cc, img_center, self.dim, rmax)
 
         status = np.full(npat, OM_NOT_RUN, dtype=np.int8)
@@ -2105,7 +2134,7 @@ class StackImage():
             npeaks[k] = max(n, 0)
             if n <= 3:
                 return OM_FEW_PEAKS if n >= 0 else OM_FAILED
-            ret = _index_peaks(rmin, soption, filter_threshold, rmax)
+            ret = _index_peaks(rmin, soption, filter_threshold, rmax, near_best)
             r = stem4d.getIndexResult()
             if ret != 0 or r[0] != 0:
                 return OM_FAILED
@@ -2140,7 +2169,8 @@ class StackImage():
         params = dict(cc=cc, sigma=sigma, img_center=tuple(img_center), rmin=rmin,
                       search_box=search_box, scaling_option=tuple(scaling_option),
                       filter_threshold=filter_threshold, peak_threshold=peak_threshold,
-                      min_snr=min_snr, rmax=rmax, remove_beam=remove_beam)
+                      min_snr=min_snr, rmax=rmax, remove_beam=remove_beam,
+                      near_best=near_best)
         return OrientationMap(scan_shape, status, dp, fields['rotation'],
                               fields['correlation'], fields['map_peak'], fields['rindex'],
                               npeaks, nindexed, orientation, geometry.basis,
@@ -2165,7 +2195,8 @@ class StackImage():
                   min_confidence          = 0.2,
                   min_rindex              = 5.0,
                   orientation_weight      = 0.0,
-                  remove_beam             = True
+                  remove_beam             = True,
+                  near_best               = 0.1
                   ):
         """
         Map which of several crystal phases each pattern of a scan belongs to, with one
@@ -2268,7 +2299,8 @@ class StackImage():
                 maps.append(self._map_scan(phases[name], cc, sigma, img_center, rmin,
                                            search_box, scaling_option, filter_threshold,
                                            peak_threshold, scan_shape, progress, min_snr, rmax,
-                                           remove_beam, on_loaded=on_loaded, on_pattern=on_pattern,
+                                           remove_beam, near_best,
+                                           on_loaded=on_loaded, on_pattern=on_pattern,
                                            label=f'Phase map, {name}'))
             _check_phase_map(stem4d.phaseMapDecide(float(min_confidence), float(min_rindex),
                                                    float(orientation_weight)), 'decide')

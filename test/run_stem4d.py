@@ -45,6 +45,9 @@ What it checks:
   the beam's background out, and missed without; the peaks are those of the pattern less the same
   background worked out with NumPy; a pattern with the beam blocked is searched as before; and the
   orientations come out right. Skipped on emaps 2.15.0 and earlier.
+- near_best: noisy Aluminium [012] patterns, whose bright row of spots several orientations match
+  alike, come out right by the peaks explained, with a reliability index of 0, and wrong by the
+  best score alone; [111] and al.img don't change. Skipped on emaps 2.15.0 and earlier.
 - phase map: StackImage.mapPhases on a 3 x 3 scan of synthetic Aluminium and Copper
   patterns (both FCC, 4.05 and 3.61 A) and a blank one, against both phases' databases: at
   least 3 in 4 of the Al and Cu patterns decided, every decided one right, the blank one without
@@ -381,6 +384,7 @@ def case_orientmap(dbfn, tmp):
         return a.reshape((-1,) + a.shape[2:])
 
     status, U = flat(m.status), flat(m.orientation)
+    has_near_best = backend_has_near_best()
     bad = []
     for i, (zone, angle) in enumerate(MAP_ZONES):
         if status[i] != OM_INDEXED:
@@ -389,7 +393,10 @@ def case_orientmap(dbfn, tmp):
         mis = cubic_misorientation(truth[i], U[i])
         print(f'MAP {zone}: misorientation {mis:.3f} deg, reliability {flat(m.rindex)[i]:.2f}, '
               f'{flat(m.nindexed)[i]} indexed')
-        if mis > 1.0 or not flat(m.reliable())[i]:
+        # [012]: a bright row of spots, so other orientations about it score a little higher; the
+        # right one is taken for the peaks it explains, with a reliability index of 0 (near_best)
+        ok = flat(m.rindex)[i] == 0 if zone == (0, 1, 2) and has_near_best else flat(m.reliable())[i]
+        if mis > 1.0 or not ok:
             bad.append(f'{zone}: {mis:.2f} deg, reliability {flat(m.rindex)[i]:.2f}')
     print(f'MAPAL {base.dp[0, 0]} {base.rotation[0, 0]:.3f} {base.rindex[0, 0]:.4f} '
           f'{base.nindexed[0, 0]}')
@@ -2397,6 +2404,7 @@ def run_indexing():
     results += check_filter(dbfn)
     results += check_explained(dbfn)
     results += check_beam(dbfn)
+    results += check_nearbest(dbfn)
     try:
         os.remove(dbfn)
     except OSError:
@@ -2745,6 +2753,97 @@ def case_explained(dbfn):
     stem4d.setVerbose(1)
     print(f'RESULT FAIL {bad}' if bad else f'RESULT PASS {"; ".join(said)}; indexed again, no '
                                            f'peak keeps an old mark')
+
+
+def backend_has_near_best():
+    '''Whether the installed emaps can choose by the peaks explained (emaps 2.16.0 and later).'''
+    from pyemaps.stackimg import ediom
+    try:
+        # a wrong type for it, so nothing runs: an emaps without it counts the arguments instead
+        ediom.indexXPeaks(10.0, 12, 0.0, 1, 0, 0, 0, -1, 1, 0.0, 'x')
+    except TypeError as e:
+        return 'at most' not in str(e)
+    return True
+
+def case_nearbest(dbfn):
+    '''
+    near_best: noisy Aluminium [012] patterns, a bright row of spots and four faint ones beside
+    it. By the best score alone they match another orientation about the row; among the
+    orientations within 10% of it, the right one explains the most peaks and must be taken, with
+    a reliability index of 0. Where nothing else scores within 10%, as on al.img and [111], and
+    where nothing explains more peaks, near_best changes nothing. Values outside 0 to 1 are
+    refused.
+    '''
+    import numpy as np
+    from importlib.metadata import version
+    from pyemaps import StackImage, write_im3, OM_INDEXED
+    from pyemaps.orientmap import direct_basis, reciprocal_basis
+    from pyemaps.stackimg import stem4d
+
+    headless_plots()
+    if not backend_has_near_best():
+        print(f'RESULT SKIP emaps {version("emaps")} takes the best score')
+        return
+    StackImage.loadDPDB(dbfn)
+    _, gmx = stem4d.getDPDBMetric(9)
+    A = direct_basis(gmx)
+    B = reciprocal_basis(A)
+    rng = np.random.default_rng(12)
+    truth = [zone_orientation((0, 1, 2), a, A) for a in (20.0, 95.0, 170.0, 245.0, 320.0)]
+    truth += [zone_orientation((1, 1, 1), 17.0, A)]
+    n12 = len(truth) - 1
+    pats = np.array([rng.poisson(synth_pattern(U, B) * 0.4 + 5.0) for U in truth], np.float32)
+    al = StackImage(str(ALIMG))
+    al.loadImage()
+    pats = np.concatenate([pats, np.array(al.data, np.float32).reshape(1, 200, 200)])
+    p = dict(INDEX_PARAMS, peak_threshold=0.6, min_snr=3.0, progress=False,
+             scan_shape=(1, len(pats)))
+    scan = os.path.join(os.path.dirname(dbfn), f'nearbest_{os.getpid()}.im3')
+    write_im3(scan, pats)
+    bad = []
+    try:
+        best, near = (StackImage(scan).mapOrientation(dbfn, near_best=v, **p) for v in (0, 0.1))
+        for v in (-0.1, 1.0):
+            try:
+                StackImage(scan).mapOrientation(dbfn, near_best=v, **p)
+                bad.append(f'near_best {v} was accepted')
+            except ValueError:
+                pass
+    finally:
+        os.remove(scan)
+    if np.any(near.status != OM_INDEXED) or np.any(best.status != OM_INDEXED):
+        print(f'RESULT FAIL not indexed: {best.status.tolist()}, {near.status.tolist()}')
+        return
+
+    def err(m):
+        return np.array([cubic_misorientation(truth[i], m.orientation[0, i]) for i in range(n12)])
+
+    if err(near).max() > 1.0 or np.any(near.rindex[0, :n12] != 0):
+        bad.append(f'[012] errors {np.round(err(near), 1).tolist()} deg, reliability indexes '
+                   f'{np.round(near.rindex[0, :n12], 1).tolist()}')
+    if err(best).min() < 5.0:
+        bad.append(f'the best score alone is right for a [012] pattern: the case no longer tests '
+                   f'near_best ({np.round(err(best), 1).tolist()} deg)')
+    if np.any(near.nindexed[0, :n12] <= best.nindexed[0, :n12]):
+        bad.append(f'[012]: {near.nindexed[0, :n12].tolist()} peaks indexed, '
+                   f'{best.nindexed[0, :n12].tolist()} by the best score')
+    for f in ('dp', 'rotation', 'rindex', 'nindexed', 'map_peak', 'correlation'):
+        a, c = getattr(best, f)[0, n12:], getattr(near, f)[0, n12:]
+        if not np.array_equal(a, c):
+            bad.append(f'{f} changed for [111] or al.img: {a.tolist()} to {c.tolist()}')
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS {n12} noisy [012] patterns within {err(near).max():.1f} degrees, '
+          f'{err(best).min():.0f} or more off by the best score alone; al.img and [111] unchanged')
+
+
+def check_nearbest(dbfn):
+    code, out, err = run_child('nearbest', dbfn)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    if line is not None and line.startswith('RESULT SKIP'):
+        print(f'  near_best: skipped, {line[12:]}')
+        return []
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    return [('orientation by the peaks explained', ok, line[7:] if line else child_failure(code, err))]
 
 
 def ring_background(img, center):
@@ -3499,6 +3598,8 @@ if __name__ == '__main__':
             case_explained(*rest)
         elif kind == 'beam':
             case_beam(*rest)
+        elif kind == 'nearbest':
+            case_nearbest(*rest)
         elif kind == 'scananalysis':
             case_scananalysis(*rest)
         elif kind == 'scanlicense':

@@ -209,7 +209,8 @@ class OrientationMap:
         :param rotation: its in-plane rotation, in degrees.
         :param correlation: correlation of the experimental and the database pattern.
         :param map_peak: peak of the matching index map.
-        :param rindex: reliability index; above 5 means the indexing succeeded.
+        :param rindex: reliability index; above 5 means the indexing succeeded. 0 where the
+            orientation was chosen by the peaks it explains and another scores higher.
         :param npeaks: peaks found in the pattern.
         :param nindexed: peaks indexed.
         :param orientation: orientation matrices, shape (rows, columns, 3, 3); NaN where not
