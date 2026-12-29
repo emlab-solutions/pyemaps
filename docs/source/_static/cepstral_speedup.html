@@ -1,0 +1,27 @@
+<figure class="pe-gpu-chart"><svg viewBox="0 0 440 230" role="img" aria-labelledby="pe-cep-t pe-cep-d" font-size="14">
+<title id="pe-cep-t">Cepstral STEM images are 3 to 6 times faster on an NVIDIA GPU</title>
+<desc id="pe-cep-d">Seconds to make a Cepstral STEM image of three scans on a laptop, on its 12 CPU threads and on its GeForce GTX 1650: 128 by 128 scan of 128 by 128 pixel patterns, 5.4 s and 1.2 s; 128 by 128 scan of 256 by 256 pixel patterns, 10.7 s and 3.2 s; 256 by 256 scan of 128 by 128 pixel patterns, 22.7 s and 4.1 s.</desc>
+<rect class="pe-s0" x="118" y="4" width="12" height="12" rx="3"/><text class="pe-t" x="136" y="14">CPU: 12 threads</text>
+<rect class="pe-s1" x="118" y="22" width="12" height="12" rx="3"/><text class="pe-t" x="136" y="32">GPU: GeForce GTX 1650</text>
+<line class="pe-g" x1="118.0" x2="118.0" y1="56" y2="198"/><text class="pe-m" x="118.0" y="214" text-anchor="middle">0</text>
+<line class="pe-g" x1="164.4" x2="164.4" y1="56" y2="198"/><text class="pe-m" x="164.4" y="214" text-anchor="middle">5 s</text>
+<line class="pe-g" x1="210.8" x2="210.8" y1="56" y2="198"/><text class="pe-m" x="210.8" y="214" text-anchor="middle">10 s</text>
+<line class="pe-g" x1="257.2" x2="257.2" y1="56" y2="198"/><text class="pe-m" x="257.2" y="214" text-anchor="middle">15 s</text>
+<line class="pe-g" x1="303.6" x2="303.6" y1="56" y2="198"/><text class="pe-m" x="303.6" y="214" text-anchor="middle">20 s</text>
+<line class="pe-g" x1="350.0" x2="350.0" y1="56" y2="198"/><text class="pe-m" x="350.0" y="214" text-anchor="middle">25 s</text>
+<text class="pe-m" x="436" y="52" text-anchor="end">Faster</text>
+<text class="pe-t" x="108" y="74" text-anchor="end" font-weight="600">128 &#215; 128 scan</text><text class="pe-m" x="108" y="90" text-anchor="end">128 &#215; 128 pixels</text>
+<path class="pe-s0" d="M118 62H164.0Q168.0 62 168.0 66V72Q168.0 76 164.0 76H118Z"><title>128 &#215; 128 scan of 128 &#215; 128 pixel patterns: 5.4 s on 12 CPU threads, 1.2 s on the GTX 1650 (4.4x faster)</title></path><text class="pe-v" x="174.0" y="73">5.4 s</text>
+<path class="pe-s1" d="M118 78H125.4Q129.4 78 129.4 82V88Q129.4 92 125.4 92H118Z"><title>128 &#215; 128 scan of 128 &#215; 128 pixel patterns: 5.4 s on 12 CPU threads, 1.2 s on the GTX 1650 (4.4x faster)</title></path><text class="pe-v" x="135.4" y="89">1.2 s</text>
+<text class="pe-t" x="436" y="82" text-anchor="end" font-weight="600">4.4&#215;</text>
+<text class="pe-t" x="108" y="124" text-anchor="end" font-weight="600">128 &#215; 128 scan</text><text class="pe-m" x="108" y="140" text-anchor="end">256 &#215; 256 pixels</text>
+<path class="pe-s0" d="M118 112H213.2Q217.2 112 217.2 116V122Q217.2 126 213.2 126H118Z"><title>128 &#215; 128 scan of 256 &#215; 256 pixel patterns: 10.7 s on 12 CPU threads, 3.2 s on the GTX 1650 (3.3x faster)</title></path><text class="pe-v" x="223.2" y="123">10.7 s</text>
+<path class="pe-s1" d="M118 128H143.9Q147.9 128 147.9 132V138Q147.9 142 143.9 142H118Z"><title>128 &#215; 128 scan of 256 &#215; 256 pixel patterns: 10.7 s on 12 CPU threads, 3.2 s on the GTX 1650 (3.3x faster)</title></path><text class="pe-v" x="153.9" y="139">3.2 s</text>
+<text class="pe-t" x="436" y="132" text-anchor="end" font-weight="600">3.3&#215;</text>
+<text class="pe-t" x="108" y="174" text-anchor="end" font-weight="600">256 &#215; 256 scan</text><text class="pe-m" x="108" y="190" text-anchor="end">128 &#215; 128 pixels</text>
+<path class="pe-s0" d="M118 162H325.0Q329.0 162 329.0 166V172Q329.0 176 325.0 176H118Z"><title>256 &#215; 256 scan of 128 &#215; 128 pixel patterns: 22.7 s on 12 CPU threads, 4.1 s on the GTX 1650 (5.5x faster)</title></path><text class="pe-v" x="335.0" y="173">22.7 s</text>
+<path class="pe-s1" d="M118 178H152.2Q156.2 178 156.2 182V188Q156.2 192 152.2 192H118Z"><title>256 &#215; 256 scan of 128 &#215; 128 pixel patterns: 22.7 s on 12 CPU threads, 4.1 s on the GTX 1650 (5.5x faster)</title></path><text class="pe-v" x="162.2" y="189">4.1 s</text>
+<text class="pe-t" x="436" y="182" text-anchor="end" font-weight="600">5.5&#215;</text>
+</svg>
+<figcaption>One image, from the scan in memory, on a laptop: medians of three runs, each in a new process (December 2026). Images that take the CPU less than about 2 seconds stay on it.</figcaption>
+<details><summary>Show the numbers</summary><table class="table"><thead><tr><th>Scan</th><th>Patterns</th><th>Pixels</th><th>CPU</th><th>GPU</th><th>Speed-up</th></tr></thead><tbody><tr><td>128 &#215; 128</td><td>16,384</td><td>128 &#215; 128</td><td>5.4 s</td><td>1.2 s</td><td>4.4&#215;</td></tr><tr><td>128 &#215; 128</td><td>16,384</td><td>256 &#215; 256</td><td>10.7 s</td><td>3.2 s</td><td>3.3&#215;</td></tr><tr><td>256 &#215; 256</td><td>65,536</td><td>128 &#215; 128</td><td>22.7 s</td><td>4.1 s</td><td>5.5&#215;</td></tr></tbody></table></details></figure>

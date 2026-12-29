@@ -39,12 +39,14 @@ html[data-theme="dark"] {
 .pe-badge { font-size: .75rem; font-weight: 600; padding: .1rem .45rem; border-radius: .6rem;
             background: var(--pst-color-secondary); color: #fff; margin-left: .35rem; vertical-align: middle; }
 
-/* Landing page GPU band: the steps and buttons beside the speed-up chart
-   (docs/scripts/gpu_speedup_chart.py). Bars: categorical blue and orange, each theme's own step;
-   words in the theme's text colours. */
+/* Landing page GPU band: the steps and buttons beside the Bloch and Cepstral STEM charts
+   (docs/scripts/gpu_speedup_chart.py). Bars: categorical blue and orange, and grey for the CPU,
+   each theme's own step; words in the theme's text colours. */
 div.pe-gpu.container { border: 1px solid var(--pst-color-border); border-left: 4px solid var(--pst-color-primary);
           border-radius: .5rem; padding: 1.25rem 1.5rem .5rem; margin: 1.5rem 0 2rem; max-width: none; }
 div.pe-gpu.container .rubric { font-size: 1.6rem; margin: 0 0 .75rem; }
+div.pe-gpu.container h3.rubric { font-size: 1.35rem; border-top: 1px solid var(--pst-color-border);
+                                 margin-top: 1.25rem; padding-top: 1.25rem; }
 .pe-gpu .pe-gpu-note { color: var(--pst-color-text-muted); font-size: .95rem; }
 .pe-gpu ol pre { margin: .35rem 0 .6rem; }
 .pe-gpu-chart { margin: .5rem 0 0; }
@@ -57,8 +59,10 @@ div.pe-gpu.container .rubric { font-size: 1.6rem; margin: 0 0 .75rem; }
 .pe-gpu-chart .pe-v { fill: var(--pst-color-text-base); font-weight: 600; font-size: 13px; }
 .pe-gpu-chart .pe-g { stroke: var(--pst-color-border); stroke-width: 1; }
 .pe-gpu-chart .pe-cpu { stroke: var(--pst-color-text-muted); stroke-width: 1.25; stroke-dasharray: 3 3; }
+.pe-gpu-chart .pe-s0 { fill: #8a929b; }
 .pe-gpu-chart .pe-s1 { fill: #257de0; }
 .pe-gpu-chart .pe-s2 { fill: #f47230; }
+html[data-theme="dark"] .pe-gpu-chart .pe-s0 { fill: #7d8590; }
 html[data-theme="dark"] .pe-gpu-chart .pe-s1 { fill: #338ced; }
 html[data-theme="dark"] .pe-gpu-chart .pe-s2 { fill: #e76624; }
 .pe-gpu-chart path:hover { opacity: .8; }
