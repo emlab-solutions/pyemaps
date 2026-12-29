@@ -9,8 +9,7 @@
 
 '''
 Phase maps of 4D-STEM scans: which of several crystal phases each pattern belongs to, made by
-:py:meth:`StackImage.mapPhases <pyemaps.stackimg.StackImage.mapPhases>`. Phase mapping is
-experimental, as orientation mapping is.
+:py:meth:`StackImage.mapPhases <pyemaps.stackimg.StackImage.mapPhases>`.
 '''
 
 import numpy as np
@@ -35,7 +34,7 @@ class PhaseMap:
     The crystal phase at each pattern of a 4D-STEM scan, from
     :py:meth:`StackImage.mapPhases <pyemaps.stackimg.StackImage.mapPhases>`, with each phase's
     orientation map. Arrays have the scan's shape, ``(rows, columns)``; the scores have one more
-    axis, for the phase. Phase mapping is experimental; see *mapPhases*.
+    axis, for the phase.
 
     Each pattern is indexed against every phase's database, and emaps scores each phase from
     0 to 1:

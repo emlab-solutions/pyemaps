@@ -15,12 +15,11 @@ and its orientation in that phase. It builds on :doc:`orientation`. This feature
 
    ../../notebooks/al_cu_phasemap
 
-.. admonition:: Experimental
-   :class: warning
+.. note::
 
-   Phase mapping is experimental. It has been tested on synthetic two-phase scans of kinematic
-   spot patterns, not yet on measured data, and its parameters, defaults and results may change
-   in later releases.
+   Phase mapping has been tested on synthetic two-phase scans of kinematic spot patterns, not
+   yet on measured data. Check a map against patterns whose phase you know before relying on
+   it.
 
 :py:meth:`StackImage.mapPhases <pyemaps.stackimg.StackImage.mapPhases>` maps which of several
 crystal phases each pattern of a scan belongs to. Make a database for each phase with

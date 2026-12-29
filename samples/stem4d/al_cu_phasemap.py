@@ -24,7 +24,7 @@ StackImage.mapPhases, and compares the map with the truth:
 
 The patterns are kinematic spot patterns with counting noise. Real patterns are harder:
 dynamical intensities, background, overlapping grains, and a camera constant known only so
-well. Phase mapping is experimental.
+well.
 
 It needs an activated pyEMAPS license; see the License page of the pyEMAPS documentation.
 Contact support@emlabsoftware.com for license information.

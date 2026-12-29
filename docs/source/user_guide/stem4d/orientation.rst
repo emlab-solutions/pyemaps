@@ -15,14 +15,12 @@ position. This feature requires :ref:`License Activation`.
 
    ../../notebooks/al_orientmap
 
-.. admonition:: Experimental
-   :class: warning
+.. note::
 
-   Orientation mapping is experimental. It finds the right orientations on simulated scans and
-   gives the same result as *indexImage* on *al.img*, but it hasn't yet been validated against an
-   independent orientation map of real data, and its results depend on the peak search settings.
-   Check a map against patterns you can index by hand before relying on it. Its parameters,
-   defaults and results may change in later releases.
+   Orientation mapping finds the right orientation for most patterns of simulated scans, and
+   gives the same result as *indexImage* on *al.img*. It hasn't yet been validated against
+   an independent orientation map of a real scan, and its results depend on the peak search
+   settings, so check a map against patterns you can index by hand before relying on it.
 
 :py:meth:`StackImage.mapOrientation <pyemaps.stackimg.StackImage.mapOrientation>` indexes every
 pattern of a scan against a database, and returns the crystal orientation at each scan point as

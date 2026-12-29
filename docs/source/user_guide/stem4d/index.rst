@@ -21,13 +21,13 @@ data files needs no license.
       :link: orientation
       :link-type: doc
 
-      Index every pattern of a scan and map the crystal orientation. Experimental.
+      Index every pattern of a scan and map the crystal orientation.
 
    .. grid-item-card:: Phase mapping of a 4D-STEM scan
       :link: phase
       :link-type: doc
 
-      Find which of several crystal phases each pattern belongs to. Experimental.
+      Find which of several crystal phases each pattern belongs to.
 
    .. grid-item-card:: Virtual detector imaging
       :link: imaging
