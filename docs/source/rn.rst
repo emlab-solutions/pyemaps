@@ -24,9 +24,9 @@ Cepstral STEM images
 
 - New: :py:meth:`~pyemaps.stackimg.StackImage.cepstralImage` sums each pattern's
   cepstrum over one or more rings, or any mask, and returns an image for each,
-  without making the cepstra first. A 256 x 256 scan of 124 x 124 patterns took
-  13 s on a 2019 laptop's processor, against 30 s for its cepstra alone, and 2 s
-  on its GPU (GeForce GTX 1650).
+  without making the cepstra first. With ``fft_size=512`` and ``size=128``, a
+  256 x 256 scan of 124 x 124 patterns took 13 s on a 2019 laptop's processor,
+  against 30 s for its cepstra alone, and 2 s on its GPU (GeForce GTX 1650).
 - Large scans go to the GPU when there is one that emaps can use. Set ``device``
   to choose the processor or the GPU yourself. Like the other 4D-STEM features,
   this one needs a license.

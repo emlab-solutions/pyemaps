@@ -51,10 +51,12 @@ The sample *al_orientmap.py* shows a whole run on a synthetic scan: four Alumini
 orientation, with counting noise. Its Aluminium is a refined crystal structure from the
 `Crystallography Open Database <https://www.crystallography.net>`_ (COD entry 4004108, public
 domain), in a CIF file that comes with the sample. It maps the scan and compares the map with the
-truth. Most patterns come out within 1 degree of their true orientation; the few the map can't index
-reliably are black. The notebook :doc:`al_orientmap.ipynb <../../notebooks/al_orientmap>` walks
-through the same run step by step, with the choice of settings and how to read the map. It's shown
-here with its results; ``pyemaps -cp notebooks`` copies it to run yourself.
+truth. Most patterns come out within 1 degree of their true orientation. The ones the map can't index
+reliably are black: here most of the [012] grain, where several orientations score almost alike
+(see *near_best* below), though all but one of its orientations are within 2 degrees of the truth.
+The notebook :doc:`al_orientmap.ipynb <../../notebooks/al_orientmap>` walks through the same run
+step by step, with the choice of settings and how to read the map. It's shown here with its
+results; ``pyemaps -cp notebooks`` copies it to run yourself.
 
 *peak_threshold* tests how closely a peak's shape matches the search kernel, not how bright it
 is. The default (0.825) suits clean patterns such as selected area diffraction, but in a scan

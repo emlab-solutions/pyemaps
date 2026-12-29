@@ -12,22 +12,22 @@ the exact version it used.
 The version you used
 --------------------
 
-``pyemaps --version`` prints the version you have, as in ``pyEMAPS version 2.18.0 stable``.
-Its DOI is on Zenodo's page for pyEMAPS, under *Versions*. For version 2.18.0:
+``pyemaps --version`` prints the version you have, as in ``pyEMAPS version 2.19.0 stable``.
+Its DOI is on Zenodo's page for pyEMAPS, under *Versions*. For version 2.19.0:
 
-   EMLab Solutions Inc. (2026). *pyEMAPS* (Version 2.18.0) [Computer software]. Zenodo.
-   https://doi.org/10.5281/zenodo.25526002
+   EMLab Solutions Inc. (2026). *pyEMAPS* (Version 2.19.0) [Computer software]. Zenodo.
+   https://doi.org/10.5281/zenodo.25739724
 
 .. code-block:: bibtex
 
-   @software{pyemaps_2_18_0,
+   @software{pyemaps_2_19_0,
      author    = {{EMLab Solutions Inc.}},
      title     = {pyEMAPS},
-     version   = {2.18.0},
+     version   = {2.19.0},
      year      = {2026},
      publisher = {Zenodo},
-     doi       = {10.5281/zenodo.25526002},
-     url       = {https://doi.org/10.5281/zenodo.25526002}
+     doi       = {10.5281/zenodo.25739724},
+     url       = {https://doi.org/10.5281/zenodo.25739724}
    }
 
 The double braces around the author keep BibTeX from reading the company's name as a person's
