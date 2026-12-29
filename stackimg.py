@@ -1838,31 +1838,31 @@ class StackImage():
 
            .. code-block:: console
 
-               Number of peaks found: 45
+               Number of peaks found: 31
 
                -----------------Diffraction Pattern(DP) Indexing Results--------------------
                ***** DP stack loaded and indexed: 1
                ***** Best matching database DP: 1715 (its number in the database, counting from 0)
-               ***** DP rotation angle: 284.191 (degrees)
+               ***** DP rotation angle: 284.14 (degrees)
                ***** Number of diffraction peaks indexed: 11
-               ***** Experimental and database DP correlation maximum: 0.988308
+               ***** Experimental and database DP correlation maximum: 0.773332
                ***** Beam direction: 0.0575418 0.0599394 0.232559
-               ***** Reliability index (> 5.0): 30.5407
+               ***** Reliability index (> 5.0): 30.0469
 
 
                -----------------Indexed Diffraction Pattern Details------------------
                DP #   Miller Index     Distance            DP Loc          Intensity
-                   1     2    -2     0   18.805359  115.835609  109.940491   14.05505
-                   2    -2     2     0   20.888754   82.269600   88.752190  100.00000
-                   3     3     1    -1   22.201900   96.901329  121.914314   28.63353
-                   4    -1    -3     1   22.830843  118.902161   87.228897    9.12775
-                   5    -3    -1     1   23.202806  102.259613   76.834145   17.33628
-                   6     1     3    -1   23.803307   79.766220  112.580032   97.01090
-                   7     5    -1    -1   36.265705  113.020996  133.736801    2.99402
-                   8    -5     1     1   36.616173   86.043678   66.035248    4.92946
-                   9    -1     5    -1   36.805595   63.162498  101.740402   33.52511
-                   10   -4     4     0   39.269745   67.037384   78.456253   18.77301
-                   11    4     4    -2   42.499973   76.986008  135.698074    2.83128
+                   1     2    -2     0   19.421818  116.341850  110.293404    8.41361
+                   2    -2     2     0   20.926079   82.248833   88.715218  100.00000
+                   3     3     1    -1   22.339184   96.865669  122.047981   25.63213
+                   4    -1    -3     1   23.392046  119.436974   87.019676    5.15907
+                   5    -3    -1     1   23.658480  102.365440   76.386932   13.92610
+                   6     1     3    -1   23.841986   79.722748  112.583527   98.38065
+                   7     5    -1    -1   36.640697  113.244843  134.052109    1.59715
+                   8    -1     5    -1   36.825787   63.141747  101.729530   34.25256
+                   9    -5     1     1   36.859581   85.958885   65.806946    3.65962
+                  10    -4     4     0   39.294785   67.003128   78.462944   18.77426
+                  11     4     4    -2   42.750118   76.780891  135.863617    2.02177
 
         A reliability index above 5.0 means the indexing succeeded. If it doesn't, try adjusting
         *peak_threshold*.
