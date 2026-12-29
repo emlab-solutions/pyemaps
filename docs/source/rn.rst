@@ -1,6 +1,129 @@
 Release Notes
 =============
 
+Version 2.19.0 Stable
+---------------------
+
+12-29-2026
+~~~~~~~~~~
+
+This release makes Cepstral STEM images straight from a scan, on the processor
+or an NVIDIA GPU, speeds up work on large 4D-STEM scans, and gets more
+orientations right. It requires emaps 2.16.0. Results change for 4D-STEM
+indexing, orientation maps and phase maps, and for scripts that set the mode,
+disk size or Bloch settings in the controls without passing them as arguments.
+Inputs that must be whole numbers now raise an error when they have decimals.
+
+If you use pyEMAPS on an NVIDIA GPU, update with
+``pip install --upgrade "pyemaps[gpu]"``. This also installs NVIDIA's cuFFT, which
+Cepstral STEM images need on the GPU; the ``gpu`` extra now takes about 1 GB in
+all.
+
+Cepstral STEM images
+~~~~~~~~~~~~~~~~~~~~
+
+- New: :py:meth:`~pyemaps.stackimg.StackImage.cepstralImage` sums each pattern's
+  cepstrum over one or more rings, or any mask, and returns an image for each,
+  without making the cepstra first. A 256 x 256 scan of 124 x 124 patterns took
+  13 s on a 2019 laptop's processor, against 30 s for its cepstra alone, and 2 s
+  on its GPU (GeForce GTX 1650).
+- Large scans go to the GPU when there is one that emaps can use. Set ``device``
+  to choose the processor or the GPU yourself. Like the other 4D-STEM features,
+  this one needs a license.
+
+Large 4D-STEM scans
+~~~~~~~~~~~~~~~~~~~
+
+The results are the same as before.
+
+- :py:meth:`~pyemaps.stackimg.StackImage.findShifts`, which lines the patterns of
+  a scan up with a reference, is up to 70 times faster: a 256 x 256 scan of
+  124 x 124 patterns takes 9 seconds instead of over 9 minutes on a 2019 laptop,
+  comparing every pixel.
+- :py:meth:`~pyemaps.stackimg.StackImage.cepstrum` and
+  :py:meth:`~pyemaps.stackimg.StackImage.polarTransform` are 5 to 16 times faster
+  when their results are more than 2,147,483,647 values, for example the cepstra
+  of more than 32,767 patterns at the default ``size``. They used one processor
+  thread for such scans, and now use all of them.
+
+4D-STEM indexing and maps
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Some patterns were given a wrong orientation with a high reliability index. The
+first two changes below apply to
+:py:meth:`~pyemaps.stackimg.StackImage.indexImage`,
+:py:meth:`~pyemaps.stackimg.StackImage.mapOrientation` and
+:py:meth:`~pyemaps.stackimg.StackImage.mapPhases`; ``remove_beam=False`` with
+``near_best=0`` indexes as earlier versions did.
+
+- Diffraction spots on the direct beam's shoulder are now found. The peak search
+  missed them, and such patterns could match a wrong orientation. It now takes
+  the beam's round background out of the pattern first.
+- When several orientations score within 10% of the best, the one that explains
+  the most peaks is taken, with a reliability index of 0 if another scores
+  higher. This corrects patterns dominated by a row of bright spots, such as
+  Aluminium [012]. ``near_best`` sets the range.
+- :py:meth:`OrientationMap.reliable <pyemaps.orientmap.OrientationMap.reliable>`
+  needs at least 4 peaks indexed instead of 3, so a few more patterns are black
+  in the map. ``reliable(min_indexed=3)`` gives the earlier selection.
+- New: ``explained`` in an orientation map tells how much of the peaks' intensity
+  each orientation accounts for, and ``show('explained')`` plots it.
+  ``min_explained`` leaves out the patterns below a share you choose.
+- The circle that ``rmin`` leaves out of the peak search is centered on the
+  pattern. It was half a search kernel off, 5 pixels for ``sigma=3``, toward the
+  pattern's top left, so spots just inside it could be kept on one side and spots
+  just outside it lost on the other. Results can change when ``rmin`` is close to
+  the innermost spots; with the ``rmin=10`` of the samples they don't.
+
+Microscope and simulation controls
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- The simulation methods use the settings in the controls that they also take as
+  arguments: ``mode`` and ``dsize`` for
+  :py:meth:`~pyemaps.crystals.Crystal.generateDP`, and ``aperture``, ``dsize``,
+  ``pix_size``, ``det_size``, ``omega``, ``sampling`` and ``sth`` (the sample
+  thickness) for :py:meth:`~pyemaps.crystals.Crystal.generateBloch` and the Bloch
+  session methods. An argument comes first, then the value set in the controls,
+  then the default. The values in the controls were ignored before. Values a
+  simulation recorded in the controls don't carry over to the next run, as
+  before.
+- A horizontal axis (``xaxis`` in the microscope controls) that isn't
+  perpendicular to the zone axis is replaced by one the simulation chooses.
+  :py:meth:`~pyemaps.crystals.Crystal.generateDP`,
+  :py:meth:`~pyemaps.crystals.Crystal.generateDif`,
+  :py:meth:`~pyemaps.crystals.Crystal.beginBloch`,
+  :py:meth:`~pyemaps.crystals.Crystal.generateBloch`,
+  :py:meth:`~pyemaps.crystals.Crystal.generateStereo` and
+  :py:meth:`~pyemaps.crystals.Crystal.generateDPDB` now record that axis in the
+  controls and say so in a warning. They kept the axis given, so the panel beside
+  a pattern showed an axis it didn't use. The patterns themselves are unchanged.
+- :py:meth:`~pyemaps.crystals.Crystal.generateStereo` takes the microscope
+  controls as ``em_controls``, as ``generateDP`` does, and uses their zone axis,
+  tilt and horizontal axis. :py:func:`~pyemaps.display.showStereo` then shows the
+  horizontal axis that was used; the panel in the samples and the notebook showed
+  (0 0 0). Stereodiagrams themselves are unchanged.
+- :py:meth:`~pyemaps.crystals.Crystal.generateDPDB` uses the horizontal axis set
+  in the controls when ``xa`` isn't given. It ignored it before.
+
+Checking inputs
+~~~~~~~~~~~~~~~
+
+- Inputs that must be whole numbers raise an error when they have decimals: the
+  kinematic intensity scale in the simulation controls, ``cellbox`` in
+  :py:meth:`~pyemaps.crystals.Crystal.generateMxtal`, ``zone`` and ``xa`` in
+  :py:meth:`~pyemaps.crystals.Crystal.generateStereo`, and ``vertices`` in
+  :py:meth:`~pyemaps.crystals.Crystal.generateDPDB`. The decimals were cut off
+  without a message before, so a ``cellbox`` of 2.7 filled 2 cells. Whole numbers
+  written as decimals, such as 3.0, still work.
+
+Powder diffraction
+~~~~~~~~~~~~~~~~~~
+
+- Powder profiles of large unit cells in P1 and P-1 are computed on all the
+  processor's cores. On a laptop with 12 threads, a 100 Å cubic cell in P1 takes
+  about 2 s with one atom and about 4.5 s with 20 atoms, 4 to 5 times faster than
+  with emaps 2.15.0. The profiles are unchanged.
+
 Version 2.18.0 Stable
 ---------------------
 
