@@ -12,12 +12,14 @@ pixels than a 32-bit offset reaches (2**31), which emaps 2.11 and earlier refuse
 patterns at most). It needs a full build with an activated license, and memory: the defaults,
 140,000 patterns of 128 x 128 16-bit integers, take 4.6 GB, twice while emaps holds its copy,
 and the new scans shiftPatterns and averageNeighbors make, 9.2 GB each in floats, go to
-temporary files if memory is short.
+temporary files if memory is short. findShifts takes many minutes with emaps 2.15 and earlier:
+--no-shifts skips it.
 
-Usage: python big_scan.py [--patterns N] [--size S] [--width W] [--no-new-scans]
+Usage: python big_scan.py [--patterns N] [--size S] [--width W] [--no-new-scans] [--no-shifts]
 
-Each pattern p is a fixed gradient plus p % 997, so every result has a closed form. Exits 1 on
-any failure.
+Each pattern p is a fixed gradient plus p % 997, so every result has a closed form. For
+findShifts, the scan is then refilled with one pattern moved by known shifts. Exits 1 on any
+failure.
 """
 import argparse
 import gc
@@ -40,6 +42,23 @@ def scan_patterns(n, size):
     return pats, base
 
 
+def fill_moved(pats, reach):
+    """Refill pats with one pattern of random numbers, moved in pattern p, around the edges, by the
+    p-th of the whole-pixel shifts up to reach each way, plus p % 997: the pattern, and the
+    (column, row) shifts that move each one back."""
+    n, size, _ = pats.shape
+    still = np.random.default_rng(0).integers(0, 1000, (size, size), dtype=np.int16)
+    side = 2 * reach + 1
+    back = np.empty((n, 2))
+    for k in range(min(n, side * side)):
+        col, row = k % side - reach, k // side - reach
+        part = pats[k::side * side]
+        part[:] = np.roll(still, (row, col), axis=(0, 1))
+        part += (np.arange(k, n, side * side) % 997).astype(np.int16)[:, None, None]
+        back[k::side * side] = (-col, -row)
+    return still, back
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--patterns', type=int, default=140000)
@@ -48,6 +67,7 @@ def main():
                     'the patterns')
     ap.add_argument('--no-new-scans', action='store_true',
                     help='skip shiftPatterns and averageNeighbors')
+    ap.add_argument('--no-shifts', action='store_true', help='skip findShifts')
     args = ap.parse_args()
     n, size, width = args.patterns, args.size, args.width
     if n % width:
@@ -115,11 +135,25 @@ def main():
         del av
         gc.collect()
 
+    if not args.no_shifts:
+        # in the same memory, as a new image: emaps still holds the old patterns
+        del scan
+        gc.collect()
+        still, back = fill_moved(pats, 10)
+        scan = StackImage._from_stack(pats, (n // width, width))
+        scan.averagePattern()       # loads the scan, to time findShifts alone
+        t = time.perf_counter()
+        got = scan.findShifts(reference=still, max_shift=10)
+        err = float(np.max(np.abs(got - back)))
+        print(f'findShifts {time.perf_counter() - t:.1f} s, largest error {err:.2e} pixels')
+        if not err < 1e-4:
+            fails.append(f'findShifts off by {err} pixels')
+
     if fails:
         print('RESULT FAIL ' + '; '.join(fails))
         return 1
     print(f'RESULT PASS {n} patterns: the average, the last pattern and, unless skipped, the '
-          f'new scans match their closed forms')
+          f'new scans and the shifts match their closed forms')
     return 0
 
 
