@@ -397,8 +397,11 @@ def case_orientmap(dbfn, tmp):
         print(f'MAP {zone}: misorientation {mis:.3f} deg, reliability {flat(m.rindex)[i]:.2f}, '
               f'{flat(m.nindexed)[i]} indexed')
         # [012]: a bright row of spots, so other orientations about it score a little higher; the
-        # right one is taken for the peaks it explains, with a reliability index of 0 (near_best)
-        ok = flat(m.rindex)[i] == 0 if zone == (0, 1, 2) and has_near_best else flat(m.reliable())[i]
+        # right one is taken for the peaks it explains, with a reliability index of 0 (near_best),
+        # and is reliable by its lead with an emaps that gives it
+        ok = flat(m.reliable())[i]
+        if zone == (0, 1, 2) and has_near_best:
+            ok = flat(m.rindex)[i] == 0 and (ok or not backend_has_lead())
         if mis > 1.0 or not ok:
             bad.append(f'{zone}: {mis:.2f} deg, reliability {flat(m.rindex)[i]:.2f}')
     print(f'MAPAL {base.dp[0, 0]} {base.rotation[0, 0]:.3f} {base.rindex[0, 0]:.4f} '
@@ -3161,6 +3164,13 @@ def backend_has_near_best():
         return 'at most' not in str(e)
     return True
 
+
+def backend_has_lead():
+    '''Whether the installed emaps gives a match's lead in peaks (later than emaps 2.16.0).'''
+    from pyemaps.stackimg import stem4d
+    return hasattr(stem4d, 'getIndexLead')
+
+
 def case_nearbest(dbfn):
     '''
     near_best: noisy Aluminium [012] patterns, a bright row of spots and four faint ones beside
@@ -3169,6 +3179,8 @@ def case_nearbest(dbfn):
     a reliability index of 0. Where nothing else scores within 10%, as on al.img and [111], and
     where nothing explains more peaks, near_best changes nothing. Values outside 0 to 1 are
     refused.
+    With an emaps that gives it, the lead in peaks over any rival makes those [012] matches
+    reliable; it's -1 for a match with the best score.
     '''
     import numpy as np
     from importlib.metadata import version
@@ -3227,6 +3239,16 @@ def case_nearbest(dbfn):
         a, c = getattr(best, f)[0, n12:], getattr(near, f)[0, n12:]
         if not np.array_equal(a, c):
             bad.append(f'{f} changed for [111] or al.img: {a.tolist()} to {c.tolist()}')
+    led = near.lead[0, :n12]
+    if backend_has_lead():
+        if led.min() < 2 or not near.reliable()[0, :n12].all():
+            bad.append(f'[012]: leads of {led.tolist()} peaks, not all reliable')
+        if np.any(near.reliable(min_lead=None)[0, :n12]):
+            bad.append('[012]: reliable without the lead')
+    elif np.any(led != -1):
+        bad.append(f'a lead from an emaps without one: {led.tolist()}')
+    if np.any(best.lead != -1) or np.any(near.lead[0, n12:] != -1):
+        bad.append(f'a lead for the best score: {best.lead.tolist()}, {near.lead[0, n12:].tolist()}')
     print(f'RESULT FAIL {bad}' if bad else
           f'RESULT PASS {n12} noisy [012] patterns within {err(near).max():.1f} degrees, '
           f'{err(best).min():.0f} or more off by the best score alone; al.img and [111] unchanged')

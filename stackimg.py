@@ -1776,7 +1776,9 @@ class StackImage():
             best one, take the one that explains the most of the peaks found. Where a few bright
             spots in a row dominate a pattern, every orientation about that row scores alike,
             and the faint spots beside the row tell which one is right. The reliability index is
-            0 when the orientation taken isn't the best-scoring one. 0 takes the best score, as
+            0 when the orientation taken isn't the best-scoring one; the results then also give
+            how many more peaks it explains than any rival orientation, and with 2 or more it's
+            usually right (with an emaps later than 2.16.0). 0 takes the best score, as
             pyEMAPS 2.18 and earlier did. Needs emaps 2.16.0 or later; an earlier one takes the
             best score.
         :type near_best: float, optional
@@ -2029,8 +2031,9 @@ class StackImage():
         :type remove_beam: bool, optional
         :param near_best: of the orientations scoring within this fraction of the best one, take
             the one that explains the most peaks, as in *indexImage*; its reliability index is 0
-            when another scores higher. 0 takes the best score. Needs emaps 2.16.0 or later; an
-            earlier one takes the best score.
+            when another scores higher, and its *lead* in the map tells whether it's reliable. 0
+            takes the best score. Needs emaps 2.16.0 or later; an earlier one takes the best
+            score.
         :type near_best: float, optional
         :return: the orientation map.
         :rtype: :py:class:`~pyemaps.orientmap.OrientationMap`
@@ -2049,8 +2052,8 @@ class StackImage():
         A pattern with too few peaks, or one that fails to index, has the status
         ``OM_FEW_PEAKS`` or ``OM_FAILED`` in the map. Judge the indexed ones by their
         reliability index (above 5.0, the best orientation stands out from the others), as for
-        *indexImage*, and by the peaks indexed and the share of the peaks' intensity they hold
-        (``explained``, with emaps 2.16.0 or later): see
+        *indexImage*, or by their *lead* where that index is 0, and by the peaks indexed and the
+        share of the peaks' intensity they hold (``explained``, with emaps 2.16.0 or later): see
         :py:meth:`OrientationMap.reliable <pyemaps.orientmap.OrientationMap.reliable>`.
 
         The best scaling depends on the data, so try more than one on a few patterns, and check
@@ -2133,6 +2136,7 @@ class StackImage():
         nindexed = np.zeros(npat, dtype=np.int32)
         orientation = np.full((npat, 3, 3), np.nan)
         explained = np.full(npat, np.nan, dtype=np.float32)
+        lead = np.full(npat, -1, dtype=np.int32)
         searched = np.zeros(npat, dtype=bool)
 
         edc = stem4d.cvar.edc
@@ -2162,6 +2166,10 @@ class StackImage():
                 ret, share = stem4d.getIndexExplained()
                 if ret == 0:
                     explained[k] = share
+            if hasattr(stem4d, 'getIndexLead'):             # later than emaps 2.16.0
+                ret, ahead = stem4d.getIndexLead()
+                if ret == 0:
+                    lead[k] = ahead
             orientation[k] = geometry.orientation(dp[k], fields['rotation'][k])
             return OM_INDEXED
 
@@ -2193,7 +2201,7 @@ class StackImage():
                               fields['correlation'], fields['map_peak'], fields['rindex'],
                               npeaks, nindexed, orientation, geometry.basis,
                               geometry.corners, database=dpdbfn, params=params,
-                              explained=explained)
+                              explained=explained, lead=lead)
 
     def mapPhases(self,
                   phases,

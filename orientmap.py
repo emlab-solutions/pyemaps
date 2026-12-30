@@ -39,10 +39,19 @@ _STATUS_NAMES = {OM_INDEXED: 'indexed', OM_FEW_PEAKS: 'too few peaks',
 # The fields saved by OrientationMap.save, besides the scan shape.
 _FIELDS = ('status', 'dp', 'rotation', 'correlation', 'map_peak', 'rindex', 'npeaks',
            'nindexed', 'orientation')
+# Saved too, but missing from the files of earlier versions: 'explained' came with pyEMAPS 2.19.0
+# and 'lead' after it.
+_LATER_FIELDS = ('explained', 'lead')
 
 #: The fewest peaks a reliable match indexes, by default. Of the simulated patterns matched on
 #: just 3 peaks, more were wrong than right.
 MIN_INDEXED = 4
+
+#: How many more peaks than any rival a match chosen by the peaks it explains must explain to
+#: be reliable, by default. Of the simulated patterns matched that way, 95% of those leading by 2
+#: or more were within 2 degrees of the truth, against 97% of the ones with a reliability index
+#: above 5 and 64% of those with a lead of 1 or none.
+MIN_LEAD = 2
 
 
 def direct_basis(gmx):
@@ -196,11 +205,16 @@ class OrientationMap:
     how well the best one fits: a wrong orientation can stand out too. ``explained``, the share
     of the found peaks' intensity that the match indexed, tells how much of the pattern it
     accounts for, and *reliable* can test it too.
+
+    Where several orientations score almost alike, the match is the one that explains the most
+    peaks (*near_best* in *mapOrientation*). If it isn't the best-scoring one its reliability
+    index is 0, and *reliable* goes by its ``lead`` instead: how many more peaks it explains
+    than any rival orientation.
     '''
 
     def __init__(self, scan_shape, status, dp, rotation, correlation, map_peak, rindex,
                  npeaks, nindexed, orientation, basis, corners, database='', params=None,
-                 explained=None):
+                 explained=None, lead=None):
         '''
         :param scan_shape: ``(rows, columns)``.
         :param status: per pattern, one of ``OM_INDEXED``, ``OM_FEW_PEAKS``, ``OM_FAILED``,
@@ -224,6 +238,10 @@ class OrientationMap:
             and *rmax* that the match indexed. NaN where it isn't known: where the pattern isn't
             indexed, and everywhere in a map made with emaps 2.15.0 or earlier. (A
             :py:class:`~pyemaps.phasemap.PhaseMap`'s *explained* counts peaks instead.)
+        :param lead: where the orientation was chosen by the peaks it explains, how many more it
+            explains than any other near-best orientation more than 3 degrees away. -1 where it
+            has the best score, where the pattern isn't indexed, and everywhere in a map made
+            with emaps 2.16.0 or earlier.
         '''
         self.scan_shape = tuple(int(n) for n in scan_shape)
         shape = self.scan_shape
@@ -238,6 +256,8 @@ class OrientationMap:
         self.orientation = np.asarray(orientation, dtype=float).reshape(shape + (3, 3))
         self.explained = (np.full(shape, np.nan, dtype=np.float32) if explained is None
                           else np.asarray(explained, dtype=np.float32).reshape(shape))
+        self.lead = (np.full(shape, -1, dtype=np.int32) if lead is None
+                     else np.asarray(lead, dtype=np.int32).reshape(shape))
         self.basis = np.asarray(basis, dtype=float).reshape(3, 3)
         self.corners = np.asarray(corners, dtype=float).reshape(-1, 3)
         self.database = str(database)
@@ -250,14 +270,15 @@ class OrientationMap:
                            if np.count_nonzero(self.status == k))
         return (f'OrientationMap: {self.scan_shape[0]} x {self.scan_shape[1]} scan, {n} '
                 f'patterns: {counts}; {np.count_nonzero(self.reliable())} reliable '
-                f'(reliability index >= 5, at least {MIN_INDEXED} peaks indexed)')
+                f'(reliability index >= 5 or a lead of {MIN_LEAD} peaks, '
+                f'at least {MIN_INDEXED} peaks indexed)')
 
     def reliable(self, min_rindex=5.0, min_indexed=MIN_INDEXED, min_explained=0.0,
-                 enough_indexed=7):
+                 enough_indexed=7, min_lead=MIN_LEAD):
         '''
         The patterns whose indexing can be trusted, as a boolean array of the scan's shape.
 
-        :param min_rindex: the lowest reliability index.
+        :param min_rindex: the lowest reliability index, for a match with the best score.
         :param min_indexed: the fewest peaks indexed.
         :param min_explained: the lowest share of the peaks' intensity explained (``explained``),
             0 to 1, for a pattern with fewer than *enough_indexed* peaks indexed. The default, 0,
@@ -268,10 +289,17 @@ class OrientationMap:
         :param enough_indexed: the number of peaks indexed from which *min_explained* doesn't
             apply: a wrong orientation seldom indexes that many. A large number, such as 1000,
             applies it to every pattern.
+        :param min_lead: for a match chosen by the peaks it explains, whose reliability index is
+            0, how many more of them it must explain than any rival orientation (``lead``). None
+            leaves such matches out, as pyEMAPS 2.19.0 did. Needs a map made with an emaps later
+            than 2.16.0; in others such matches aren't reliable.
         '''
         enough = ((self.nindexed >= enough_indexed) | np.isnan(self.explained)
                   | (self.explained >= min_explained))
-        return ((self.status == OM_INDEXED) & (self.rindex >= min_rindex)
+        stands_out = self.rindex >= min_rindex
+        if min_lead is not None:
+            stands_out |= (self.lead >= 0) & (self.lead >= min_lead)
+        return ((self.status == OM_INDEXED) & stands_out
                 & (self.nindexed >= min_indexed) & enough)
 
     def beam_directions(self):
@@ -390,10 +418,11 @@ class OrientationMap:
         Plot the map.
 
         :param kind: ``'ipf'`` for the inverse pole figure colours of the beam direction, with
-            their colour key; or one of ``'rindex'``, ``'explained'``, ``'correlation'``,
-            ``'nindexed'``, ``'npeaks'`` and ``'status'`` for that value at each pattern.
+            their colour key; or one of ``'rindex'``, ``'lead'``, ``'explained'``,
+            ``'correlation'``, ``'nindexed'``, ``'npeaks'`` and ``'status'`` for that value at
+            each pattern.
         :param min_rindex: for ``'ipf'``, the reliability index below which a pattern is
-            black.
+            black, unless it's reliable by its ``lead``; see :py:meth:`reliable`.
         :param title: the figure title.
         :param show: call ``matplotlib.pyplot.show``; with False, the figure is returned for
             you to save or change.
@@ -419,7 +448,7 @@ class OrientationMap:
             kax.axis('off')
             kax.set_title('Colour key', pad=14)     # above the corner labels
         else:
-            values = {'rindex': self.rindex, 'explained': self.explained,
+            values = {'rindex': self.rindex, 'lead': self.lead, 'explained': self.explained,
                       'correlation': self.correlation, 'nindexed': self.nindexed,
                       'npeaks': self.npeaks, 'status': self.status}
             if kind not in values:
@@ -443,8 +472,8 @@ class OrientationMap:
         np.savez_compressed(path, scan_shape=np.array(self.scan_shape),
                             basis=self.basis, corners=self.corners,
                             database=np.array(self.database),
-                            params=np.array(repr(self.params)), explained=self.explained,
-                            **{f: getattr(self, f) for f in _FIELDS})
+                            params=np.array(repr(self.params)),
+                            **{f: getattr(self, f) for f in _FIELDS + _LATER_FIELDS})
 
     @classmethod
     def load(cls, path):
@@ -453,10 +482,9 @@ class OrientationMap:
         with np.load(path, allow_pickle=False) as z:
             kw = {f: z[f] for f in _FIELDS}
             params = ast.literal_eval(str(z['params']))
-            # a map saved before pyEMAPS 2.19.0 doesn't have it
-            explained = z['explained'] if 'explained' in z.files else None
+            kw.update({f: z[f] for f in _LATER_FIELDS if f in z.files})
             return cls(tuple(z['scan_shape']), basis=z['basis'], corners=z['corners'],
-                       database=str(z['database']), params=params, explained=explained, **kw)
+                       database=str(z['database']), params=params, **kw)
 
 
 class _DatabaseGeometry:

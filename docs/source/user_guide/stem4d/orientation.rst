@@ -52,8 +52,9 @@ orientation, with counting noise. Its Aluminium is a refined crystal structure f
 `Crystallography Open Database <https://www.crystallography.net>`_ (COD entry 4004108, public
 domain), in a CIF file that comes with the sample. It maps the scan and compares the map with the
 truth. Most patterns come out within 1 degree of their true orientation. The ones the map can't index
-reliably are black: here most of the [012] grain, where several orientations score almost alike
-(see *near_best* below), though all but one of its orientations are within 2 degrees of the truth.
+reliably are black: here 9 of the [012] grain's 34, where several orientations score almost alike
+(see *near_best* below). With emaps 2.16.0 or earlier, which gives no *lead*, most of that grain is
+black.
 The notebook :doc:`al_orientmap.ipynb <../../notebooks/al_orientmap>` walks through the same run
 step by step, with the choice of settings and how to read the map. It's shown here with its
 results; ``pyemaps -cp notebooks`` copies it to run yourself.
@@ -86,6 +87,9 @@ The map holds, for each pattern:
 - *dp* and *rotation*: the best matching database pattern and its in-plane rotation, as
   *indexImage* reports them; *correlation*, *rindex* (the reliability index), *npeaks* and
   *nindexed*.
+- *lead*: where the orientation was chosen by the peaks it explains rather than by its score (see
+  *near_best* below), how many more peaks it explains than any rival orientation; -1 elsewhere. It
+  needs an emaps later than 2.16.0.
 - *explained*: the share, 0 to 1, of the intensity of the diffraction peaks found that the
   orientation accounts for. It needs emaps 2.16.0 or later.
 - *orientation*: the orientation matrix U, which turns a vector's components in the crystal
@@ -98,16 +102,21 @@ The map holds, for each pattern:
 :py:meth:`~pyemaps.orientmap.OrientationMap.ipf_colors` colours each pattern by its beam
 direction within the database's orientation region: for a cubic crystal, [001] is red, [011]
 green and [111] blue. Patterns that aren't
-:py:meth:`~pyemaps.orientmap.OrientationMap.reliable`, with a reliability index below 5 or
-fewer than 4 peaks indexed, are black.
+:py:meth:`~pyemaps.orientmap.OrientationMap.reliable` are black: those with fewer than 4 peaks
+indexed, and those whose orientation doesn't stand out, with a reliability index below 5 and no
+*lead* of 2 peaks or more.
 
 When several orientations score within 10% of the best, the map takes the one that explains the
 most of the peaks found (*near_best*; needs emaps 2.16.0 or later). This matters where a row of
 bright spots dominates the pattern, as in Aluminium [012]: every orientation about that row scores
 alike, and only the faint spots beside it tell them apart. When the orientation taken isn't the
-best-scoring one its reliability index is 0, so it stays out of the reliable ones: check such a
-pattern by hand, or try ``(2, 2)`` scaling, which weighs the faint spots more.
-``near_best=0`` always takes the best score.
+best-scoring one, its reliability index is 0 and its *lead* decides instead: it's reliable if it
+explains at least 2 more peaks than any rival orientation. On simulated Aluminium and Silicon
+patterns, 95% of the orientations with such a lead were within 2 degrees of the truth, against 97%
+of those with a reliability index above 5 and 64% of those with a smaller lead. Where the lead is 0
+or 1, check the pattern by hand, or try ``(2, 2)`` scaling, which weighs the faint spots more.
+``omap.reliable(min_lead=None)`` leaves out every orientation chosen this way, and ``near_best=0``
+always takes the best score.
 
 The reliability index tells how far the best orientation stands out from the second best, not how
 well it fits, so a wrong orientation can pass. ``omap.show('explained')`` shows how much of each
