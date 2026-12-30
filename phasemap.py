@@ -220,11 +220,10 @@ class PhaseMap:
             names = [str(n) for n in z['names']]
             maps = []
             for p in range(len(names)):
-                kw = {f: z[f'map{p}_{f}'] for f in _FIELDS}
+                kw = {f: z[f'map{p}_{f}'] for f in _FIELDS + ('basis', 'corners')}
                 kw.update({f: z[f'map{p}_{f}'] for f in _LATER_FIELDS if f'map{p}_{f}' in z.files})
                 maps.append(OrientationMap(
-                    tuple(z[f'map{p}_scan_shape']), basis=z[f'map{p}_basis'],
-                    corners=z[f'map{p}_corners'], database=str(z[f'map{p}_database']),
+                    tuple(z[f'map{p}_scan_shape']), database=str(z[f'map{p}_database']),
                     params=ast.literal_eval(str(z[f'map{p}_params'])), **_corrected(kw)))
             return cls(names, maps, z['phase'], z['ambiguous'], z['confidence'], z['best'],
                        z['spacing'], z['explained'], z['predicted'],

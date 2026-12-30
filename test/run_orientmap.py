@@ -295,21 +295,86 @@ def c_beam_indices():
 
 
 def c_hexagonal():
-    from pyemaps.orientmap import direct_basis, reciprocal_basis
-    # dpgen gives the region corners and beam directions in reciprocal lattice components
+    from pyemaps.orientmap import direct_basis
+    # the region's corners are zone axes [u v w], as generateDPDB's vertices are
     A = direct_basis(metric(3.25, 3.25, 5.21, 90, 90, 120))
-    B = reciprocal_basis(A)
-    corners = [[0, 0, 1], [1, 1, 1], [0, 1, 1]]
-    beams = [np.array(c, float) @ B for c in corners]
-    m = make_map([with_beam(b) for b in beams], basis=A, corners=corners)
+    corners = [[0, 0, 1], [2, 1, 0], [1, 1, 0]]
+    m = make_map([with_beam(np.array(c, float) @ A) for c in corners], basis=A, corners=corners)
     rgb = m.ipf_colors()[0]
     assert np.allclose(np.sort(rgb, axis=0), np.sort(np.eye(3), axis=0), atol=1e-6) and \
         np.allclose(rgb.max(axis=1), 1.0) and np.allclose(rgb.sum(axis=1), 1.0), rgb
-    labels = [t for _, t in m.color_key()[2]]
-    assert labels[0] == '[0 0 1]', labels            # c* is along c in a hexagonal cell
-    assert any('normal' in t for t in labels), labels   # (1 1 1) normal isn't a small [uvw]
+    labels = sorted(t for _, t in m.color_key()[2])
+    assert labels == ['[0 0 1]', '[1 1 0]', '[2 1 0]'], labels
+    # one that isn't a small [u v w]: the plane normal, or else its numbers
+    n = np.linalg.solve(A.T, np.linalg.inv(A).T.T @ [1.0, 1.0, 1.0])
+    m = make_map([with_beam([0, 0, 1])], basis=A, corners=[[0, 0, 1], n, [1, 0.37, 0.61]])
+    labels = sorted(t for _, t in m.color_key()[2])
+    assert labels == ['(1 1 1) normal', '[0 0 1]', '[1 0.37 0.61]'], labels
     return f'each corner its own colour; labels {labels}'
 
+
+def c_older_corners():
+    '''
+    dpgen up to emaps 2.16.0 took the directions between the corners for reciprocal lattice
+    components, so such a database's patterns lie between the corners read as plane normals.
+    '''
+    from pyemaps.orientmap import OrientationMap, _DatabaseGeometry, direct_basis, reciprocal_basis
+
+    class Database:
+        # patterns spread over the triangle between the corners
+        def __init__(self, G, corners, older):
+            w = RNG.dirichlet([0.5] * 3, 2000)
+            w = np.vstack([w, np.eye(3) * 0.98 + 0.01])       # and one next to each corner
+            self.G, self.corners = G, np.array(corners, float)
+            self.bm = w @ self.corners
+            if not older:
+                self.bm = self.bm @ G
+
+        def getDPDBMetric(self, n):
+            return 0, self.G.ravel()
+
+        def getDPDBCorners(self, n):
+            return 0, np.append(self.corners.ravel(), [0.0] * 3), 3
+
+        def getDPDBSize(self):
+            return 0, len(self.bm)
+
+        def getDPDBBeam(self, i):
+            return (0, *self.bm[i], 0, 0)
+
+    def unit(v):
+        return v / np.linalg.norm(v, axis=1, keepdims=True)
+
+    cells = {'cubic': ((4.05, 4.05, 4.05, 90, 90, 90), [[0, 0, 1], [1, 1, 1], [0, 1, 1]]),
+             'hexagonal': ((2.95, 2.95, 4.68, 90, 90, 120), [[0, 0, 1], [2, 1, 0], [1, 1, 0]]),
+             'trigonal': ((4.76, 4.76, 12.99, 90, 90, 120), [[0, 0, 1], [1, 0, 0], [0, 1, 0]]),
+             'tetragonal': ((4.0, 4.0, 9.0, 90, 90, 90), [[0, 0, 1], [1, 0, 1], [1, 1, 0]]),
+             'monoclinic': ((5.0, 4.0, 9.0, 90, 110, 90), [[0, 0, 1], [1, 0, 1], [0, 1, 1]])}
+    for name, (cell, corners) in cells.items():
+        G = metric(*cell)
+        A = direct_basis(G)
+        for older in (False, True):
+            geo = _DatabaseGeometry(Database(G, corners, older))
+            want = unit(np.array(corners, float) @ (reciprocal_basis(A) if older else A))
+            assert np.allclose(unit(geo.corners @ A), want), f'{name}, older {older}: {geo.corners}'
+            if not older or name == 'cubic':
+                assert np.array_equal(geo.corners, corners), f'{name}: the corners changed'
+    # a map saved by pyEMAPS 2.19.0 or earlier, whose colours must stay
+    A = direct_basis(metric(*cells['trigonal'][0]))
+    normals = np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0]], float)
+    beams = [np.array(c, float) @ reciprocal_basis(A) for c in ([0, 0, 1], [1, 0, 0], [0, 1, 0])]
+    m = make_map([with_beam(b) for b in beams], basis=A, corners=normals)
+    with tempfile.TemporaryDirectory() as tmp:
+        fn = os.path.join(tmp, 'map.npz')
+        m.save(fn)
+        with np.load(fn) as z:
+            np.savez(fn, **{k: z[k] for k in z.files if k not in ('lead', 'mirror', 'group')})
+        old = OrientationMap.load(fn)
+    rgb = old.ipf_colors()[0]
+    assert np.allclose(rgb.max(axis=1), 1.0) and np.allclose(rgb.sum(axis=1), 1.0), rgb
+    labels = sorted(t for _, t in old.color_key()[2])
+    assert labels == ['[0 0 1]', '[1 2 0]', '[2 1 0]'], labels
+    return 'databases of five crystal systems, from before and after the fix; an older saved map'
 
 def c_save_load():
     from pyemaps.orientmap import OrientationMap
@@ -403,7 +468,8 @@ def main():
                      ('the lead of a match chosen by its peaks', c_lead),
                      ('four-corner regions', c_region4),
                      ('beam direction indices', c_beam_indices),
-                     ('a hexagonal crystal: corners in reciprocal components', c_hexagonal),
+                     ('a hexagonal crystal: corners are zone axes', c_hexagonal),
+                     ('corners of older databases and maps', c_older_corners),
                      ('save and load', c_save_load),
                      ('save and load a phase map', c_phasemap_save_load),
                      ('plots', c_show)):
