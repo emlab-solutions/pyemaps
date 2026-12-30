@@ -112,12 +112,15 @@ first one as it was:
 
    pmap = scan.mapPhases({'Aluminium': al_db, 'Corundum': oxide_db}, cc=29.0, sigma=3.0,
                          img_center=(99.9, 99.9))
-   pmap.save('scan_phases.npz')                       # a saved map can be decided again too
+   pmap.save('scan_phases.npz')
 
    corrected = pmap.decide(spacing_score='corrected')
-   closer = corrected.decide(min_confidence=0.1)      # the rest as in corrected
+   closer = corrected.decide(min_confidence=0.1)
    for m in (pmap, corrected, closer):
-       print(m)                                       # shares and ambiguous patterns
+       print(m)
+
+A setting that isn't given keeps the value of the map it's called on, so *closer* uses the corrected
+score too. A map loaded with *PhaseMap.load* can be decided again as well.
 
 .. list-table::
    :header-rows: 1
