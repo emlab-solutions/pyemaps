@@ -17,7 +17,8 @@ import numpy as np
 
 from .orientmap import OrientationMap, _FIELDS, _LATER_FIELDS, _corrected
 
-#: The phase of a pattern no phase could be scored for (no peaks).
+#: The phase of a pattern that has none: it has no peaks, or, with the corrected spacing score, no
+#: phase fits it better than by chance.
 PM_NONE = -1
 
 # a colour per phase, then grey for ambiguous patterns and black for none
@@ -27,7 +28,7 @@ _PHASE_COLOURS = np.array([[0.12, 0.47, 0.71], [1.0, 0.5, 0.05], [0.17, 0.63, 0.
                            [0.5, 0.5, 0.0]])
 _AMBIGUOUS_COLOUR = np.array([0.6, 0.6, 0.6])
 
-_SCORES = ('spacing', 'explained', 'predicted')
+_SCORES = ('spacing', 'explained', 'predicted', 'chance', 'corrected')
 
 
 class PhaseMap:
@@ -47,10 +48,20 @@ class PhaseMap:
     - ``predicted``: the share of the matched database pattern's predicted intensity that has a
       peak where it's predicted.
 
-    The phase is the one with the best score: the spacing, plus, with a nonzero
-    *orientation_weight*, the harmonic mean of explained and predicted where that phase's
-    indexing is reliable. ``confidence`` is how far it leads the second best; patterns below the
-    threshold are ``ambiguous``.
+    A phase with many reflection spacings has a high ``spacing`` on any pattern, because every
+    peak is close to one of them. Two more scores show and correct that (NaN with emaps 2.16.0
+    or earlier, and in the maps saved with it):
+
+    - ``chance``: the spacing score the phase would have if the pattern's peaks were anywhere
+      near where they are: the mean over distances up to *spacing_window* either way.
+    - ``corrected``: the spacing score with chance taken out, (spacing - chance) / (1 - chance):
+      0 is no better than chance, 1 a perfect match, and below 0 worse than chance.
+
+    The phase is the one with the best score: the spacing (or, with *spacing_score*
+    ``'corrected'``, the corrected one), plus, with a nonzero *orientation_weight*, the harmonic
+    mean of explained and predicted where that phase's indexing is reliable. ``confidence`` is how
+    far it leads the second best; patterns below the threshold are ``ambiguous``. With the
+    corrected score, a pattern no phase fits better than by chance has no phase.
 
     :ivar names: the phases' names, in order; ``phase`` indexes them.
     :ivar phase: the phase of each pattern, or :py:data:`PM_NONE`.
@@ -60,7 +71,7 @@ class PhaseMap:
     '''
 
     def __init__(self, names, maps, phase, ambiguous, confidence, best, spacing, explained,
-                 predicted, params=None):
+                 predicted, params=None, chance=None, corrected=None):
         self.names = tuple(str(n) for n in names)
         self.maps = list(maps)
         self.scan_shape = self.maps[0].scan_shape
@@ -73,13 +84,32 @@ class PhaseMap:
         self.spacing = np.asarray(spacing, dtype=np.float32).reshape(shape + (n,))
         self.explained = np.asarray(explained, dtype=np.float32).reshape(shape + (n,))
         self.predicted = np.asarray(predicted, dtype=np.float32).reshape(shape + (n,))
+        for name, v in (('chance', chance), ('corrected', corrected)):
+            v = np.full(shape + (n,), np.nan) if v is None else v
+            setattr(self, name, np.asarray(v, dtype=np.float32).reshape(shape + (n,)))
         self.params = dict(params or {})
 
     def __repr__(self):
         f = self.fractions()
         parts = ', '.join(f'{k} {100 * v:.0f}%' for k, v in f.items())
+        known = [f'{k} {v:.2f}' for k, v in self.chance_level().items() if np.isfinite(v)]
+        chance = f'; spacing score by chance: {", ".join(known)}' if known else ''
         return (f'PhaseMap({self.scan_shape[0]} x {self.scan_shape[1]} patterns: {parts}; '
-                f'{np.count_nonzero(self.ambiguous)} ambiguous)')
+                f'{np.count_nonzero(self.ambiguous)} ambiguous{chance})')
+
+    def chance_level(self):
+        '''
+        Each phase's spacing score by chance, as ``{name: score}``: the median of ``chance`` over
+        the patterns with peaks, NaN where it isn't known. The higher it is, the less the plain
+        spacing score says about that phase. Above 1 - *min_confidence*, another phase can hardly
+        lead it clearly even with a perfect score of 1: use ``spacing_score='corrected'``.
+        '''
+        out = {}
+        for p, name in enumerate(self.names):
+            v = self.chance[..., p]
+            v = v[np.isfinite(v)]
+            out[name] = float(np.median(v)) if v.size else np.nan
+        return out
 
     def decided(self):
         '''True where the pattern has a phase that leads clearly.'''
@@ -134,9 +164,11 @@ class PhaseMap:
         '''
         Plot the map.
 
-        :param kind: ``'phase'`` for the phases, with a legend; ``'confidence'``; ``'ipf'`` for
-            each pattern's orientation colours from its phase; or ``'spacing'``,
-            ``'explained'`` or ``'predicted'`` for that score of each phase.
+        :param kind: ``'phase'`` for the phases, with a legend that gives each phase's share and
+            its spacing score by chance (see :py:meth:`chance_level`); ``'confidence'``; ``'ipf'``
+            for each pattern's orientation colours from its phase; or ``'spacing'``,
+            ``'explained'``, ``'predicted'``, ``'chance'`` or ``'corrected'`` for that score of
+            each phase.
         :param min_rindex: for ``'ipf'``, the reliability index below which a pattern is
             black, unless it's reliable by its ``lead``; see :py:meth:`OrientationMap.reliable
             <pyemaps.orientmap.OrientationMap.reliable>`.
@@ -149,6 +181,9 @@ class PhaseMap:
 
         if kind in _SCORES:
             values = getattr(self, kind)
+            if np.isnan(values).all():
+                raise ValueError(f'This map has no {kind!r} score: it was made with emaps 2.16.0 '
+                                 'or earlier, or none of its patterns has peaks')
             n = len(self.names)
             fig, axes = plt.subplots(1, n, figsize=(4.5 * n, 4.2), squeeze=False)
             for p, ax in enumerate(axes[0]):
@@ -161,12 +196,14 @@ class PhaseMap:
             if title:
                 fig.suptitle(title)
         else:
-            fig, ax = plt.subplots(figsize=(6.5, 5))
+            fig, ax = plt.subplots(figsize=(7.5 if kind == 'phase' else 6.5, 5))
             if kind == 'phase':
                 ax.imshow(self.phase_colors(), interpolation='nearest')
-                f = self.fractions()
+                f, chance = self.fractions(), self.chance_level()
                 handles = [Patch(color=_PHASE_COLOURS[p % len(_PHASE_COLOURS)],
-                                 label=f'{name} ({100 * f[name]:.0f}%)')
+                                 label=f'{name} ({100 * f[name]:.0f}%)'
+                                 + (f'\nscore by chance {chance[name]:.2f}'
+                                    if np.isfinite(chance[name]) else ''))
                            for p, name in enumerate(self.names)]
                 handles.append(Patch(color=_AMBIGUOUS_COLOUR, label='ambiguous'))
                 ax.legend(handles=handles, loc='upper left', bbox_to_anchor=(1.02, 1.0),
@@ -181,7 +218,8 @@ class PhaseMap:
                 ax.set_title(title or 'Orientation map, each phase its own colour key')
             else:
                 raise ValueError("kind must be 'phase', 'confidence', 'ipf', 'spacing', "
-                                 f"'explained' or 'predicted', not {kind!r}")
+                                 "'explained', 'predicted', 'chance' or 'corrected', "
+                                 f'not {kind!r}')
             ax.set_xlabel('scan column')
             ax.set_ylabel('scan row')
             fig.tight_layout()
@@ -199,7 +237,8 @@ class PhaseMap:
         data = {'names': np.array(self.names), 'phase': self.phase,
                 'ambiguous': self.ambiguous, 'confidence': self.confidence, 'best': self.best,
                 'spacing': self.spacing, 'explained': self.explained,
-                'predicted': self.predicted, 'params': np.array(repr(self.params))}
+                'predicted': self.predicted, 'chance': self.chance,
+                'corrected': self.corrected, 'params': np.array(repr(self.params))}
         for p, m in enumerate(self.maps):
             data[f'map{p}_scan_shape'] = np.array(m.scan_shape)
             data[f'map{p}_basis'] = m.basis
@@ -227,4 +266,5 @@ class PhaseMap:
                     params=ast.literal_eval(str(z[f'map{p}_params'])), **_corrected(kw)))
             return cls(names, maps, z['phase'], z['ambiguous'], z['confidence'], z['best'],
                        z['spacing'], z['explained'], z['predicted'],
-                       params=ast.literal_eval(str(z['params'])))
+                       params=ast.literal_eval(str(z['params'])),
+                       **{f: z[f] for f in ('chance', 'corrected') if f in z.files})
