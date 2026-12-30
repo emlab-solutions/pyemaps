@@ -59,6 +59,7 @@ SUITES = [
     ('size limits', 'regression/run_size_limits.py', r'(?m)^OK( \(skipped=1\))?$', 1),
     ('bloch resources', 'run_bloch_resources.py', r'Bloch resource checks SUCCEEDED', 1),
     ('license messages', 'run_license_messages.py', r'License message checks SUCCEEDED', 1),
+    ('copy', 'run_copy.py', r'Copy checks SUCCEEDED', 1),
     # SKIPPED with an emaps that has no probe module (before emaps' first release with it)
     ('probe', 'run_probe.py', r'Probe checks (SUCCEEDED|SKIPPED)', 1),
 ]
