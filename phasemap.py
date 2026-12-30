@@ -15,7 +15,8 @@ experimental, as orientation mapping is.
 
 import numpy as np
 
-from .orientmap import OrientationMap, _FIELDS, _LATER_FIELDS, _corrected
+from .orientmap import (OrientationMap, _FIELDS, _LATER_FIELDS, _corrected, _params_text,
+                        _read_params)
 
 #: The phase of a pattern that has none: it has no peaks, or, with the corrected spacing score, no
 #: phase fits it better than by chance.
@@ -323,7 +324,7 @@ class PhaseMap:
                 'ambiguous': self.ambiguous, 'confidence': self.confidence, 'best': self.best,
                 'spacing': self.spacing, 'explained': self.explained,
                 'predicted': self.predicted, 'chance': self.chance,
-                'corrected': self.corrected, 'params': np.array(repr(self.params))}
+                'corrected': self.corrected, 'params': _params_text(self.params)}
         if self._evidence is not None:
             for f in _EVIDENCE:
                 data[f'evidence_{f}'] = self._evidence[f]
@@ -334,7 +335,7 @@ class PhaseMap:
             data[f'map{p}_basis'] = m.basis
             data[f'map{p}_corners'] = m.corners
             data[f'map{p}_database'] = np.array(m.database)
-            data[f'map{p}_params'] = np.array(repr(m.params))
+            data[f'map{p}_params'] = _params_text(m.params)
             for f in _FIELDS + _LATER_FIELDS:
                 data[f'map{p}_{f}'] = getattr(m, f)
         np.savez_compressed(path, **data)
@@ -344,7 +345,6 @@ class PhaseMap:
         '''Load a map saved by :py:meth:`save`. The orientations of one saved by pyEMAPS 2.19.0 or
         earlier are corrected, as :py:meth:`OrientationMap.load
         <pyemaps.orientmap.OrientationMap.load>` does.'''
-        import ast
         with np.load(path, allow_pickle=False) as z:
             names = [str(n) for n in z['names']]
             maps = []
@@ -353,12 +353,12 @@ class PhaseMap:
                 kw.update({f: z[f'map{p}_{f}'] for f in _LATER_FIELDS if f'map{p}_{f}' in z.files})
                 maps.append(OrientationMap(
                     tuple(z[f'map{p}_scan_shape']), database=str(z[f'map{p}_database']),
-                    params=ast.literal_eval(str(z[f'map{p}_params'])), **_corrected(kw)))
+                    params=_read_params(z[f'map{p}_params']), **_corrected(kw)))
             evidence = None
             if 'evidence_peaks' in z.files:
                 evidence = {f: z[f'evidence_{f}'] for f in _EVIDENCE}
                 evidence['spacings'] = [z[f'evidence_spacings{p}'] for p in range(len(names))]
             return cls(names, maps, z['phase'], z['ambiguous'], z['confidence'], z['best'],
                        z['spacing'], z['explained'], z['predicted'],
-                       params=ast.literal_eval(str(z['params'])), evidence=evidence,
+                       params=_read_params(z['params']), evidence=evidence,
                        **{f: z[f] for f in ('chance', 'corrected') if f in z.files})

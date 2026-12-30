@@ -470,6 +470,35 @@ def c_phasemap_save_load():
     return "each phase's orientation map keeps every field; an older file's orientations corrected"
 
 
+def c_numpy_params():
+    from pyemaps.orientmap import OrientationMap
+    from pyemaps.phasemap import PhaseMap
+    params = dict(cc=np.float64(29.5), img_center=(np.float32(99.5), np.float64(100.25)), rmax=None,
+                  search_box=np.int64(10), remove_beam=np.True_, databases={'a': r'C:\np.x(1)\a.bin'})
+    want = dict(cc=29.5, img_center=(99.5, 100.25), rmax=None, search_box=10, remove_beam=True,
+                databases={'a': r'C:\np.x(1)\a.bin'})
+    m = make_map([random_rotation() for _ in range(3)])
+    m.params = params
+    one, two = np.zeros((1, 3)), np.zeros((1, 3, 2))
+    pm = PhaseMap(['a', 'b'], [m, m], one, one, one, one, two, two, two, params=params)
+    with tempfile.TemporaryDirectory() as tmp:
+        fn = os.path.join(tmp, 'map.npz')
+        for obj in (m, pm):
+            obj.save(fn)
+            got = type(obj).load(fn).params
+            assert got == want and type(got['cc']) is float, got
+        # a file as pyEMAPS 2.19.0 wrote it
+        m.save(fn)
+        with np.load(fn) as z:
+            old = dict({k: z[k] for k in z.files}, params=np.array(
+                "{'cc': np.float64(29.5), 'img_center': (np.float32(99.5), np.float64(100.25)), "
+                "'rmax': None, 'search_box': np.int64(10), 'remove_beam': np.True_}"))
+        np.savez(fn, **old)
+        got = OrientationMap.load(fn).params
+        assert got == {k: v for k, v in want.items() if k != 'databases'}, got
+    return 'settings given as NumPy numbers load as plain ones, also from an older file'
+
+
 def c_show():
     import matplotlib
     matplotlib.use('Agg')
@@ -510,6 +539,7 @@ def main():
                      ('corners of older databases and maps', c_older_corners),
                      ('save and load', c_save_load),
                      ('save and load a phase map', c_phasemap_save_load),
+                     ('save and load NumPy settings', c_numpy_params),
                      ('plots', c_show)):
         check(name, fn)
     for name, ok, msg in RESULTS:

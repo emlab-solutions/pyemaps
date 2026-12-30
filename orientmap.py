@@ -95,6 +95,32 @@ def image_rotation(alpha):
     return np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])
 
 
+def _params_text(params):
+    '''The settings of a map as text, to save with it: NumPy numbers become plain ones.'''
+    def plain(v):
+        if isinstance(v, dict):
+            return {k: plain(x) for k, x in v.items()}
+        if isinstance(v, (list, tuple)):
+            return type(v)(plain(x) for x in v)
+        return v.tolist() if isinstance(v, (np.generic, np.ndarray)) else v
+    return np.array(repr(plain(params)))
+
+
+def _read_params(text):
+    '''
+    The settings :py:func:`_params_text` wrote. pyEMAPS 2.19.0 and earlier wrote NumPy numbers as
+    they are, such as ``np.float64(29.0)``; those are read too.
+    '''
+    import ast
+    import re
+    text = str(text)
+    try:
+        return ast.literal_eval(text)
+    except ValueError:
+        text = re.sub(r'\bnp\.\w+\(([^()]*)\)', r'\1', text)
+        return ast.literal_eval(re.sub(r'\bnp\.(True|False)_', r'\1', text))
+
+
 def _blank_fields(npat):
     '''A map's fields for *npat* patterns, none of them indexed yet.'''
     fields = {k: np.zeros(npat, dtype=np.float32)
@@ -552,7 +578,7 @@ class OrientationMap:
         np.savez_compressed(path, scan_shape=np.array(self.scan_shape),
                             basis=self.basis, corners=self.corners,
                             database=np.array(self.database),
-                            params=np.array(repr(self.params)),
+                            params=_params_text(self.params),
                             **{f: getattr(self, f) for f in _FIELDS + _LATER_FIELDS})
 
     @classmethod
@@ -564,10 +590,9 @@ class OrientationMap:
         map saved by one of them, loading corrects that. It can't correct the patterns that only
         a mirror image matches, which those versions indexed wrongly: map the scan again.
         '''
-        import ast
         with np.load(path, allow_pickle=False) as z:
             kw = {f: z[f] for f in _FIELDS + ('basis', 'corners')}
-            params = ast.literal_eval(str(z['params']))
+            params = _read_params(z['params'])
             kw.update({f: z[f] for f in _LATER_FIELDS if f in z.files})
             return cls(tuple(z['scan_shape']), database=str(z['database']), params=params,
                        **_corrected(kw))
