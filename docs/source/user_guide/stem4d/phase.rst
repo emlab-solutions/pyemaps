@@ -79,9 +79,9 @@ A phase with a large cell or a low symmetry has so many reflection spacings that
 close to one of them. It then scores high on any pattern, and the patterns of the other phases
 come out ambiguous, or wrong. The map says when that happens: *print(pmap)* and the legend of
 *pmap.show()* give each phase's spacing score **by chance**, what it would score if the peaks were
-anywhere within *spacing_window* (4 pixels) of where they are. Corundum, for example, scores about
-0.97 by chance at a camera constant of 29 pixels per 1/Å, against 0.67 for aluminium. Where a
-phase's score by chance is above 1 - *min_confidence*, no other phase can lead it clearly, and
+anywhere within *spacing_window* (4 pixels) of where they are. On the notebook's scan, for example,
+corundum scores 0.93 by chance, against 0.52 for aluminium and 0.41 for copper. Where a phase's
+score by chance is above 1 - *min_confidence*, no other phase can lead it clearly, and
 *mapPhases* gives a warning.
 
 ``spacing_score='corrected'`` compares the phases by the spacing score with chance taken out,
@@ -98,5 +98,72 @@ for a perfect match:
 The plain score remains the default. The corrected one isn't better for every sample: a phase with
 a high score by chance has little room left to show a real match, so noise in its peaks counts for
 more, and a few of its own patterns can be lost. The map keeps both scores, whichever decided it.
-Settings that suit one pair of phases may not suit another, so choose them on an area whose phase
-is known, not by how the map looks.
+
+Trying other settings on a finished map
+---------------------------------------
+
+Indexing the patterns takes nearly all of a phase map's time, and the settings that decide the
+phases don't change it. The map keeps what they need, so :py:meth:`PhaseMap.decide
+<pyemaps.phasemap.PhaseMap.decide>` tries other values on the finished map, in seconds even for a
+scan of 65,536 patterns. It returns the map *mapPhases* would have made with them and leaves the
+first one as it was:
+
+.. code-block:: python
+
+   pmap = scan.mapPhases({'Aluminium': al_db, 'Corundum': oxide_db}, cc=29.0, sigma=3.0,
+                         img_center=(99.9, 99.9))
+   pmap.save('scan_phases.npz')                       # a saved map can be decided again too
+
+   corrected = pmap.decide(spacing_score='corrected')
+   closer = corrected.decide(min_confidence=0.1)      # the rest as in corrected
+   for m in (pmap, corrected, closer):
+       print(m)                                       # shares and ambiguous patterns
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 15 60
+
+   * - Setting
+     - Default
+     - What it does
+   * - *spacing_score*
+     - ``'plain'``
+     - ``'corrected'`` takes out what each phase would score by chance. Try it when a phase's
+       score by chance is high.
+   * - *min_confidence*
+     - 0.2
+     - The lead a phase needs over the second best. A smaller one decides more patterns, but
+       can bring more mistakes.
+   * - *spacing_tol*
+     - 1 pixel
+     - How far a peak may be from a reflection spacing. Raise it if the camera constant or the
+       centre is less certain; phases with close spacings are then harder to tell apart.
+   * - *spacing_window*
+     - 4 pixels
+     - The distance the peaks are moved over for the score by chance: a few times *spacing_tol*.
+   * - *orientation_weight*
+     - 0
+     - How much the indexing's score counts, for phases whose reflection spacings coincide.
+   * - *min_rindex*
+     - 5
+     - The reliability index from which that score counts.
+
+To choose them:
+
+#. Map the scan once, with the camera constant and the centre calibrated, and save the map.
+#. Look at the map, *pmap.show('confidence')*, and each phase's score by chance.
+#. If a phase's score by chance is high, decide again with ``spacing_score='corrected'``.
+#. Adjust *min_confidence*, then *spacing_tol*, one at a time, and see which patterns change. Each
+   phase's share counts only the decided patterns, so it's off while many are ambiguous.
+#. Check the result on an area whose phase you know, from its composition, its image or a pattern
+   you indexed by hand. Then keep the same settings for the whole scan.
+
+.. warning::
+
+   Some setting can nearly always be found that makes a map look right. A map that looks as
+   expected isn't evidence for its settings; an area whose phase is known is. Report the settings
+   with the map: *pmap.params* has them.
+
+Another camera constant, centre, peak search setting or database changes the indexing, so it needs
+a new run of *mapPhases*. Maps made with emaps 2.16.0 or earlier can't be decided again, and
+deciding needs an active license, as mapping does.

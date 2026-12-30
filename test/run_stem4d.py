@@ -3828,6 +3828,127 @@ def case_phasechance(dbfn, tmp):
           f'numerically; 6 Al patterns undecided by the plain score, all right by the corrected one')
 
 
+def case_phasedecide(dbfn, tmp):
+    '''
+    Deciding a finished phase map again (PhaseMap.decide): with each group of settings it must be,
+    bit for bit, the map mapPhases makes with them, also from a saved map and after deciding it
+    once already, and the map it starts from mustn't change.
+    '''
+    import warnings
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import numpy as np
+    from pyemaps import Crystal, EMC, PhaseMap, StackImage
+    from pyemaps.stackimg import stem4d
+
+    if not hasattr(stem4d, 'phaseMapRescore'):
+        print("RESULT SKIP this emaps can't decide a phase map again")
+        return
+    warnings.simplefilter('ignore')
+    with redirect_stdout(StringIO()):
+        ret, cudb = Crystal.from_builtin('Copper_FCC').generateDPDB(
+            emc=EMC(zone=(0, 0, 1)), res=200, xa=(2, 0, 0))
+    if ret != 0:
+        print(f'RESULT FAIL dpgen Copper_FCC returned {ret}')
+        return
+    # Al and Cu patterns and two at a lattice constant in between, so that the settings matter;
+    # a blank one, and one of noise
+    grains = [(4.0493, (1, 1, 1), 17.0), (3.6149, (1, 1, 2), 141.0), (3.83, (0, 1, 2), 302.0),
+              (3.6149, (1, 1, 1), 64.0), (4.0493, (1, 1, 2), 200.0), (3.75, (0, 1, 2), 12.0)]
+    patterns = [synth_pattern(zone_orientation(z, t, np.eye(3) * a), np.eye(3) / a)
+                for a, z, t in grains]
+    patterns += [np.zeros((200, 200), np.float32),
+                 np.random.default_rng(1).random((200, 200), np.float32) * 100]
+    scan = StackImage.from_array(np.array(patterns, np.float32))
+    dbs = {'Al': dbfn, 'Cu': cudb}
+
+    def run(**kw):
+        return scan.mapPhases(dbs, scan_shape=(2, 4), progress=False, **INDEX_PARAMS, **kw)
+
+    arrays = ('phase', 'ambiguous', 'confidence', 'best', 'spacing', 'explained', 'predicted',
+              'chance', 'corrected')
+
+    def differ(a, b):
+        return [f for f in arrays
+                if not np.array_equal(getattr(a, f), getattr(b, f), equal_nan=f == 'chance')]
+
+    settings = [{}, dict(spacing_score='corrected'), dict(min_confidence=0.6),
+                dict(spacing_tol=2.5), dict(spacing_window=9.0),
+                dict(orientation_weight=1.0, min_rindex=0.0),
+                dict(spacing_score='corrected', spacing_tol=0.5, spacing_window=2.0,
+                     min_confidence=0.05, orientation_weight=0.5, min_rindex=20.0)]
+    first = run()
+    path = os.path.join(tmp, 'decide.npz')
+    first.save(path)
+    loaded = PhaseMap.load(path)
+    before = {f: getattr(first, f).copy() for f in arrays}
+    bad, seen = [], []
+    last = first.decide(**settings[-1])
+    for kw in settings:
+        want = run(**kw)
+        seen.append(want.best)
+        # from the last map every setting has to be put back
+        back = dict({k: first.params[k] for k in settings[-1]}, **kw)
+        for how, got in (('the map', first.decide(**kw)), ('a saved one', loaded.decide(**kw)),
+                         ('one decided before', last.decide(**back))):
+            off = differ(got, want)
+            if off:
+                bad.append(f'{kw} from {how}: {off} differ from a new run')
+            if got.params != want.params:
+                bad.append(f'{kw} from {how}: params {got.params}, not {want.params}')
+            if any(a is not b for a, b in zip(got.maps, last.maps)) and how != 'a saved one':
+                bad.append(f"{kw} from {how}: other orientation maps")
+    for i, kw in enumerate(settings[1:], 1):
+        if kw != dict(min_confidence=0.6) and kw != dict(spacing_window=9.0) \
+                and np.array_equal(seen[i], seen[0]):
+            bad.append(f'{kw} changes nothing: the test shows nothing')
+    if any(not np.array_equal(before[f], getattr(first, f), equal_nan=f == 'chance')
+           for f in arrays) or first.params['spacing_tol'] != 1.0:
+        bad.append('decide changed the map it started from')
+    npeaks = first._evidence['counts']
+    if npeaks[6] != 0 or (npeaks[:6] < 4).any() or npeaks.sum() != first._evidence['peaks'].size:
+        bad.append(f'peaks kept: {npeaks}')
+
+    # what must be refused
+    first_ev, first._evidence = first._evidence, None
+    first.save(path)
+    old = PhaseMap.load(path)
+    first._evidence = first_ev
+    for what, fn in (('a map without peaks', old.decide),
+                     ('another score', lambda: first.decide(spacing_score='other')),
+                     ('no tolerance', lambda: first.decide(spacing_tol=0)),
+                     ('no window', lambda: first.decide(spacing_window=-1))):
+        try:
+            fn()
+        except Exception as e:
+            if type(e).__name__ != 'XDPImageError':
+                bad.append(f'{what} raised {type(e).__name__}: {e}')
+        else:
+            bad.append(f'{what} is accepted')
+    first.save(path)                # for the case without a license
+    try:
+        os.remove(cudb)
+    except OSError:
+        pass
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS {len(settings)} groups of settings, each the same bit for bit as a new run, '
+          'also from a saved map and one decided before')
+
+
+def case_phasedecidelicense(path):
+    '''Without a license, deciding a saved phase map again refuses.'''
+    from pyemaps import PhaseMap
+    pm = PhaseMap.load(path)
+    try:
+        pm.decide(min_confidence=0.1)
+    except Exception as e:
+        ok = type(e).__name__ == 'XDPImageError' and 'license' in str(e).lower()
+        print(f'RESULT {"PASS" if ok else "FAIL"} without a license: {type(e).__name__}')
+    else:
+        print('RESULT FAIL decide works without a license')
+
+
 def case_phaselicense():
     '''Without a license (LOCALAPPDATA and PROGRAMDATA empty), phase mapping refuses.'''
     from pyemaps.stackimg import stem4d
@@ -3861,6 +3982,23 @@ def check_phasemap(dbfn):
         ok = code == 0 and line is not None and line.startswith('RESULT PASS')
         results.append(('phase map: spacing score by chance', ok,
                         line[7:] if line else child_failure(code, err)))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('phasedecide', dbfn, tmp)
+        line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+        if line is None or not line.startswith('RESULT SKIP'):
+            ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+            results.append(('phase map: deciding again', ok,
+                            line[7:] if line else child_failure(code, err)))
+            empty = os.path.join(tmp, 'nolicense')
+            os.makedirs(empty)
+            env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
+            p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                                'phasedecidelicense', os.path.join(tmp, 'decide.npz')],
+                               capture_output=True, text=True, cwd=HERE, env=env)
+            line = next((l for l in p.stdout.splitlines() if l.startswith('RESULT')), None)
+            results.append(('phase map: deciding again without a license',
+                            line is not None and line.startswith('RESULT PASS'),
+                            line[7:] if line else child_failure(p.returncode, p.stderr)))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
         env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
         p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
@@ -4353,6 +4491,10 @@ if __name__ == '__main__':
             case_phasemap(*rest)
         elif kind == 'phasechance':
             case_phasechance(*rest)
+        elif kind == 'phasedecide':
+            case_phasedecide(*rest)
+        elif kind == 'phasedecidelicense':
+            case_phasedecidelicense(*rest)
         elif kind == 'phaselicense':
             case_phaselicense()
         elif kind == 'peaksnr':

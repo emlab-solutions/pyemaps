@@ -408,14 +408,18 @@ def c_save_load():
 
 
 def c_phasemap_save_load():
+    from pyemaps.errors import XDPImageError
     from pyemaps.phasemap import PhaseMap
     maps = [make_map([random_rotation() for _ in range(3)], explained=e, lead=n, mirror=i)
             for e, n, i in (([0.2, 0.7, np.nan], [2, -1, 0], [1, 0, 0]),
                             ([0.9, 0.3, 0.6], [-1, -1, 4], [0, 1, 1]))]
     one, two = np.zeros((1, 3)), np.zeros((1, 3, 2))
     chance = np.array([[[0.3, 0.9], [np.nan, np.nan], [0.5, 0.8]]])
+    evidence = dict(peaks=np.array([12.5, 30.25, 41.0], np.float32), counts=np.array([2, 0, 1]),
+                    rindex=two[0] + 7, indexed=two[0] > 0,
+                    spacings=[np.array([0.4, 0.7]), np.array([0.3, 0.5, 0.9])])
     pm = PhaseMap(['a', 'b'], maps, one.astype(int), one.astype(bool), one, one, two, two, two,
-                  chance=chance, corrected=two + 0.25)
+                  chance=chance, corrected=two + 0.25, evidence=evidence)
     with tempfile.TemporaryDirectory() as tmp:
         fn = os.path.join(tmp, 'phases.npz')
         pm.save(fn)
@@ -423,10 +427,21 @@ def c_phasemap_save_load():
         with np.load(fn) as z:
             np.savez(fn, **{k: z[k] for k in z.files
                             if not k.endswith(('_explained', '_lead', '_mirror', '_group'))
-                            and k not in ('chance', 'corrected')})
+                            and k not in ('chance', 'corrected')
+                            and not k.startswith('evidence_')})
         old = PhaseMap.load(fn)
     assert np.array_equal(pm2.chance, pm.chance, equal_nan=True), 'chance'
     assert np.array_equal(pm2.corrected, pm.corrected), 'corrected'
+    for f in ('peaks', 'counts', 'rindex', 'indexed'):
+        assert np.array_equal(pm2._evidence[f], evidence[f]), f'what decide needs: {f}'
+    assert len(pm2._evidence['spacings']) == 2 and all(
+        np.array_equal(a, b) for a, b in zip(pm2._evidence['spacings'], evidence['spacings']))
+    try:
+        old.decide()
+    except XDPImageError as e:
+        assert 'mapPhases' in str(e), e
+    else:
+        raise AssertionError('an older map is decided again')
     level = pm2.chance_level()
     assert np.allclose([level['a'], level['b']], [0.4, 0.85]), level
     assert 'by chance: a 0.40, b 0.85' in repr(pm2), repr(pm2)

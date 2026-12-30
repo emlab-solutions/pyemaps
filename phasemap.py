@@ -30,6 +30,9 @@ _AMBIGUOUS_COLOUR = np.array([0.6, 0.6, 0.6])
 
 _SCORES = ('spacing', 'explained', 'predicted', 'chance', 'corrected')
 
+# the arrays of PhaseMap._evidence, besides each phase's spacings
+_EVIDENCE = ('peaks', 'counts', 'rindex', 'indexed')
+
 
 class PhaseMap:
     '''
@@ -63,15 +66,19 @@ class PhaseMap:
     far it leads the second best; patterns below the threshold are ``ambiguous``. With the
     corrected score, a pattern no phase fits better than by chance has no phase.
 
+    No settings are best for every sample. :py:meth:`decide` makes a new map from this one with
+    other settings, without indexing the patterns again.
+
     :ivar names: the phases' names, in order; ``phase`` indexes them.
     :ivar phase: the phase of each pattern, or :py:data:`PM_NONE`.
     :ivar ambiguous: True where the best phase doesn't lead clearly.
     :ivar confidence: the best phase's lead over the second.
     :ivar maps: each phase's :py:class:`~pyemaps.orientmap.OrientationMap`.
+    :ivar params: the settings the map was made with, by name.
     '''
 
     def __init__(self, names, maps, phase, ambiguous, confidence, best, spacing, explained,
-                 predicted, params=None, chance=None, corrected=None):
+                 predicted, params=None, chance=None, corrected=None, evidence=None):
         self.names = tuple(str(n) for n in names)
         self.maps = list(maps)
         self.scan_shape = self.maps[0].scan_shape
@@ -88,6 +95,12 @@ class PhaseMap:
             v = np.full(shape + (n,), np.nan) if v is None else v
             setattr(self, name, np.asarray(v, dtype=np.float32).reshape(shape + (n,)))
         self.params = dict(params or {})
+        # what decide() needs besides the scores: the distances of the patterns' peaks from the
+        # centre in pixels, one pattern after the other ('peaks'), how many each has ('counts'),
+        # each phase's reflection spacings in 1/A ('spacings', a list), and for each pattern and
+        # phase the reliability index ('rindex') and whether it was indexed ('indexed'). None if
+        # emaps doesn't give them (2.16.0 or earlier).
+        self._evidence = evidence
 
     def __repr__(self):
         f = self.fractions()
@@ -110,6 +123,78 @@ class PhaseMap:
             v = v[np.isfinite(v)]
             out[name] = float(np.median(v)) if v.size else np.nan
         return out
+
+    def decide(self, spacing_score=None, min_confidence=None, spacing_tol=None,
+               spacing_window=None, min_rindex=None, orientation_weight=None):
+        '''
+        Decide the phases again with other settings, without indexing the patterns again. This
+        map doesn't change: the result is a new one, with the same orientation maps, that keeps
+        its settings in ``params``. It's the map :py:meth:`StackImage.mapPhases
+        <pyemaps.stackimg.StackImage.mapPhases>` would make with those settings, but it takes
+        seconds. This is a licensed feature, as *mapPhases* is.
+
+        Each parameter is *mapPhases*'s, and None keeps this map's value. Other camera constants,
+        centres, peak search settings and databases need a new run of *mapPhases*.
+
+        Settings can always be found that make a map look right. Choose them on an area whose
+        phase is known, or compare how the phases' shares change with them.
+
+        :param spacing_score: ``'plain'`` or ``'corrected'``, the spacing score to compare the
+            phases by.
+        :param min_confidence: the lead over the second-best phase below which a pattern is
+            ambiguous.
+        :param spacing_tol: how far a peak may be from a reflection spacing, in pixels.
+        :param spacing_window: how far the peaks are moved either way for the score by chance, in
+            pixels.
+        :param min_rindex: the reliability index from which a phase's indexing adds its score.
+        :param orientation_weight: the weight of the indexing's score.
+        :return: the new map.
+        :rtype: PhaseMap
+        :raise ~pyemaps.errors.XDPImageError: if the map was made with emaps 2.16.0 or earlier,
+            which doesn't give what this needs, a setting is invalid, or there's no valid license.
+        '''
+        from .errors import XDPImageError
+        from .stackimg import (stem4d, _check_phase_map, _check_spacing, _decide_phases,
+                               _warn_chance)
+
+        ev = self._evidence
+        if ev is None:
+            raise XDPImageError("This map can't be decided again: it was made with emaps 2.16.0 or "
+                                'earlier. Map the phases again with mapPhases')
+        if not hasattr(stem4d, 'phaseMapRescore'):
+            raise XDPImageError('Deciding a map again needs a newer emaps: '
+                                'pip install --upgrade emaps')
+        given = dict(spacing_score=spacing_score, min_confidence=min_confidence,
+                     spacing_tol=spacing_tol, spacing_window=spacing_window,
+                     min_rindex=min_rindex, orientation_weight=orientation_weight)
+        params = dict(self.params, **{k: v for k, v in given.items() if v is not None})
+        now = {k: params[k] for k in given}
+        _check_spacing(now['spacing_score'], now['spacing_tol'], now['spacing_window'])
+
+        n = len(self.names)
+        npat = self.phase.size
+        index = np.stack([v.reshape(npat, n) for v in (self.explained, self.predicted,
+                                                       ev['rindex'], ev['indexed'])], axis=-1)
+        _check_phase_map(stem4d.phaseMapBegin(npat, n), 'start the phase map')
+        try:
+            _check_phase_map(stem4d.phaseMapSpacing(int(now['spacing_score'] == 'corrected'),
+                                                    float(now['spacing_window'])),
+                             'set the spacing score')
+            for p, name in enumerate(self.names):
+                _check_phase_map(stem4d.phaseMapSetRadii(p, ev['spacings'][p]),
+                                 f'set the reflection spacings of {name}')
+            _check_phase_map(stem4d.phaseMapRescore(float(params['cc']), float(now['spacing_tol']),
+                                                    ev['peaks'], ev['counts'],
+                                                    index.astype(np.float32).ravel()),
+                             'score the patterns')
+            arrays, _, _ = _decide_phases(npat, n, now['min_confidence'], now['min_rindex'],
+                                          now['orientation_weight'])
+        finally:
+            stem4d.phaseMapEnd()
+        pm = PhaseMap(self.names, self.maps, params=params, evidence=ev, **arrays)
+        if now['spacing_score'] == 'plain' and not now['orientation_weight']:
+            _warn_chance(pm, now['min_confidence'])
+        return pm
 
     def decided(self):
         '''True where the pattern has a phase that leads clearly.'''
@@ -232,13 +317,18 @@ class PhaseMap:
         return fig
 
     def save(self, path):
-        '''Save the map, with each phase's orientation map, to a NumPy ``.npz`` file, to load
-        with :py:meth:`load`.'''
+        '''Save the map, with each phase's orientation map and what :py:meth:`decide` needs, to a
+        NumPy ``.npz`` file, to load with :py:meth:`load`.'''
         data = {'names': np.array(self.names), 'phase': self.phase,
                 'ambiguous': self.ambiguous, 'confidence': self.confidence, 'best': self.best,
                 'spacing': self.spacing, 'explained': self.explained,
                 'predicted': self.predicted, 'chance': self.chance,
                 'corrected': self.corrected, 'params': np.array(repr(self.params))}
+        if self._evidence is not None:
+            for f in _EVIDENCE:
+                data[f'evidence_{f}'] = self._evidence[f]
+            for p, g in enumerate(self._evidence['spacings']):
+                data[f'evidence_spacings{p}'] = g
         for p, m in enumerate(self.maps):
             data[f'map{p}_scan_shape'] = np.array(m.scan_shape)
             data[f'map{p}_basis'] = m.basis
@@ -264,7 +354,11 @@ class PhaseMap:
                 maps.append(OrientationMap(
                     tuple(z[f'map{p}_scan_shape']), database=str(z[f'map{p}_database']),
                     params=ast.literal_eval(str(z[f'map{p}_params'])), **_corrected(kw)))
+            evidence = None
+            if 'evidence_peaks' in z.files:
+                evidence = {f: z[f'evidence_{f}'] for f in _EVIDENCE}
+                evidence['spacings'] = [z[f'evidence_spacings{p}'] for p in range(len(names))]
             return cls(names, maps, z['phase'], z['ambiguous'], z['confidence'], z['best'],
                        z['spacing'], z['explained'], z['predicted'],
-                       params=ast.literal_eval(str(z['params'])),
+                       params=ast.literal_eval(str(z['params'])), evidence=evidence,
                        **{f: z[f] for f in ('chance', 'corrected') if f in z.files})
