@@ -76,6 +76,9 @@ _loaded_scan = None
 # copy of the scan while it is loaded, so a scan in memory takes about twice its size.
 SCAN_MEMORY_SHARE = 0.25
 
+# mapOrientation averages similar patterns this many bytes of averages at a time.
+_GROUP_BYTES = 256 * 1024 ** 2
+
 # The most values one emaps call returns, as its output's length is a 32-bit int: larger results
 # come in parts of at most _SCAN_PART_VALUES values, 256 MB of floats, and so do the scans emaps
 # makes (shiftPatterns, averageNeighbors), of any size.
@@ -270,6 +273,26 @@ def _check_near_best(near_best):
     '''Raise ValueError unless *near_best* is a fraction from 0 to below 1.'''
     if not 0 <= near_best < 1:
         raise ValueError(f'near_best must be 0 or more and below 1, not {near_best}')
+
+
+def _check_group(group):
+    '''
+    mapOrientation's *group*: a similarity as a float, or labels as a flat int64 array. Raises
+    ValueError for anything else.
+    '''
+    a = np.asarray(group)
+    if a.dtype == bool or not np.issubdtype(a.dtype, np.number) or np.iscomplexobj(a):
+        a = None
+    elif a.ndim == 0:
+        if 0 < a < 1:
+            return float(a)
+        a = None
+    elif not (np.all(np.abs(a) < 2 ** 31) and np.all(a == np.round(a))):
+        a = None
+    if a is None:
+        raise ValueError('group must be None, a similarity between 0 and 1, or one integer '
+                         'label per pattern')
+    return a.ravel().astype(np.int64)
 
 
 def _index_peaks(rmin, soption, filter_threshold, rmax, near_best=0.1):
@@ -1978,7 +2001,8 @@ class StackImage():
                        min_snr                 = 0.0,
                        rmax                    = None,
                        remove_beam             = True,
-                       near_best               = 0.1
+                       near_best               = 0.1,
+                       group                   = None
                        ):
         """
         Index every pattern of a scan against a diffraction pattern database, giving the
@@ -2046,13 +2070,20 @@ class StackImage():
             takes the best score. Needs emaps 2.16.0 or later; an earlier one takes the best
             score.
         :type near_best: float, optional
+        :param group: group similar patterns first, index the average of each group, and give
+            every pattern of the group its result; see below. A number between 0 and 1 is the
+            correlation a pattern needs to join a group, as in :py:meth:`findSimilar`; start with
+            0.5. An array is the groups themselves, one integer label per pattern, such as those
+            *findSimilar* returns or regions marked by hand; patterns with a negative label
+            aren't indexed. The default, None, indexes every pattern on its own.
+        :type group: float or numpy.ndarray, optional
         :return: the orientation map.
         :rtype: :py:class:`~pyemaps.orientmap.OrientationMap`
         :raise ~pyemaps.errors.XDPImageError: if *scaling_option* or *scan_shape* is invalid,
             the database or the image can't be loaded, or the installed emaps is too old for
             orientation mapping.
-        :raise ValueError: if *img_center* is outside the image, or *near_best* isn't from 0 to
-            below 1.
+        :raise ValueError: if *img_center* is outside the image, *near_best* isn't from 0 to
+            below 1, or *group* isn't valid.
 
         Indexing takes about 0.03 seconds per pattern, so a 64 x 64 scan takes about 2 minutes.
         Try the parameters on a few patterns with
@@ -2067,6 +2098,20 @@ class StackImage():
         one, a pattern from that half gets a wrong orientation or, near a zone axis, its twin: the
         same orientation turned 180 degrees about that axis, which fits the pattern as well.
         :py:class:`~pyemaps.orientmap.OrientationMap` tells more about twins.
+
+        With *group*, a scan of large grains takes seconds instead of minutes: only one pattern
+        per group is indexed, plus the patterns no group took, each on its own. The averages are
+        less noisy than single patterns, so faint spots help too. In return, the patterns of a
+        group all get the same orientation: small changes inside a grain, such as bending, are
+        lost, and so is a small grain that joins a larger one's group. A lower similarity makes
+        fewer, larger groups, and noisier patterns need a lower one. ``omap.show('group')`` shows
+        the groups. Check it: the average of a group that mixes grains can still index with a high
+        reliability index, so raise the similarity if grains are joined. The patterns are compared
+        by their spots alone, between *rmin* and *rmax* (by default, out to the nearest edge): the
+        mean of each ring around *img_center* is taken out first, as the background is alike in
+        every grain. The scan is read into memory, with a copy in memory or a temporary file.
+        Scans of small, overlapping or weakly scattering grains gain little: few of their patterns
+        are alike, and the rest are indexed one by one.
 
         A pattern with too few peaks, or one that fails to index, has the status
         ``OM_FEW_PEAKS`` or ``OM_FAILED`` in the map. Judge the indexed ones by their
@@ -2092,18 +2137,134 @@ class StackImage():
         where the default left about one in five unindexed, and agreed with an independent
         indexing of the same patterns about four times as often.
         """
-        return self._map_scan(dpdbfn, cc, sigma, img_center, rmin, search_box,
-                              scaling_option, filter_threshold, peak_threshold, scan_shape,
-                              progress, min_snr, rmax, remove_beam, near_best)
+        how = dict(cc=cc, sigma=sigma, img_center=img_center, rmin=rmin, search_box=search_box,
+                   scaling_option=scaling_option, filter_threshold=filter_threshold,
+                   peak_threshold=peak_threshold, progress=progress, min_snr=min_snr, rmax=rmax,
+                   remove_beam=remove_beam, near_best=near_best)
+        if group is None:
+            return self._map_scan(dpdbfn, scan_shape=scan_shape, **how)
+        return self._map_groups(dpdbfn, _check_group(group), scan_shape, how)
+
+    def _check_center(self, img_center):
+        if img_center[0] < 0 or img_center[0] > self.dim[0] or \
+           img_center[1] < 0 or img_center[1] > self.dim[1]:
+            raise ValueError('Point of interest on Experimental image invalid')
+
+    def _map_groups(self, dpdbfn, group, scan_shape, how):
+        # mapOrientation with *group*, from _check_group. how: _map_scan's other parameters
+        from .orientmap import OrientationMap, OM_NOT_RUN, _blank_fields
+
+        npat, scan_shape, shape = self._scan_for('Grouping similar patterns', scan_shape)
+        center, rmin, rmax = how['img_center'], how['rmin'], how['rmax']
+        self._check_center(center)
+        _check_rmax(rmax, rmin)
+        _check_near_best(how['near_best'])
+        if isinstance(group, float) and npat < 2:
+            labels = np.zeros(npat, dtype=np.int64)
+        elif isinstance(group, float):
+            # by their spots alone: the direct beam's shoulder and the diffuse background are alike
+            # in every pattern, and would join patterns of different grains
+            yy, xx = np.indices(shape)
+            r = np.hypot(xx - center[0], yy - center[1])
+            edge = min(center[0], center[1], shape[1] - 1 - center[0], shape[0] - 1 - center[1])
+            spots = self._without_rings(center, scan_shape)
+            # every pattern can start a group: a grain without a seed would be indexed one by one
+            labels, _ = spots.findSimilar(threshold=group, scan_shape=scan_shape, fraction=1.0,
+                                          mask=(r > rmin) & (r <= (rmax or edge)))
+            labels = labels.ravel().astype(np.int64)
+            del spots
+        else:
+            labels = group
+            if labels.size != npat:
+                raise ValueError(f'group has {labels.size} labels for {npat} patterns')
+            if labels.max() < 0:
+                raise ValueError('group has no label of 0 or more')
+
+        given = np.flatnonzero(labels >= 0)
+        values, of, counts = np.unique(labels[given], return_inverse=True, return_counts=True)
+        alone = given[counts[of] == 1]              # a group of one: the pattern itself
+        together = np.flatnonzero(counts > 1)       # places in values
+        if how['progress']:
+            print(f'Orientation map: {len(together)} groups hold {counts[together].sum()} of '
+                  f'{npat} patterns, and {len(alone)} are indexed on their own', flush=True)
+
+        fields = _blank_fields(npat)
+        last, stopped = None, False
+
+        def take(m, to, at):
+            # the results of patterns *at* of map *m* for patterns *to* of this scan
+            nonlocal last, stopped
+            for k in fields:
+                if k != 'group':
+                    v = getattr(m, k)
+                    fields[k][to] = v.reshape((-1,) + v.shape[2:])[at]
+            last, stopped = m, bool(np.any(m.status.ravel()[at] == OM_NOT_RUN))
+
+        # the averages, a batch at a time so that they take little memory
+        batch = max(1, _GROUP_BYTES // (4 * shape[0] * shape[1]))
+        for i in range(0, len(together), batch):
+            part = together[i:i + batch]
+            place = np.full(len(values), -1)
+            place[part] = np.arange(len(part))
+            to = given[place[of] >= 0]
+            at = place[of][place[of] >= 0]
+            lab = np.full(npat, -1, dtype=np.int64)
+            lab[to] = at
+            averages, _, _ = self.averageByLabel(lab, scan_shape=scan_shape)
+            # from_array takes at least two patterns
+            stack = StackImage.from_array(averages if len(part) > 1 else averages.repeat(2, axis=0))
+            fields['group'][to] = labels[to]
+            take(stack._map_scan(dpdbfn, scan_shape=None, only=np.arange(len(part)),
+                                 check_reach=last is None, label='Orientation map, groups',
+                                 **how), to, at)
+            if stopped:
+                break
+        if len(alone) and not stopped:
+            take(self._map_scan(dpdbfn, scan_shape=scan_shape, only=alone,
+                                check_reach=last is None,
+                                label='Orientation map, other patterns', **how), alone, alone)
+        params = dict(last.params, group=group if isinstance(group, float) else 'labels')
+        return OrientationMap(scan_shape, basis=last.basis, corners=last.corners,
+                              database=dpdbfn, params=params, **fields)
+
+    def _without_rings(self, center, scan_shape):
+        # A copy of the scan, in memory or a temporary file, with the mean of each ring 1 pixel wide
+        # around *center* taken out of each pattern: only what isn't round is left, such as spots
+        what = 'Grouping similar patterns'
+        npat, scan_shape, shape = self._scan_for(what, scan_shape)
+        if self._stack is None:
+            _need_routine('stackShiftPatterns', what)
+        yy, xx = np.indices(shape)
+        ring = np.floor(np.hypot(xx - center[0], yy - center[1]) + 0.5).astype(int).ravel()
+        ring = np.unique(ring, return_inverse=True)[1].ravel()       # none empty
+        order = np.argsort(ring, kind='stable')
+        size = np.bincount(ring)
+        start = np.cumsum(size) - size
+        npix = shape[0] * shape[1]
+        still = np.zeros(2 * npat, dtype=np.float32)
+        out = _scan_buffer((npat, *shape), np.float32)
+        for first, count in _parts(npat, npix, _SCAN_PART_VALUES):
+            if self._stack is not None:
+                part = self._stack[first:first + count]
+            else:
+                # emaps holds the scan: shifted by nothing, its patterns come as they are
+                ret, part = stem4d.stackShiftPatterns(still, 0, first, count, count * npix)
+                _check_scan_call(ret, what)
+            part = np.asarray(part, dtype=np.float32).reshape(count, npix)
+            mean = np.add.reduceat(part[:, order], start, axis=1, dtype=np.float64) / size
+            out[first:first + count] = (part - mean[:, ring]).reshape(count, *shape)
+        return StackImage._from_stack(out, scan_shape)
 
     def _map_scan(self, dpdbfn, cc, sigma, img_center, rmin, search_box, scaling_option,
                   filter_threshold, peak_threshold, scan_shape, progress, min_snr, rmax,
-                  remove_beam, near_best, on_loaded=None, on_pattern=None, label='Orientation map'):
+                  remove_beam, near_best, on_loaded=None, on_pattern=None,
+                  label='Orientation map', only=None, check_reach=True):
         # mapOrientation's work, with two hooks: on_loaded() once the database is loaded, and
         # on_pattern(k, status, searched) after pattern k, searched telling whether its peak
-        # search ran
+        # search ran. only: the patterns to index, in increasing order; by default all of them.
+        # check_reach: warn if the database doesn't reach far enough.
         import time
-        from .orientmap import (OrientationMap, _DatabaseGeometry, OM_INDEXED,
+        from .orientmap import (OrientationMap, _DatabaseGeometry, _blank_fields, OM_INDEXED,
                                 OM_FEW_PEAKS, OM_FAILED, OM_NOT_RUN)
 
         if not hasattr(stem4d, 'getIndexResult'):
@@ -2140,24 +2301,18 @@ class StackImage():
         if len(scan_shape) != 2 or scan_shape[0] * scan_shape[1] != npat:
             raise XDPImageError(f'scan_shape {scan_shape} does not hold the {npat} patterns')
 
-        if img_center[0] < 0 or img_center[0] > self.dim[0] or \
-           img_center[1] < 0 or img_center[1] > self.dim[1]:
-            raise ValueError('Point of interest on Experimental image invalid')
+        self._check_center(img_center)
         _check_rmax(rmax, rmin)
         _check_near_best(near_best)
-        _check_reach(dpdbfn, cc, img_center, self.dim, rmax)
+        if check_reach:
+            _check_reach(dpdbfn, cc, img_center, self.dim, rmax)
 
-        status = np.full(npat, OM_NOT_RUN, dtype=np.int8)
-        dp = np.full(npat, -1, dtype=np.int32)
-        fields = {k: np.zeros(npat, dtype=np.float32)
-                  for k in ('rotation', 'correlation', 'map_peak', 'rindex')}
-        npeaks = np.zeros(npat, dtype=np.int32)
-        nindexed = np.zeros(npat, dtype=np.int32)
-        orientation = np.full((npat, 3, 3), np.nan)
-        explained = np.full(npat, np.nan, dtype=np.float32)
-        lead = np.full(npat, -1, dtype=np.int32)
-        mirror = np.zeros(npat, dtype=bool)
+        fields = _blank_fields(npat)
+        status, dp, npeaks, nindexed, orientation, explained, lead, mirror = (
+            fields[k] for k in ('status', 'dp', 'npeaks', 'nindexed', 'orientation', 'explained',
+                                'lead', 'mirror'))
         searched = np.zeros(npat, dtype=bool)
+        order = range(npat) if only is None else [int(k) for k in only]
 
         edc = stem4d.cvar.edc
 
@@ -2197,22 +2352,22 @@ class StackImage():
             orientation[k] = geometry.orientation(dp[k], fields['rotation'][k], mirror[k])
             return OM_INDEXED
 
-        step = max(1, npat // 20)
+        total = len(order)
+        step = max(1, total // 20)
         start = time.perf_counter()
         stem4d.setVerbose(0)
         try:
-            for k in range(npat):
+            for done, k in enumerate(order, 1):
                 status[k] = index_one(k)
                 if on_pattern is not None:
                     on_pattern(k, status[k], searched[k])
-                if progress and ((k + 1) % step == 0 or k + 1 == npat):
-                    done = k + 1
-                    left = (time.perf_counter() - start) / done * (npat - done)
-                    print(f'{label}: {done} of {npat} patterns, '
+                if progress and (done % step == 0 or done == total):
+                    left = (time.perf_counter() - start) / done * (total - done)
+                    print(f'{label}: {done} of {total} patterns, '
                           f'about {left / 60:.1f} min left', flush=True)
         except KeyboardInterrupt:
             print(f'{label} stopped: {np.count_nonzero(status != OM_NOT_RUN)} of '
-                  f'{npat} patterns done', flush=True)
+                  f'{total} patterns done', flush=True)
         finally:
             stem4d.setVerbose(1)
 
@@ -2221,11 +2376,8 @@ class StackImage():
                       filter_threshold=filter_threshold, peak_threshold=peak_threshold,
                       min_snr=min_snr, rmax=rmax, remove_beam=remove_beam,
                       near_best=near_best)
-        return OrientationMap(scan_shape, status, dp, fields['rotation'],
-                              fields['correlation'], fields['map_peak'], fields['rindex'],
-                              npeaks, nindexed, orientation, geometry.basis,
-                              geometry.corners, database=dpdbfn, params=params,
-                              explained=explained, lead=lead, mirror=mirror)
+        return OrientationMap(scan_shape, basis=geometry.basis, corners=geometry.corners,
+                              database=dpdbfn, params=params, **fields)
 
     def mapPhases(self,
                   phases,

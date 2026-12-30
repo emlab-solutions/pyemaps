@@ -316,23 +316,26 @@ def c_save_load():
     m = make_map([random_rotation() for _ in range(6)], database='x.bin',
                  params={'cc': 29.0, 'img_center': (99.9, 99.9)},
                  explained=[0.1, 0.5, 0.7, 0.9, 1.0, np.nan], lead=[-1, 0, 1, 2, 3, -1],
-                 mirror=[True, False, False, True, True, False])
+                 mirror=[True, False, False, True, True, False], group=[3, 3, -1, 0, 0, 3])
     with tempfile.TemporaryDirectory() as tmp:
         fn = os.path.join(tmp, 'map.npz')
         m.save(fn)
         m2 = OrientationMap.load(fn)
-        # a map saved before 'explained', 'lead' and 'mirror' existed
+        # a map saved before 'explained', 'lead', 'mirror' and 'group' existed
         with np.load(fn) as z:
-            np.savez(fn, **{k: z[k] for k in z.files if k not in ('explained', 'lead', 'mirror')})
+            np.savez(fn, **{k: z[k] for k in z.files
+                            if k not in ('explained', 'lead', 'mirror', 'group')})
         old = OrientationMap.load(fn)
     assert np.array_equal(m.explained, m2.explained, equal_nan=True), 'explained'
     assert np.isnan(old.explained).all() and np.array_equal(old.dp, m.dp), 'an older file'
     assert (old.lead == -1).all() and not old.mirror.any(), 'an older file'
+    assert (old.group == -1).all() and 'groups' not in repr(old), 'an older file'
+    assert '5 in 2 groups' in repr(m), repr(m)
     # such a map's orientations were turned 180 degrees about the beam: loading turns them back
     assert np.array_equal(old.orientation, m.orientation * [[-1.0], [-1.0], [1.0]]), 'an older file'
     assert np.array_equal(old.ipf_colors(), m.ipf_colors()), 'the colours stay'
     for f in ('status', 'dp', 'rotation', 'correlation', 'map_peak', 'rindex', 'npeaks',
-              'nindexed', 'orientation', 'basis', 'corners', 'lead', 'mirror'):
+              'nindexed', 'orientation', 'basis', 'corners', 'lead', 'mirror', 'group'):
         assert np.array_equal(getattr(m, f), getattr(m2, f)), f
     assert m2.params == m.params and m2.database == 'x.bin' and m2.scan_shape == (1, 6)
     return 'every field round trips; an older file loads, its orientations corrected'
@@ -351,7 +354,7 @@ def c_phasemap_save_load():
         pm2 = PhaseMap.load(fn)
         with np.load(fn) as z:
             np.savez(fn, **{k: z[k] for k in z.files
-                            if not k.endswith(('_explained', '_lead', '_mirror'))})
+                            if not k.endswith(('_explained', '_lead', '_mirror', '_group'))})
         old = PhaseMap.load(fn)
     for m, m2, m0 in zip(pm.maps, pm2.maps, old.maps):
         assert np.array_equal(m.explained, m2.explained, equal_nan=True), 'explained'
@@ -368,10 +371,15 @@ def c_show():
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    m = make_map([random_rotation() for _ in range(4)], explained=[0.2, 0.8, 1.0, np.nan])
-    for kind in ('ipf', 'rindex', 'lead', 'explained', 'correlation', 'nindexed', 'npeaks', 'status'):
+    m = make_map([random_rotation() for _ in range(4)], explained=[0.2, 0.8, 1.0, np.nan],
+                 group=[5, -1, 5, 0])
+    for kind in ('ipf', 'rindex', 'lead', 'explained', 'correlation', 'nindexed', 'npeaks', 'status',
+                 'group'):
         fig = m.show(kind, show=False)
         plt.close(fig)
+    rgb = m._group_colors()[0]
+    assert not rgb[1].any() and np.array_equal(rgb[0], rgb[2]) and rgb[0].any() \
+        and not np.array_equal(rgb[0], rgb[3]), 'the colours of the groups'
     try:
         m.show('nonsense', show=False)
     except ValueError:

@@ -43,6 +43,10 @@ What it checks:
   mirror halves; the spots drawn for a match and their indices agree with its orientation. The
   zone axis patterns above can't test that: a turn of 180 degrees about the beam leaves them alike.
   With emaps 2.16.0 or earlier, which matches one half only, the other half is skipped.
+- grouped: mapOrientation's group option finds the grains of a noisy synthetic scan, gives every
+  pattern of a grain the result of indexing the grain's average, and indexes a pattern unlike the
+  others on its own, exactly as without the option; the same from a file, from memory and in small
+  batches, and with the groups given as labels.
 - explained: the share of the found peaks' intensity a match indexes agrees with the engine's own
   peak list, on al.img and on two overlapping grains, and indexing the same peaks again leaves no
   marks from the first match. emaps 2.15.0 and earlier don't have it, so the check is skipped there.
@@ -499,6 +503,110 @@ def check_tilted(dbfn):
     line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
     ok = code == 0 and line is not None and line.startswith('RESULT PASS')
     return [('tilted patterns', ok, line[7:] if line else child_failure(code, err))]
+
+
+# A 4 x 9 scan of three grains, three columns each; one point is of another orientation.
+GROUP_GRAINS = [((0, 0, 1), 3.0, 2), ((1, 1, 1), 0.0, 1), ((0, 1, 1), 2.0, 4)]
+GROUP_ODD = (2, 4), ((1, 1, 2), 0.0, 3)
+
+
+def case_grouped(dbfn):
+    '''mapOrientation with similar patterns grouped first.'''
+    import numpy as np
+    from pyemaps import StackImage, write_im3, OM_INDEXED, OM_NOT_RUN, stackimg
+    from pyemaps.orientmap import direct_basis, reciprocal_basis
+    from pyemaps.stackimg import stem4d
+
+    headless_plots()
+    StackImage.loadDPDB(dbfn)
+    _, gmx = stem4d.getDPDBMetric(9)
+    A = direct_basis(gmx)
+    B = reciprocal_basis(A)
+    shape = (4, 9)
+    grain = np.tile(np.arange(9) // 3, (4, 1))
+    odd, kind = GROUP_ODD
+    grain[odd] = 3
+    clean = [synth_pattern(tilted_orientation(*k, A), B) for k in GROUP_GRAINS + [kind]]
+    truth = [tilted_orientation(*k, A) for k in GROUP_GRAINS + [kind]]
+    rng = np.random.default_rng(5)
+    pats = np.array([rng.poisson(clean[g] * 0.4 + 5.0) for g in grain.ravel()], np.float32)
+    how = dict(INDEX_PARAMS, peak_threshold=0.6, min_snr=3.0, progress=False)
+    fields = ('status', 'dp', 'rotation', 'correlation', 'map_peak', 'rindex', 'npeaks',
+              'nindexed', 'orientation', 'explained', 'lead', 'mirror')
+    bad = []
+
+    def same(m, n, where=slice(None), at=slice(None), names=fields):
+        return [f for f in names
+                if not np.array_equal(getattr(m, f)[where], getattr(n, f)[at],
+                                      equal_nan=f in ('orientation', 'explained'))]
+
+    scan = StackImage.from_array(pats, scan_shape=shape)
+    one = scan.mapOrientation(dbfn, **how)
+    # the direct beam's shoulder reaches the innermost spots here; compared with it, all the
+    # patterns are alike at this similarity
+    m = scan.mapOrientation(dbfn, group=0.4, **how)
+    if (one.group != -1).any():
+        bad.append('a map without group has groups')
+    for g in range(3):
+        w = grain == g
+        if len(np.unique(m.group[w])) != 1 or (m.group[~w] == m.group[w][0]).any() or m.group[w][0] < 0:
+            bad.append(f'grain {g} is not one group: {m.group.tolist()}')
+            continue
+        if any(len(np.unique(getattr(m, f)[w].reshape(w.sum(), -1), axis=0)) != 1 for f in fields):
+            bad.append(f'grain {g}: its patterns have different results')
+        mis = cubic_misorientation(truth[g], m.orientation[w][0])
+        if not (m.status[w] == OM_INDEXED).all() or mis > 1.5:
+            bad.append(f'grain {g}: {mis:.1f} degrees off')
+    if m.group[odd] != -1 or same(m, one, odd, odd):
+        bad.append(f'the odd pattern: group {m.group[odd]}, differs in {same(m, one, odd, odd)}')
+    if m.params.get('group') != 0.4 or 'group' in one.params:
+        bad.append('the parameters recorded')
+
+    # from a file, which emaps reads, and in batches of one average
+    fn = os.path.join(os.path.dirname(dbfn), f'grouped_{os.getpid()}.im3')
+    write_im3(fn, pats)
+    limit = stackimg._GROUP_BYTES
+    try:
+        f = StackImage(fn).mapOrientation(dbfn, scan_shape=shape, group=0.4, **how)
+        stackimg._GROUP_BYTES = 1
+        b = scan.mapOrientation(dbfn, group=0.4, **how)
+    finally:
+        stackimg._GROUP_BYTES = limit
+        os.remove(fn)
+    for name, n in (('from a file', f), ('in batches', b)):
+        if same(m, n, names=fields + ('group',)):
+            bad.append(f'{name}: differs in {same(m, n, names=fields + ("group",))}')
+
+    # groups given as labels, one left out: the results are those of the averages
+    labels = np.where(grain == 3, -5, grain * 10 + 7)
+    n = scan.mapOrientation(dbfn, group=labels, **how)
+    averages, values, _ = scan.averageByLabel(labels)
+    a = StackImage.from_array(averages).mapOrientation(dbfn, **how)
+    for g in range(3):
+        if same(n, a, grain == g, (0, [g] * 11 if g == 1 else [g] * 12)):
+            bad.append(f'labels: grain {g} differs from its average')
+    if n.status[odd] != OM_NOT_RUN or n.group[odd] != -1 or not np.isnan(n.orientation[odd]).all():
+        bad.append('labels: a negative label was indexed')
+    if not np.array_equal(n.group[grain < 3], labels[grain < 3]) or n.params['group'] != 'labels':
+        bad.append('labels: not kept')
+
+    for g in (0, 1, 1.5, -0.2, True, '0.5', labels[:2], labels + 0.5, np.full(36, -1),
+              np.full(36, np.nan)):
+        try:
+            scan.mapOrientation(dbfn, group=g, **how)
+            bad.append(f'group {np.asarray(g).ravel()[:3]} was accepted')
+        except ValueError:
+            pass
+    print(f'RESULT FAIL {bad}' if bad else
+          'RESULT PASS 3 grains of a noisy scan grouped and indexed as one each, 1 pattern on its own '
+          'as without groups; from a file, in batches and with given labels alike')
+
+
+def check_grouped(dbfn):
+    code, out, err = run_child('grouped', dbfn)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    return [('similar patterns grouped', ok, line[7:] if line else child_failure(code, err))]
 
 
 def case_peaksnr():
@@ -2880,6 +2988,7 @@ def run_indexing():
     results += check_nonsquare(dbfn, ref)
     results += check_orientmap(dbfn, ref)
     results += check_tilted(dbfn)
+    results += check_grouped(dbfn)
     results += check_phasemap(dbfn)
     results += check_firstpass(dbfn)
     results += check_rmaxreach(dbfn)
@@ -4122,6 +4231,8 @@ if __name__ == '__main__':
             case_orientmap(*rest)
         elif kind == 'tilted':
             case_tilted(*rest)
+        elif kind == 'grouped':
+            case_grouped(*rest)
         elif kind == 'phasemap':
             case_phasemap(*rest)
         elif kind == 'phaselicense':

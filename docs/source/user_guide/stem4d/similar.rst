@@ -46,5 +46,8 @@ Leaving the direct beam out of the mask keeps it from dominating the correlation
    big = averages[counts >= 20]                  # the groups of 20 patterns or more
    classes, match = scan.classifyPatterns(big, mask=mask)
 
+:py:meth:`~pyemaps.stackimg.StackImage.mapOrientation` can group similar patterns itself, and index
+one average per group (see :doc:`orientation`).
+
 These are computed in emaps. The correlations are true correlation coefficients over the mask's
 pixels.
