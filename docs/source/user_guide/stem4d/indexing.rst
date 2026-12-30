@@ -80,8 +80,9 @@ to leave out the beam itself: keep it smaller than the distance of the innermost
 later.
 
 *indexImage* takes the orientation whose database pattern matches best. When others score within
-10% of it, it takes the one of them that explains the most peaks, and reports a reliability index
-of 0 if that isn't the best-scoring one; see *near_best* in
+10% of it, it takes the one of them that explains the most peaks. If that isn't the best-scoring
+one, it reports a reliability index of 0 and, with an emaps later than 2.16.0, how many more peaks
+the orientation explains than any rival: with 2 or more it's usually right. See *near_best* in
 :py:obj:`StackImage.indexImage <pyemaps.stackimg.StackImage.indexImage>`.
 
 .. note::

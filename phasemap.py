@@ -15,7 +15,7 @@ experimental, as orientation mapping is.
 
 import numpy as np
 
-from .orientmap import OrientationMap, _FIELDS
+from .orientmap import OrientationMap, _FIELDS, _LATER_FIELDS, _corrected
 
 #: The phase of a pattern no phase could be scored for (no peaks).
 PM_NONE = -1
@@ -138,7 +138,8 @@ class PhaseMap:
             each pattern's orientation colours from its phase; or ``'spacing'``,
             ``'explained'`` or ``'predicted'`` for that score of each phase.
         :param min_rindex: for ``'ipf'``, the reliability index below which a pattern is
-            black.
+            black, unless it's reliable by its ``lead``; see :py:meth:`OrientationMap.reliable
+            <pyemaps.orientmap.OrientationMap.reliable>`.
         :param title: the figure title.
         :param show: call ``matplotlib.pyplot.show``; with False, the figure is returned.
         :return: the matplotlib figure.
@@ -205,25 +206,26 @@ class PhaseMap:
             data[f'map{p}_corners'] = m.corners
             data[f'map{p}_database'] = np.array(m.database)
             data[f'map{p}_params'] = np.array(repr(m.params))
-            for f in _FIELDS + ('explained',):
+            for f in _FIELDS + _LATER_FIELDS:
                 data[f'map{p}_{f}'] = getattr(m, f)
         np.savez_compressed(path, **data)
 
     @classmethod
     def load(cls, path):
-        '''Load a map saved by :py:meth:`save`.'''
+        '''Load a map saved by :py:meth:`save`. The orientations of one saved by pyEMAPS 2.19.0 or
+        earlier are corrected, as :py:meth:`OrientationMap.load
+        <pyemaps.orientmap.OrientationMap.load>` does.'''
         import ast
         with np.load(path, allow_pickle=False) as z:
             names = [str(n) for n in z['names']]
             maps = []
             for p in range(len(names)):
                 kw = {f: z[f'map{p}_{f}'] for f in _FIELDS}
-                if f'map{p}_explained' in z.files:      # not in maps from before pyEMAPS 2.19.0
-                    kw['explained'] = z[f'map{p}_explained']
+                kw.update({f: z[f'map{p}_{f}'] for f in _LATER_FIELDS if f'map{p}_{f}' in z.files})
                 maps.append(OrientationMap(
                     tuple(z[f'map{p}_scan_shape']), basis=z[f'map{p}_basis'],
                     corners=z[f'map{p}_corners'], database=str(z[f'map{p}_database']),
-                    params=ast.literal_eval(str(z[f'map{p}_params'])), **kw))
+                    params=ast.literal_eval(str(z[f'map{p}_params'])), **_corrected(kw)))
             return cls(names, maps, z['phase'], z['ambiguous'], z['confidence'], z['best'],
                        z['spacing'], z['explained'], z['predicted'],
                        params=ast.literal_eval(str(z['params'])))
