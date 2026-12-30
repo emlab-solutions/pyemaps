@@ -114,6 +114,75 @@ def c_image_rotation():
     return 'matches the stem4d pattern rotation'
 
 
+def c_orientation():
+    '''
+    The orientation of a match, and of a mirror image match, against the physics: the spots its
+    crystal shows, worked out here from the Ewald sphere for electrons travelling into the image,
+    are the spots matched.
+    '''
+    from pyemaps.orientmap import _DatabaseGeometry
+    a, k = 4.0, 1 / 0.0251
+    h = np.arange(-6, 7)
+    H = np.array(np.meshgrid(h, h, h, indexing='ij')).reshape(3, -1).T
+    H = H[np.any(H != 0, axis=1)]
+
+    def excited(d):
+        # the reflections near the Ewald sphere for electrons travelling along the unit vector d
+        g = H / a
+        s = -(2 * k * (g @ d) + (g ** 2).sum(1)) / (2 * k)
+        return H[(np.abs(s) < 0.01) & ((g ** 2).sum(1) < 1.5 ** 2)]
+
+    class Database:
+        # one pattern as dpgen makes it: electrons travelling against b, drawn along x and y with
+        # (x, y, b) right-handed
+        def __init__(self, b):
+            self.b = np.asarray(b, float) / np.linalg.norm(b)
+            x = np.cross(self.b, [0.3, 0.5, 0.8])
+            self.x = x / np.linalg.norm(x)
+            self.y = np.cross(self.b, self.x)
+            self.H = excited(-self.b)
+            g = self.H / a
+            self.xy = np.c_[g @ self.x, g @ self.y]
+
+        def getDPDBMetric(self, n):
+            return 0, (np.eye(3) * a * a).ravel()
+
+        def getDPDBCorners(self, n):
+            return 0, np.array([0, 0, 1, 1, 1, 1, 0, 1, 1, 0, 0, 0], float), 3
+
+        def getDPDBPattern(self, i, n):
+            out = np.zeros(n)
+            r = np.c_[self.H, self.xy, np.ones(len(self.H))].ravel()
+            out[:min(n, len(r))] = r[:n]
+            return 0, out, len(self.H)
+
+        def getDPDBBeam(self, i):
+            return (0, *(self.b * a), 0, 0)
+
+    def same(p, q):
+        d = np.linalg.norm(p[:, None] - q[None], axis=2)
+        return len(p) == len(q) and d.min(axis=0).max() < 1e-6 and d.min(axis=1).max() < 1e-6
+
+    checked = 0
+    for b in ([0.05, 0.02, 1], [0.1, 1.05, 1], [1.1, 1.02, 1], [1, 2.1, 3.05]):
+        db = Database(b)
+        geo = _DatabaseGeometry(db)
+        for angle in (0.0, 73.0, 288.5):
+            t = np.radians(angle)
+            c, s = np.cos(t), np.sin(t)
+            for mirror in (False, True):
+                xy = db.xy * [1, -1] if mirror else db.xy
+                # the matched spots: turned as stem4d turns them, on the image's columns and rows
+                spots = np.c_[xy[:, 0] * c + xy[:, 1] * s, -xy[:, 0] * s + xy[:, 1] * c]
+                U = geo.orientation(0, angle, mirror)
+                assert np.allclose(U @ U.T, np.eye(3)) and np.linalg.det(U) > 0.99, 'a rotation'
+                shown = excited(U[2]) / a @ U.T              # U[2]: the beam in the crystal
+                assert same(shown[:, :2], spots), \
+                    f'{b}, {angle} degrees, mirror {mirror}: the crystal shows other spots'
+                checked += len(spots)
+    return f'{checked} spots of tilted patterns, matched as they are and as mirror images'
+
+
 def c_euler():
     from pyemaps.orientmap import euler_from_matrix, matrix_from_euler
     Us = np.array([random_rotation() for _ in range(200)])
@@ -246,29 +315,34 @@ def c_save_load():
     from pyemaps.orientmap import OrientationMap
     m = make_map([random_rotation() for _ in range(6)], database='x.bin',
                  params={'cc': 29.0, 'img_center': (99.9, 99.9)},
-                 explained=[0.1, 0.5, 0.7, 0.9, 1.0, np.nan], lead=[-1, 0, 1, 2, 3, -1])
+                 explained=[0.1, 0.5, 0.7, 0.9, 1.0, np.nan], lead=[-1, 0, 1, 2, 3, -1],
+                 mirror=[True, False, False, True, True, False])
     with tempfile.TemporaryDirectory() as tmp:
         fn = os.path.join(tmp, 'map.npz')
         m.save(fn)
         m2 = OrientationMap.load(fn)
-        # a map saved before 'explained' and 'lead' existed
+        # a map saved before 'explained', 'lead' and 'mirror' existed
         with np.load(fn) as z:
-            np.savez(fn, **{k: z[k] for k in z.files if k not in ('explained', 'lead')})
+            np.savez(fn, **{k: z[k] for k in z.files if k not in ('explained', 'lead', 'mirror')})
         old = OrientationMap.load(fn)
     assert np.array_equal(m.explained, m2.explained, equal_nan=True), 'explained'
     assert np.isnan(old.explained).all() and np.array_equal(old.dp, m.dp), 'an older file'
-    assert (old.lead == -1).all(), 'an older file'
+    assert (old.lead == -1).all() and not old.mirror.any(), 'an older file'
+    # such a map's orientations were turned 180 degrees about the beam: loading turns them back
+    assert np.array_equal(old.orientation, m.orientation * [[-1.0], [-1.0], [1.0]]), 'an older file'
+    assert np.array_equal(old.ipf_colors(), m.ipf_colors()), 'the colours stay'
     for f in ('status', 'dp', 'rotation', 'correlation', 'map_peak', 'rindex', 'npeaks',
-              'nindexed', 'orientation', 'basis', 'corners', 'lead'):
+              'nindexed', 'orientation', 'basis', 'corners', 'lead', 'mirror'):
         assert np.array_equal(getattr(m, f), getattr(m2, f)), f
     assert m2.params == m.params and m2.database == 'x.bin' and m2.scan_shape == (1, 6)
-    return "every field round trips; a file without 'explained' and 'lead' loads"
+    return 'every field round trips; an older file loads, its orientations corrected'
 
 
 def c_phasemap_save_load():
     from pyemaps.phasemap import PhaseMap
-    maps = [make_map([random_rotation() for _ in range(3)], explained=e, lead=n)
-            for e, n in (([0.2, 0.7, np.nan], [2, -1, 0]), ([0.9, 0.3, 0.6], [-1, -1, 4]))]
+    maps = [make_map([random_rotation() for _ in range(3)], explained=e, lead=n, mirror=i)
+            for e, n, i in (([0.2, 0.7, np.nan], [2, -1, 0], [1, 0, 0]),
+                            ([0.9, 0.3, 0.6], [-1, -1, 4], [0, 1, 1]))]
     one, two = np.zeros((1, 3)), np.zeros((1, 3, 2))
     pm = PhaseMap(['a', 'b'], maps, one.astype(int), one.astype(bool), one, one, two, two, two)
     with tempfile.TemporaryDirectory() as tmp:
@@ -276,13 +350,18 @@ def c_phasemap_save_load():
         pm.save(fn)
         pm2 = PhaseMap.load(fn)
         with np.load(fn) as z:
-            np.savez(fn, **{k: z[k] for k in z.files if not k.endswith(('_explained', '_lead'))})
+            np.savez(fn, **{k: z[k] for k in z.files
+                            if not k.endswith(('_explained', '_lead', '_mirror'))})
         old = PhaseMap.load(fn)
     for m, m2, m0 in zip(pm.maps, pm2.maps, old.maps):
         assert np.array_equal(m.explained, m2.explained, equal_nan=True), 'explained'
         assert np.array_equal(m.lead, m2.lead), 'lead'
+        assert np.array_equal(m.mirror, m2.mirror), 'mirror'
+        assert np.array_equal(m.orientation, m2.orientation), 'orientation'
         assert np.isnan(m0.explained).all() and (m0.lead == -1).all(), 'an older file'
-    return "each phase's orientation map keeps 'explained' and 'lead'"
+        assert np.array_equal(m0.orientation, m.orientation * [[-1.0], [-1.0], [1.0]]), \
+            'an older file: orientations not corrected'
+    return "each phase's orientation map keeps every field; an older file's orientations corrected"
 
 
 def c_show():
@@ -308,6 +387,7 @@ def main():
     for name, fn in (('direct and reciprocal bases from the metric', c_basis),
                      ('rotation fitting', c_fit_rotation),
                      ('stem4d pattern rotation', c_image_rotation),
+                     ('orientation of a match, against the Ewald sphere', c_orientation),
                      ('Bunge Euler angles', c_euler),
                      ('IPF colours at the corners', c_ipf_corners),
                      ('unreliable patterns', c_ipf_background),

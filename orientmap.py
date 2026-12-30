@@ -17,9 +17,10 @@ Orientation maps from 4D-STEM scans: the result of
    orientation map of real data. Its interface and results may change in later releases.
 
 Frames. The *sample frame* is the image's: x along the image columns (to the right), y along
-the image rows (down), and z = x × y, into the image. The *crystal frame* is Cartesian, with x
-along the crystal's a axis and y in the plane of a and b. An orientation matrix U turns a
-vector's crystal components into its sample components: ``v_sample = U @ v_crystal``.
+the image rows (down), and z = x × y, into the image, the way the electrons travel. The *crystal
+frame* is Cartesian, with x along the crystal's a axis and y in the plane of a and b. An
+orientation matrix U turns a vector's crystal components into its sample components:
+``v_sample = U @ v_crystal``.
 '''
 
 import numpy as np
@@ -39,18 +40,18 @@ _STATUS_NAMES = {OM_INDEXED: 'indexed', OM_FEW_PEAKS: 'too few peaks',
 # The fields saved by OrientationMap.save, besides the scan shape.
 _FIELDS = ('status', 'dp', 'rotation', 'correlation', 'map_peak', 'rindex', 'npeaks',
            'nindexed', 'orientation')
-# Saved too, but missing from the files of earlier versions: 'explained' came with pyEMAPS 2.19.0
-# and 'lead' after it.
-_LATER_FIELDS = ('explained', 'lead')
+# Saved too, but missing from the files of earlier versions: 'explained' came with pyEMAPS 2.19.0,
+# 'lead' and 'mirror' after it.
+_LATER_FIELDS = ('explained', 'lead', 'mirror')
 
 #: The fewest peaks a reliable match indexes, by default. Of the simulated patterns matched on
 #: just 3 peaks, more were wrong than right.
 MIN_INDEXED = 4
 
 #: How many more peaks than any rival a match chosen by the peaks it explains must explain to
-#: be reliable, by default. Of the simulated patterns matched that way, 95% of those leading by 2
-#: or more were within 2 degrees of the truth, against 97% of the ones with a reliability index
-#: above 5 and 64% of those with a lead of 1 or none.
+#: be reliable, by default. Of the simulated gold patterns matched that way, 38 of the 42 leading by
+#: 2 or more were within 3 degrees of the truth or its twin (see OrientationMap), and 121 of the 138
+#: with a smaller lead; of those with a reliability index above 5, 97%.
 MIN_LEAD = 2
 
 
@@ -92,6 +93,20 @@ def image_rotation(alpha):
     a = np.radians(alpha)
     c, s = np.cos(a), np.sin(a)
     return np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+# 180 degrees about the beam
+_HALF_TURN = np.diag([-1.0, -1.0, 1.0])
+
+
+def _corrected(fields):
+    '''
+    The *fields* read from a saved map, with the orientations of one from pyEMAPS 2.19.0 or
+    earlier (it has no 'mirror') turned 180 degrees about the beam: those versions gave them so.
+    '''
+    if 'mirror' not in fields:
+        fields = dict(fields, orientation=_HALF_TURN @ fields['orientation'])
+    return fields
 
 
 def euler_from_matrix(U):
@@ -195,9 +210,14 @@ class OrientationMap:
     (``dp``) and the in-plane rotation that best match the pattern. The orientation follows
     from them.
 
-    A kinematic diffraction pattern from the zero-order Laue zone looks the same for an
-    orientation and for the same orientation rotated 180 degrees about the beam, so an
-    orientation is only known up to that rotation (and the crystal's symmetry).
+    The database covers one region of beam directions. Half of the directions equivalent to them
+    by the crystal's symmetry have patterns that are mirror images of the database's, so each
+    pattern is matched with those too; ``mirror`` tells which patterns matched one.
+
+    Turning the crystal 180 degrees about a zone axis near the beam leaves that zone's pattern as
+    it is, so often two orientations fit a pattern equally well, unless that turn is one of the
+    crystal's own symmetries. The map takes the better-scoring one, and neighbouring points of
+    one grain can come out as either. Allow that turn when comparing orientations.
 
     :py:meth:`reliable` selects the patterns whose indexing can be trusted, by the reliability
     index (``rindex``) and the number of peaks indexed (``nindexed``). The reliability index
@@ -214,7 +234,7 @@ class OrientationMap:
 
     def __init__(self, scan_shape, status, dp, rotation, correlation, map_peak, rindex,
                  npeaks, nindexed, orientation, basis, corners, database='', params=None,
-                 explained=None, lead=None):
+                 explained=None, lead=None, mirror=None):
         '''
         :param scan_shape: ``(rows, columns)``.
         :param status: per pattern, one of ``OM_INDEXED``, ``OM_FEW_PEAKS``, ``OM_FAILED``,
@@ -242,6 +262,9 @@ class OrientationMap:
             explains than any other near-best orientation more than 3 degrees away. -1 where it
             has the best score, where the pattern isn't indexed, and everywhere in a map made
             with emaps 2.16.0 or earlier.
+        :param mirror: whether the pattern matches the mirror image of its database pattern.
+            False everywhere in a map made with emaps 2.16.0 or earlier, which doesn't try the
+            mirror images.
         '''
         self.scan_shape = tuple(int(n) for n in scan_shape)
         shape = self.scan_shape
@@ -258,6 +281,8 @@ class OrientationMap:
                           else np.asarray(explained, dtype=np.float32).reshape(shape))
         self.lead = (np.full(shape, -1, dtype=np.int32) if lead is None
                      else np.asarray(lead, dtype=np.int32).reshape(shape))
+        self.mirror = (np.zeros(shape, dtype=bool) if mirror is None
+                       else np.asarray(mirror, dtype=bool).reshape(shape))
         self.basis = np.asarray(basis, dtype=float).reshape(3, 3)
         self.corners = np.asarray(corners, dtype=float).reshape(-1, 3)
         self.database = str(database)
@@ -477,14 +502,20 @@ class OrientationMap:
 
     @classmethod
     def load(cls, path):
-        '''Load a map saved by :py:meth:`save`.'''
+        '''
+        Load a map saved by :py:meth:`save`.
+
+        pyEMAPS 2.19.0 and earlier gave every orientation turned 180 degrees about the beam. In a
+        map saved by one of them, loading corrects that. It can't correct the patterns that only
+        a mirror image matches, which those versions indexed wrongly: map the scan again.
+        '''
         import ast
         with np.load(path, allow_pickle=False) as z:
             kw = {f: z[f] for f in _FIELDS}
             params = ast.literal_eval(str(z['params']))
             kw.update({f: z[f] for f in _LATER_FIELDS if f in z.files})
             return cls(tuple(z['scan_shape']), basis=z['basis'], corners=z['corners'],
-                       database=str(z['database']), params=params, **kw)
+                       database=str(z['database']), params=params, **_corrected(kw))
 
 
 class _DatabaseGeometry:
@@ -524,25 +555,32 @@ class _DatabaseGeometry:
         '''
         Rotation from the crystal frame to database pattern *idp*'s frame (x, y, beam): the
         pattern's reflections fitted to their positions, with its beam direction along z.
+
+        The reflections lie on the Ewald sphere, a little off the plane of the pattern: each at
+        its height along the beam. Taking them for flat, as pyEMAPS 2.19.0 did, tilts the frame
+        by up to a degree, and for a few patterns turns the beam round.
         '''
         if idp not in self._frames:
             r = self.pattern(idp)
             g = r[:, :3] @ self.recip
-            q = np.c_[r[:, 3:5], np.zeros(len(r))]
             b = self.beam(idp)
+            q = np.c_[r[:, 3:5], g @ b]
             # the beam weighs as much as all the reflections together; it fixes the frame
             # even when the reflections are few or in a line
             w = np.sqrt(max(np.sum(g * g), 1e-6))
-            best = None
-            for sign in (1.0, -1.0):
-                P = np.vstack([g, w * b])
-                Q = np.vstack([q, [0.0, 0.0, sign * w]])
-                R = fit_rotation(P, Q)
-                res = np.sum((P @ R.T - Q) ** 2)
-                if best is None or res < best[0]:
-                    best = (res, R)
-            self._frames[idp] = best[1]
+            self._frames[idp] = fit_rotation(np.vstack([g, w * b]), np.vstack([q, [0.0, 0.0, w]]))
         return self._frames[idp]
 
-    def orientation(self, idp, rotation):
-        return image_rotation(rotation) @ self.frame(idp)
+    def orientation(self, idp, rotation, mirror=False):
+        '''
+        The orientation matrix of a pattern that matches database pattern *idp*, or with *mirror*
+        its mirror image, turned by *rotation* degrees.
+
+        A database pattern is drawn for electrons travelling against its beam direction, seen with
+        y up. In the image y is down, so the electrons travel into it, along the beam direction.
+        Each reflection g is then seen where -g was drawn, which turns the pattern's frame by
+        180 degrees about the beam. In the mirror image (y negated) each reflection stays itself
+        and the electrons travel against the beam direction: the frame turned 180 degrees about x.
+        '''
+        turn = np.diag([1.0, -1.0, -1.0]) if mirror else _HALF_TURN
+        return image_rotation(rotation) @ turn @ self.frame(idp)

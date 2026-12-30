@@ -52,7 +52,7 @@ orientation, with counting noise. Its Aluminium is a refined crystal structure f
 `Crystallography Open Database <https://www.crystallography.net>`_ (COD entry 4004108, public
 domain), in a CIF file that comes with the sample. It maps the scan and compares the map with the
 truth. Most patterns come out within 1 degree of their true orientation. The ones the map can't index
-reliably are black: here 9 of the [012] grain's 34, where several orientations score almost alike
+reliably are black: here 10 of the [012] grain's 34, where several orientations score almost alike
 (see *near_best* below). With emaps 2.16.0 or earlier, which gives no *lead*, most of that grain is
 black.
 The notebook :doc:`al_orientmap.ipynb <../../notebooks/al_orientmap>` walks through the same run
@@ -92,10 +92,12 @@ The map holds, for each pattern:
   needs an emaps later than 2.16.0.
 - *explained*: the share, 0 to 1, of the intensity of the diffraction peaks found that the
   orientation accounts for. It needs emaps 2.16.0 or later.
+- *mirror*: whether the pattern matched the mirror image of its database pattern (see
+  `Mirror images and twins`_ below).
 - *orientation*: the orientation matrix U, which turns a vector's components in the crystal
   frame into its components in the image frame: x along the image columns, y down the rows and
-  z into the image, along the beam. The crystal frame has x along a, and y in the plane of a and
-  b. :py:meth:`~pyemaps.orientmap.OrientationMap.euler_angles` gives the same orientations as
+  z into the image, the way the electrons travel. The crystal frame has x along a, and y in the
+  plane of a and b. :py:meth:`~pyemaps.orientmap.OrientationMap.euler_angles` gives the same orientations as
   Bunge Euler angles, and :py:meth:`~pyemaps.orientmap.OrientationMap.beam_indices` the beam
   direction as a zone axis [u v w].
 
@@ -111,10 +113,8 @@ most of the peaks found (*near_best*; needs emaps 2.16.0 or later). This matters
 bright spots dominates the pattern, as in Aluminium [012]: every orientation about that row scores
 alike, and only the faint spots beside it tell them apart. When the orientation taken isn't the
 best-scoring one, its reliability index is 0 and its *lead* decides instead: it's reliable if it
-explains at least 2 more peaks than any rival orientation. On simulated Aluminium and Silicon
-patterns, 95% of the orientations with such a lead were within 2 degrees of the truth, against 97%
-of those with a reliability index above 5 and 64% of those with a smaller lead. Where the lead is 0
-or 1, check the pattern by hand, or try ``(2, 2)`` scaling, which weighs the faint spots more.
+explains at least 2 more peaks than any rival orientation. Where the lead is 0 or 1, check the
+pattern by hand, or try ``(2, 2)`` scaling, which weighs the faint spots more.
 ``omap.reliable(min_lead=None)`` leaves out every orientation chosen this way, and ``near_best=0``
 always takes the best score.
 
@@ -126,5 +126,55 @@ fewer than 7 peaks indexed whose orientation explains less than 70% of the inten
 overlap, that drops right orientations too: part of the pattern's intensity belongs to another
 grain, so no single orientation explains all of it.
 
-A diffraction pattern from the zero-order Laue zone looks the same for an orientation and for
-the same orientation turned 180 degrees about the beam, so the map can't tell those two apart.
+Mirror images and twins
+-----------------------
+
+The database covers one region of beam directions, such as the triangle [001], [011], [111] of a
+cubic crystal. The crystal's symmetry makes every other direction equivalent to one in that region,
+but half of them only through a mirror: their patterns are mirror images of the database's. So each
+pattern is matched with the database's patterns and with their mirror images, and *mirror* tells
+which kind fitted better. This needs an emaps later than 2.16.0. With an earlier one, the patterns
+of that half match a wrong orientation, or the twin described next.
+
+Often two orientations fit a pattern equally well. Turning the crystal 180 degrees about a zone axis
+near the beam puts every reflection of that zone where its opposite was, and the two are equally
+bright, so the pattern stays the same. For Aluminium near [001] or [011] that turn is one of the
+crystal's own symmetries, and the orientation doesn't change. Near [111], [112] or [012] it gives a
+different one, the *twin*, and only reflections from other zones can tell the two apart. The map
+takes the one that scores higher, and the reliability index doesn't count the twin as a rival. So:
+
+- neighbouring points of one grain can come out as twins of each other, with a large
+  misorientation between them that isn't real. When you compare orientations, allow a turn of 180
+  degrees about the zone axis nearest the beam;
+- the colours hardly change: the beam directions of twins differ by twice the angle between the
+  beam and that zone axis.
+
+On simulated gold patterns with counting noise, 2160 of them 0.5 to 3 degrees off a low-index zone
+axis and 2160 at random orientations, this is how many of the reliable orientations were within 3
+degrees of the true one:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Patterns
+     - Reliable
+     - Right
+     - Right, or the twin
+   * - near a zone axis
+     - 72%
+     - 67%
+     - more than 99%
+   * - random orientations
+     - 30%
+     - 74%
+     - 89%
+
+So away from the zone axes about one reliable orientation in nine is wrong: check a map against
+patterns you can index by hand.
+
+.. note::
+
+   pyEMAPS 2.19.0 and earlier gave every orientation turned 180 degrees about the beam, and indices
+   of the opposite sign. :py:meth:`OrientationMap.load <pyemaps.orientmap.OrientationMap.load>`
+   corrects the orientations of a map saved by one of them, but not the patterns that need a mirror
+   image: map the scan again.

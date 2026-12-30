@@ -15,7 +15,7 @@ experimental, as orientation mapping is.
 
 import numpy as np
 
-from .orientmap import OrientationMap, _FIELDS, _LATER_FIELDS
+from .orientmap import OrientationMap, _FIELDS, _LATER_FIELDS, _corrected
 
 #: The phase of a pattern no phase could be scored for (no peaks).
 PM_NONE = -1
@@ -212,7 +212,9 @@ class PhaseMap:
 
     @classmethod
     def load(cls, path):
-        '''Load a map saved by :py:meth:`save`.'''
+        '''Load a map saved by :py:meth:`save`. The orientations of one saved by pyEMAPS 2.19.0 or
+        earlier are corrected, as :py:meth:`OrientationMap.load
+        <pyemaps.orientmap.OrientationMap.load>` does.'''
         import ast
         with np.load(path, allow_pickle=False) as z:
             names = [str(n) for n in z['names']]
@@ -223,7 +225,7 @@ class PhaseMap:
                 maps.append(OrientationMap(
                     tuple(z[f'map{p}_scan_shape']), basis=z[f'map{p}_basis'],
                     corners=z[f'map{p}_corners'], database=str(z[f'map{p}_database']),
-                    params=ast.literal_eval(str(z[f'map{p}_params'])), **kw))
+                    params=ast.literal_eval(str(z[f'map{p}_params'])), **_corrected(kw)))
             return cls(names, maps, z['phase'], z['ambiguous'], z['confidence'], z['best'],
                        z['spacing'], z['explained'], z['predicted'],
                        params=ast.literal_eval(str(z['params'])))

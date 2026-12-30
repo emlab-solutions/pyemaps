@@ -38,6 +38,11 @@ What it checks:
   within 1 degree of their orientation, al.img within 0.5 degrees of the baseline, and with
   the same result as indexImage (the baseline) when searched as it is, the blank one
   unindexed, and nothing printed for each pattern.
+- tilted patterns: synthetic Aluminium patterns 2 to 4 degrees off their zone axes come back within
+  1.5 degrees of their orientation, with no allowance for a turn, in both of the orientation region's
+  mirror halves; the spots drawn for a match and their indices agree with its orientation. The
+  zone axis patterns above can't test that: a turn of 180 degrees about the beam leaves them alike.
+  With emaps 2.16.0 or earlier, which matches one half only, the other half is skipped.
 - explained: the share of the found peaks' intensity a match indexes agrees with the engine's own
   peak list, on al.img and on two overlapping grains, and indexing the same peaks again leaves no
   marks from the first match. emaps 2.15.0 and earlier don't have it, so the check is skipped there.
@@ -332,10 +337,11 @@ def zone_orientation(zone, angle, basis):
     return np.array([c * x + s * y, -s * x + c * y, b])
 
 
-def cubic_misorientation(U1, U2):
+def cubic_misorientation(U1, U2, turn=True):
     '''
-    Smallest rotation angle (degrees) between two orientations, over the cubic rotations and
-    a 180 degree turn about the beam (which a zero-order pattern can't tell apart).
+    Smallest rotation angle (degrees) between two orientations, over the cubic rotations and,
+    with *turn*, a 180 degree turn about the beam: it leaves a pattern with a zone axis along the
+    beam as it is. A tilted pattern does change, so test those with turn=False.
     '''
     import itertools
     import numpy as np
@@ -346,7 +352,7 @@ def cubic_misorientation(U1, U2):
             S[range(3), p] = sg
             if np.linalg.det(S) < 0:
                 continue
-            for E in (np.eye(3), np.diag([-1.0, -1.0, 1.0])):
+            for E in (np.eye(3), np.diag([-1.0, -1.0, 1.0]))[:2 if turn else 1]:
                 M = E @ U1 @ S @ U2.T
                 best = min(best, np.degrees(np.arccos(np.clip((np.trace(M) - 1) / 2, -1, 1))))
     return best
@@ -417,6 +423,82 @@ def case_orientmap(dbfn, tmp):
     else:
         print(f'RESULT PASS {len(MAP_ZONES)} synthetic orientations within 1 degree; '
               f'blank pattern not indexed')
+
+
+# Tilted patterns: zone axis, tilt in degrees and its direction in steps of 45 degrees. Each has
+# one answer: either half a turn about its zone axis is a symmetry of the crystal, or the reflections
+# of other zones tell the two apart. The first ones match their database pattern as it is, the
+# others its mirror image.
+TILTED = [((0, 0, 1), 2.0, 2), ((0, 0, 1), 4.0, 7), ((0, 1, 1), 2.0, 4), ((1, 1, 2), 2.0, 1),
+          ((0, 1, 2), 4.0, 1), ((1, 1, 4), 4.0, 2)]
+TILTED_MIRRORED = [((0, 0, 1), 3.0, 0), ((0, 0, 1), 4.0, 1), ((0, 1, 2), 4.0, 3), ((1, 1, 4), 4.0, 0)]
+
+
+def tilted_orientation(zone, tilt, step, basis):
+    '''*zone* along the beam, then turned *tilt* degrees about an axis across the beam.'''
+    import numpy as np
+    a, t = np.radians(45.0 * step + 20.0), np.radians(tilt)
+    x, y = np.cos(a), np.sin(a)
+    K = np.array([[0, 0, y], [0, 0, -x], [-y, x, 0]])
+    turn = np.eye(3) + np.sin(t) * K + (1 - np.cos(t)) * K @ K
+    return turn @ zone_orientation(zone, 37.0 * step + 10.0 * tilt, basis)
+
+
+def case_tilted(dbfn):
+    '''The orientations of tilted patterns, strictly, in both mirror halves of the region.'''
+    import numpy as np
+    from pyemaps import StackImage, write_im3, OM_INDEXED
+    from pyemaps.orientmap import direct_basis, reciprocal_basis
+    from pyemaps.stackimg import stem4d, ediom, MAX_IMAGESIZE
+
+    headless_plots()
+    StackImage.loadDPDB(dbfn)
+    _, gmx = stem4d.getDPDBMetric(9)
+    A = direct_basis(gmx)
+    B = reciprocal_basis(A)
+    mirrors = hasattr(stem4d, 'getIndexMirror')
+    kinds = TILTED + (TILTED_MIRRORED if mirrors else [])
+    truth = [tilted_orientation(*k, A) for k in kinds]
+    # also the other way round, to check the drawing of a match of each kind, the last one
+    runs, bad, drawn = (list(range(len(kinds))), list(range(len(kinds)))[::-1]), [], []
+    for order in runs:
+        scan = os.path.join(os.path.dirname(dbfn), f'tilted_{os.getpid()}.im3')
+        write_im3(scan, np.array([synth_pattern(truth[i], B) for i in order]))
+        try:
+            si = StackImage(scan)
+            m = si.mapOrientation(dbfn, scan_shape=(1, len(order)), progress=False, **INDEX_PARAMS)
+        finally:
+            os.remove(scan)
+        for j, i in enumerate(order):
+            mis = (cubic_misorientation(truth[i], m.orientation[0, j], turn=False)
+                   if m.status[0, j] == OM_INDEXED else 180.0)
+            # pyEMAPS 2.19.0's were 4 degrees off or more
+            if mis > 1.5 or not m.reliable()[0, j]:
+                bad.append(f'{kinds[i]}: {mis:.1f} degrees, reliability index {m.rindex[0, j]:.1f}')
+            if bool(m.mirror[0, j]) != (i >= len(TILTED)):
+                bad.append(f'{kinds[i]}: mirror image {bool(m.mirror[0, j])}')
+        # the matched pattern as drawn, 100 pixels per 1/Angstrom, x to the right and y down
+        img = np.zeros((MAX_IMAGESIZE, MAX_IMAGESIZE), np.float32)
+        n = ediom.DPGetCurrentImage(img)
+        _, disks = ediom.getDPListKDif(n + 1)
+        U = m.orientation[0, -1]
+        for d in disks[1:]:
+            p = MAX_IMAGESIZE / 2 + 100.0 * (U @ (np.array(d[3], float) @ B))[:2]
+            drawn.append(np.hypot(d[0] - p[0], d[1] - p[1]))
+        if n < 4 or (mirrors and max(drawn) > 5.0):
+            bad.append(f'{n} reflections drawn, up to {max(drawn):.1f} pixels from where the '
+                       f'orientation puts them')
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS {len(kinds)} orientations 2 to 4 degrees off a zone axis within 1.5 degrees, '
+          + (f'{len(TILTED_MIRRORED)} of them mirror images; {len(drawn)} reflections drawn where '
+             f'their orientation puts them' if mirrors else 'in the half this emaps matches'))
+
+
+def check_tilted(dbfn):
+    code, out, err = run_child('tilted', dbfn)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    return [('tilted patterns', ok, line[7:] if line else child_failure(code, err))]
 
 
 def case_peaksnr():
@@ -2797,6 +2879,7 @@ def run_indexing():
     ref = lines.get('file')
     results += check_nonsquare(dbfn, ref)
     results += check_orientmap(dbfn, ref)
+    results += check_tilted(dbfn)
     results += check_phasemap(dbfn)
     results += check_firstpass(dbfn)
     results += check_rmaxreach(dbfn)
@@ -4037,6 +4120,8 @@ if __name__ == '__main__':
             case_firstpass(*rest)
         elif kind == 'orientmap':
             case_orientmap(*rest)
+        elif kind == 'tilted':
+            case_tilted(*rest)
         elif kind == 'phasemap':
             case_phasemap(*rest)
         elif kind == 'phaselicense':

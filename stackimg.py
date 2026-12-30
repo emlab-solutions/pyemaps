@@ -275,8 +275,13 @@ def _check_near_best(near_best):
 def _index_peaks(rmin, soption, filter_threshold, rmax, near_best=0.1):
     '''
     Run the backend indexing. *rmax* needs an emaps that has it; with None (the automatic outer
-    radius), indexing runs as in every emaps. An emaps without *near_best* takes the best score.
+    radius), indexing runs as in every emaps. An emaps without *near_best* takes the best score,
+    and one without *getIndexMirror* (2.16.0 or earlier) can't match the mirror images of the
+    database's patterns.
     '''
+    if hasattr(stem4d, 'getIndexMirror'):
+        return ediom.indexXPeaks(rmin, soption, filter_threshold, 1, 0, 0, 0, -1, 1,
+                                 float(rmax or 0), float(near_best), 1)
     if near_best:
         try:
             return ediom.indexXPeaks(rmin, soption, filter_threshold, 1, 0, 0, 0, -1, 1,
@@ -1854,20 +1859,26 @@ class StackImage():
 
                -----------------Indexed Diffraction Pattern Details------------------
                DP #   Miller Index     Distance            DP Loc          Intensity
-                   1     2    -2     0   19.421818  116.341850  110.293404    8.41361
-                   2    -2     2     0   20.926079   82.248833   88.715218  100.00000
-                   3     3     1    -1   22.339184   96.865669  122.047981   25.63213
-                   4    -1    -3     1   23.392046  119.436974   87.019676    5.15907
-                   5    -3    -1     1   23.658480  102.365440   76.386932   13.92610
-                   6     1     3    -1   23.841986   79.722748  112.583527   98.38065
-                   7     5    -1    -1   36.640697  113.244843  134.052109    1.59715
-                   8    -1     5    -1   36.825787   63.141747  101.729530   34.25256
-                   9    -5     1     1   36.859581   85.958885   65.806946    3.65962
-                  10    -4     4     0   39.294785   67.003128   78.462944   18.77426
-                  11     4     4    -2   42.750118   76.780891  135.863617    2.02177
+                   1    -2     2     0   19.421818  116.341850  110.293404    8.41361
+                   2     2    -2     0   20.926079   82.248833   88.715218  100.00000
+                   3    -3    -1     1   22.339184   96.865669  122.047981   25.63213
+                   4     1     3    -1   23.392046  119.436974   87.019676    5.15907
+                   5     3     1    -1   23.658480  102.365440   76.386932   13.92610
+                   6    -1    -3     1   23.841986   79.722748  112.583527   98.38065
+                   7    -5     1     1   36.640697  113.244843  134.052109    1.59715
+                   8     1    -5     1   36.825787   63.141747  101.729530   34.25256
+                   9     5    -1    -1   36.859581   85.958885   65.806946    3.65962
+                  10     4    -4     0   39.294785   67.003128   78.462944   18.77426
+                  11    -4    -4     2   42.750118   76.780891  135.863617    2.02177
 
         A reliability index above 5.0 means the indexing succeeded. If it doesn't, try adjusting
         *peak_threshold*.
+
+        The beam direction and the Miller indices are for electrons travelling into the image as
+        displayed, x to the right and y down. The pattern is also matched with the mirror images
+        of the database's patterns, which half of a crystal's orientations need (see
+        :py:meth:`mapOrientation`); the output then says so. With emaps 2.16.0 or earlier, which
+        doesn't try them, the indices have the opposite signs.
         """
         
         if scaling_option[0] < 0 or scaling_option[0] > 5:
@@ -2049,6 +2060,14 @@ class StackImage():
         scan with *scan_roi* in :py:meth:`from_file`. Pressing Ctrl+C stops the run and
         returns the patterns done so far; the rest have the status ``OM_NOT_RUN``.
 
+        The database covers one region of beam directions, such as the triangle [001], [011],
+        [111] of a cubic crystal. Half of the directions equivalent to those by the crystal's
+        symmetry have patterns that are mirror images of the database's, so each pattern is
+        matched with the mirror images too. This needs an emaps later than 2.16.0. With an earlier
+        one, a pattern from that half gets a wrong orientation or, near a zone axis, its twin: the
+        same orientation turned 180 degrees about that axis, which fits the pattern as well.
+        :py:class:`~pyemaps.orientmap.OrientationMap` tells more about twins.
+
         A pattern with too few peaks, or one that fails to index, has the status
         ``OM_FEW_PEAKS`` or ``OM_FAILED`` in the map. Judge the indexed ones by their
         reliability index (above 5.0, the best orientation stands out from the others), as for
@@ -2137,6 +2156,7 @@ class StackImage():
         orientation = np.full((npat, 3, 3), np.nan)
         explained = np.full(npat, np.nan, dtype=np.float32)
         lead = np.full(npat, -1, dtype=np.int32)
+        mirror = np.zeros(npat, dtype=bool)
         searched = np.zeros(npat, dtype=bool)
 
         edc = stem4d.cvar.edc
@@ -2170,7 +2190,11 @@ class StackImage():
                 ret, ahead = stem4d.getIndexLead()
                 if ret == 0:
                     lead[k] = ahead
-            orientation[k] = geometry.orientation(dp[k], fields['rotation'][k])
+            if hasattr(stem4d, 'getIndexMirror'):           # later than emaps 2.16.0
+                ret, flipped = stem4d.getIndexMirror()
+                if ret == 0:
+                    mirror[k] = flipped
+            orientation[k] = geometry.orientation(dp[k], fields['rotation'][k], mirror[k])
             return OM_INDEXED
 
         step = max(1, npat // 20)
@@ -2201,7 +2225,7 @@ class StackImage():
                               fields['correlation'], fields['map_peak'], fields['rindex'],
                               npeaks, nindexed, orientation, geometry.basis,
                               geometry.corners, database=dpdbfn, params=params,
-                              explained=explained, lead=lead)
+                              explained=explained, lead=lead, mirror=mirror)
 
     def mapPhases(self,
                   phases,
