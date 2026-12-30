@@ -376,6 +376,7 @@ def c_older_corners():
     assert labels == ['[0 0 1]', '[1 2 0]', '[2 1 0]'], labels
     return 'databases of five crystal systems, from before and after the fix; an older saved map'
 
+
 def c_save_load():
     from pyemaps.orientmap import OrientationMap
     m = make_map([random_rotation() for _ in range(6)], database='x.bin',
@@ -412,15 +413,37 @@ def c_phasemap_save_load():
             for e, n, i in (([0.2, 0.7, np.nan], [2, -1, 0], [1, 0, 0]),
                             ([0.9, 0.3, 0.6], [-1, -1, 4], [0, 1, 1]))]
     one, two = np.zeros((1, 3)), np.zeros((1, 3, 2))
-    pm = PhaseMap(['a', 'b'], maps, one.astype(int), one.astype(bool), one, one, two, two, two)
+    chance = np.array([[[0.3, 0.9], [np.nan, np.nan], [0.5, 0.8]]])
+    pm = PhaseMap(['a', 'b'], maps, one.astype(int), one.astype(bool), one, one, two, two, two,
+                  chance=chance, corrected=two + 0.25)
     with tempfile.TemporaryDirectory() as tmp:
         fn = os.path.join(tmp, 'phases.npz')
         pm.save(fn)
         pm2 = PhaseMap.load(fn)
         with np.load(fn) as z:
             np.savez(fn, **{k: z[k] for k in z.files
-                            if not k.endswith(('_explained', '_lead', '_mirror', '_group'))})
+                            if not k.endswith(('_explained', '_lead', '_mirror', '_group'))
+                            and k not in ('chance', 'corrected')})
         old = PhaseMap.load(fn)
+    assert np.array_equal(pm2.chance, pm.chance, equal_nan=True), 'chance'
+    assert np.array_equal(pm2.corrected, pm.corrected), 'corrected'
+    level = pm2.chance_level()
+    assert np.allclose([level['a'], level['b']], [0.4, 0.85]), level
+    assert 'by chance: a 0.40, b 0.85' in repr(pm2), repr(pm2)
+    assert np.isnan(old.chance).all() and np.isnan(old.corrected).all(), 'an older file'
+    assert np.isnan(list(old.chance_level().values())).all() and 'chance' not in repr(old)
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    for kind in ('phase', 'confidence', 'spacing', 'chance', 'corrected'):
+        plt.close(pm2.show(kind, show=False))
+    plt.close(old.show(show=False))
+    try:
+        old.show('chance', show=False)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('an older map shows a score it has not got')
     for m, m2, m0 in zip(pm.maps, pm2.maps, old.maps):
         assert np.array_equal(m.explained, m2.explained, equal_nan=True), 'explained'
         assert np.array_equal(m.lead, m2.lead), 'lead'

@@ -71,3 +71,32 @@ copies it to run yourself.
 
 .. image:: ../../_static/images/al_cu_phasemap.png
    :width: 100%
+
+Phases with many reflection spacings
+------------------------------------
+
+A phase with a large cell or a low symmetry has so many reflection spacings that every peak is
+close to one of them. It then scores high on any pattern, and the patterns of the other phases
+come out ambiguous, or wrong. The map says when that happens: *print(pmap)* and the legend of
+*pmap.show()* give each phase's spacing score **by chance**, what it would score if the peaks were
+anywhere within *spacing_window* (4 pixels) of where they are. Corundum, for example, scores about
+0.97 by chance at a camera constant of 29 pixels per 1/Å, against 0.67 for aluminium. Where a
+phase's score by chance is above 1 - *min_confidence*, no other phase can lead it clearly, and
+*mapPhases* gives a warning.
+
+``spacing_score='corrected'`` compares the phases by the spacing score with chance taken out,
+(spacing - chance) / (1 - chance), which is 0 for a phase that fits no better than by chance and 1
+for a perfect match:
+
+.. code-block:: python
+
+   pmap = scan.mapPhases({'Aluminium': al_db, 'Corundum': oxide_db}, cc=29.0, sigma=3.0,
+                         img_center=(99.9, 99.9), spacing_score='corrected')
+   pmap.show('chance')          # each phase's score by chance, pattern by pattern
+   pmap.show('corrected')       # its corrected score
+
+The plain score remains the default. The corrected one isn't better for every sample: a phase with
+a high score by chance has little room left to show a real match, so noise in its peaks counts for
+more, and a few of its own patterns can be lost. The map keeps both scores, whichever decided it.
+Settings that suit one pair of phases may not suit another, so choose them on an area whose phase
+is known, not by how the map looks.

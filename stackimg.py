@@ -251,6 +251,18 @@ def _check_license_code(ret, feature):
         raise XDPImageError(license_message(feature, state))
 
 
+def _warn_chance(pm, min_confidence):
+    '''Warn if a phase of the PhaseMap *pm* scores so high by chance that no other can lead it.'''
+    import warnings
+    high = {k: v for k, v in pm.chance_level().items() if v > 1.0 - min_confidence}
+    if high:
+        what = ' and '.join(f'{k} {v:.2f}' for k, v in high.items())
+        warnings.warn(f'by chance alone, the spacing score is already {what} of 1, because of the '
+                      f'many reflection spacings, so another phase can hardly lead by '
+                      f"min_confidence ({min_confidence:g}). Try spacing_score='corrected'",
+                      PyemapsWarning, stacklevel=3)
+
+
 def _check_phase_map(ret, what):
     # a phase-map routine's return: 0, a license code, or -1
     if ret == 0:
@@ -2398,7 +2410,9 @@ class StackImage():
                   min_rindex              = 5.0,
                   orientation_weight      = 0.0,
                   remove_beam             = True,
-                  near_best               = 0.1
+                  near_best               = 0.1,
+                  spacing_score           = 'plain',
+                  spacing_window          = 4.0
                   ):
         """
         Map which of several crystal phases each pattern of a scan belongs to, with one
@@ -2428,6 +2442,14 @@ class StackImage():
         it for phases whose reflection spacings coincide, which the spacing score can't tell
         apart.
 
+        A phase with many reflection spacings, such as one with a large cell or a low symmetry,
+        scores high on any pattern, because every peak is close to one of them, and the other
+        phases' patterns come out ambiguous or wrong. ``spacing_score='corrected'`` takes out what
+        each phase would score by chance. The map gives that chance for each phase either way
+        (:py:meth:`PhaseMap.chance_level <pyemaps.phasemap.PhaseMap.chance_level>`), and a warning
+        says when the plain score can't tell the others from a phase. No choice is best for every
+        sample: check it where the phase is known.
+
         :param phases: the phases and their databases, ``{name: database file}``, 2 to 10 of
             them, each database made by :py:meth:`~pyemaps.crystals.Crystal.generateDPDB` for
             that phase. Every database must reach as far out as the peaks used (see
@@ -2445,6 +2467,12 @@ class StackImage():
         :param orientation_weight: the weight of the indexing's score against the spacing
             score; 0 decides by the spacing score alone.
         :type orientation_weight: float, optional
+        :param spacing_score: the spacing score the phases are compared by: ``'plain'``, as it is,
+            or ``'corrected'`` for chance. The corrected one needs an emaps newer than 2.16.0.
+        :type spacing_score: str, optional
+        :param spacing_window: how far, in pixels, the peaks are moved either way for the score by
+            chance: a few times *spacing_tol*.
+        :type spacing_window: float, optional
 
         The other parameters are those of :py:meth:`mapOrientation`, the same for every phase.
 
@@ -2457,8 +2485,8 @@ class StackImage():
 
             Phase mapping is experimental. It has been tested on synthetic two-phase scans of
             kinematic spot patterns (aluminium with copper, and aluminium with silicon), not yet
-            on measured data. The spacing score depends on an accurate camera constant and
-            pattern centre.
+            on measured data. The spacing score, plain or corrected, depends on an accurate
+            camera constant and pattern centre.
         """
         from .phasemap import PhaseMap
         from .orientmap import OM_INDEXED
@@ -2470,6 +2498,15 @@ class StackImage():
             raise XDPImageError('phases must be a dictionary of 2 to 10 {name: database file}')
         if not spacing_tol > 0:
             raise XDPImageError('spacing_tol must be positive')
+        if spacing_score not in ('plain', 'corrected'):
+            raise XDPImageError("spacing_score must be 'plain' or 'corrected', "
+                                f'not {spacing_score!r}')
+        if not spacing_window > 0:
+            raise XDPImageError('spacing_window must be positive')
+        has_chance = hasattr(stem4d, 'getPhaseMapChance')
+        if spacing_score == 'corrected' and not has_chance:
+            raise XDPImageError("spacing_score='corrected' needs a newer emaps: "
+                                'pip install --upgrade emaps')
         names = list(phases)
 
         try:
@@ -2481,6 +2518,10 @@ class StackImage():
         ret = stem4d.phaseMapBegin(npat, len(names))
         _check_phase_map(ret, 'start the phase map')
         try:
+            if has_chance:
+                _check_phase_map(stem4d.phaseMapSpacing(int(spacing_score == 'corrected'),
+                                                        float(spacing_window)),
+                                 'set the spacing score')
             maps = []
             for p, name in enumerate(names):
                 # the radius the indexing uses (see indexXPeaks) bounds the scored peaks
@@ -2509,6 +2550,10 @@ class StackImage():
             per = 4 + 7 * len(names)
             ret, out = stem4d.getPhaseMapResults(npat * per)
             _check_phase_map(ret, 'read the results')
+            chance = None
+            if has_chance:
+                ret, chance = stem4d.getPhaseMapChance(npat * 2 * len(names))
+                _check_phase_map(ret, 'read the scores by chance')
         finally:
             stem4d.phaseMapEnd()
 
@@ -2516,9 +2561,17 @@ class StackImage():
         scores = out[:, 4:].reshape(npat, len(names), 7)
         params = dict(maps[0].params, spacing_tol=spacing_tol, min_confidence=min_confidence,
                       min_rindex=min_rindex, orientation_weight=orientation_weight,
+                      spacing_score=spacing_score, spacing_window=spacing_window,
                       databases={n: phases[n] for n in names})
-        return PhaseMap(names, maps, out[:, 0], out[:, 1] > 0.5, out[:, 2], out[:, 3],
-                        scores[..., 0], scores[..., 1], scores[..., 2], params=params)
+        by_chance = {}
+        if chance is not None:
+            chance = np.asarray(chance).reshape(npat, len(names), 2)
+            by_chance = dict(chance=chance[..., 0], corrected=chance[..., 1])
+        pm = PhaseMap(names, maps, out[:, 0], out[:, 1] > 0.5, out[:, 2], out[:, 3],
+                      scores[..., 0], scores[..., 1], scores[..., 2], params=params, **by_chance)
+        if spacing_score == 'plain' and not orientation_weight:
+            _warn_chance(pm, min_confidence)
+        return pm
 
     def generateBDF(self,
                     center=(0.0, 0.0), 

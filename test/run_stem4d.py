@@ -3719,6 +3719,115 @@ def case_phasemap(dbfn, tmp):
               f'correctly; the blank one has no phase; save and load agree')
 
 
+def case_phasechance(dbfn, tmp):
+    '''
+    The spacing score by chance, and corrected for it. A corundum database has so many spacings
+    that Aluminium patterns score high on it too: the plain score leaves them undecided, and
+    the corrected one must not. The scores by chance are checked against numerical means, from
+    spots at known distances and the spacings worked out here.
+    '''
+    import warnings
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import numpy as np
+    from pyemaps import Crystal, EMC, StackImage
+    from pyemaps.stackimg import stem4d
+
+    if not hasattr(stem4d, 'getPhaseMapChance'):
+        print("RESULT SKIP this emaps has no score by chance")
+        return
+    crystal = Crystal.from_builtin('AluminiumOxide')
+    with redirect_stdout(StringIO()):
+        ret, oxide = crystal.generateDPDB(emc=EMC(zone=(0, 0, 1)), res=100,
+                                          vertices=[[0, 0, 1], [2, 1, 0], [1, 1, 0]])
+    if ret != 0:
+        print(f'RESULT FAIL dpgen AluminiumOxide returned {ret}')
+        return
+    cc, center = INDEX_PARAMS['cc'], INDEX_PARAMS['img_center']
+
+    # the spacings: FCC for Aluminium, R-3c for corundum
+    h = np.arange(-20, 21)
+    H = np.array(np.meshgrid(h, h, h, indexing='ij')).reshape(3, -1).T
+    H = H[np.any(H != 0, axis=1)]
+    odd = (H % 2).sum(1)
+    al = np.linalg.norm(H[(odd == 0) | (odd == 3)], axis=1) / 4.0493
+    h, k, l = H.T
+    ok = (-h + k + l) % 3 == 0
+    ok &= ~((h + k == 0) | (h == 0) | (k == 0)) | (l % 2 == 0)      # the c glide
+    a, c = float(crystal.cell.a), float(crystal.cell.c)
+    g = np.sqrt(4 / 3 * (h ** 2 + h * k + k ** 2) / a ** 2 + l ** 2 / c ** 2)[ok]
+    spacings = {'Al': np.unique(al.round(6)) * cc, 'oxide': np.unique(g.round(6)) * cc}
+
+    # patterns of six spots well apart: random distances, then Aluminium's own
+    rng = np.random.default_rng(3)
+    fcc = spacings['Al'][(spacings['Al'] > 12) & (spacings['Al'] < 60)]
+    radii = [rng.uniform(16, 60, 6) for _ in range(6)] + [rng.choice(fcc, 6) for _ in range(6)]
+    yy, xx = np.mgrid[0:200, 0:200].astype(float)
+    patterns = []
+    for r in radii:
+        t = np.arange(6) * np.pi / 3 + rng.uniform(0, 6)
+        x, y = center[0] + r * np.cos(t), center[1] + r * np.sin(t)
+        patterns.append(sum(1000 * np.exp(-((xx - p) ** 2 + (yy - q) ** 2) / 18)
+                            for p, q in zip(x, y)))
+    scan = StackImage.from_array(np.array(patterns, np.float32))
+
+    maps, warned = {}, {}
+    for kind, more in (('plain', {}), ('corrected', {}), ('wide', dict(spacing_window=8.0))):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter('always')
+            maps[kind] = scan.mapPhases({'Al': dbfn, 'oxide': oxide}, progress=False,
+                                        spacing_score='plain' if kind == 'plain' else 'corrected',
+                                        **dict(INDEX_PARAMS, peak_threshold=0.5), **more)
+        warned[kind] = [str(m.message) for m in w if 'by chance' in str(m.message)]
+    bad = []
+    for kind, window in (('plain', 4.0), ('wide', 8.0)):
+        pm = maps[kind]
+        if (pm.maps[0].npeaks != 6).any():
+            bad.append(f'peaks found: {pm.maps[0].npeaks.ravel()}, not 6 each')
+        shift = np.linspace(-window, window, 2001)
+        for p, name in enumerate(pm.names):
+            want = [np.exp(-np.abs((q + shift)[:, None] - spacings[name]).min(1) ** 2).mean()
+                    for r in radii for q in r]
+            want = np.reshape(want, (len(radii), 6)).mean(1)
+            off = np.abs(pm.chance.reshape(-1, 2)[:, p] - want).max()
+            print(f'CHANCE {name}, window {window:g}: {want.min():.3f} to {want.max():.3f}, '
+                  f'off by at most {off:.4f}')
+            if not off < 0.02:       # the peaks are found to about 0.1 pixel
+                bad.append(f'{name}, window {window:g}: chance off by {off:.3f}')
+    plain, corr = maps['plain'], maps['corrected']
+    for f in ('spacing', 'chance', 'corrected'):
+        if not np.array_equal(getattr(plain, f), getattr(corr, f)):
+            bad.append(f'{f} depends on spacing_score')
+    want = (plain.spacing - plain.chance) / (1 - plain.chance)
+    if not np.allclose(plain.corrected, want, atol=1e-4):
+        bad.append("corrected isn't (spacing - chance) / (1 - chance)")
+    mine = np.s_[0, 6:]          # Aluminium's patterns
+    if plain.decided()[mine].any():
+        bad.append('the plain score decides Aluminium patterns: the test shows nothing')
+    if not (corr.decided()[mine] & (corr.phase[mine] == 0)).all():
+        bad.append(f'corrected, Aluminium patterns: phases {corr.phase[mine]}, '
+                   f'decided {corr.decided()[mine]}')
+    if len(warned['plain']) != 1 or 'oxide' not in warned['plain'][0] or warned['corrected']:
+        bad.append(f'warnings: {warned}')
+    for kw in (dict(spacing_score='other'), dict(spacing_window=0)):
+        try:
+            scan.mapPhases({'Al': dbfn, 'oxide': oxide}, progress=False, **INDEX_PARAMS, **kw)
+        except Exception as e:
+            if type(e).__name__ != 'XDPImageError':
+                bad.append(f'{kw} raised {type(e).__name__}')
+        else:
+            bad.append(f'{kw} is accepted')
+    try:
+        os.remove(oxide)
+    except OSError:
+        pass
+    level = plain.chance_level()
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS by chance Al {level["Al"]:.2f}, corundum {level["oxide"]:.2f}, as worked out '
+          f'numerically; 6 Al patterns undecided by the plain score, all right by the corrected one')
+
+
 def case_phaselicense():
     '''Without a license (LOCALAPPDATA and PROGRAMDATA empty), phase mapping refuses.'''
     from pyemaps.stackimg import stem4d
@@ -3731,7 +3840,7 @@ def case_phaselicense():
 
 
 def check_phasemap(dbfn):
-    '''The phase map case, and phase mapping without a license.'''
+    '''The phase map cases, and phase mapping without a license.'''
     import tempfile
     results = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -3745,6 +3854,13 @@ def check_phasemap(dbfn):
              if l.startswith('*****') or 'Number of peaks found' in l or 'No diffraction peaks' in l]
     results.append(('phase map: quiet', not noisy,
                     'no per-pattern output' if not noisy else f'{len(noisy)} lines printed: {noisy[0]}'))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('phasechance', dbfn, tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    if line is None or not line.startswith('RESULT SKIP'):
+        ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+        results.append(('phase map: spacing score by chance', ok,
+                        line[7:] if line else child_failure(code, err)))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
         env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
         p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
@@ -4235,6 +4351,8 @@ if __name__ == '__main__':
             case_grouped(*rest)
         elif kind == 'phasemap':
             case_phasemap(*rest)
+        elif kind == 'phasechance':
+            case_phasechance(*rest)
         elif kind == 'phaselicense':
             case_phaselicense()
         elif kind == 'peaksnr':
