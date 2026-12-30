@@ -119,10 +119,26 @@ def _corrected(fields):
     '''
     The *fields* read from a saved map, with the orientations of one from pyEMAPS 2.19.0 or
     earlier (it has no 'mirror') turned 180 degrees about the beam: those versions gave them so.
+    Its corners become zone axes: its database gave them in reciprocal lattice components.
     '''
     if 'mirror' not in fields:
-        fields = dict(fields, orientation=_HALF_TURN @ fields['orientation'])
+        fields = dict(fields, orientation=_HALF_TURN @ fields['orientation'],
+                      corners=_zone_axes(fields['corners'], fields['basis']))
     return fields
+
+
+def _zone_axes(normals, basis):
+    '''The rows of *normals*, in reciprocal lattice components (h k l), as zone axes [u v w].'''
+    return np.asarray(normals, float).reshape(-1, 3) @ reciprocal_basis(basis) @ np.linalg.inv(basis)
+
+
+def _small_indices(v):
+    '''The three components *v* as a string of whole numbers up to 6 in the same direction, or None.'''
+    v = np.asarray(v, float) / np.max(np.abs(v))
+    for n in range(1, 7):
+        if np.allclose(v * n, np.round(v * n), atol=0.02):
+            return ' '.join(f'{int(x):d}' for x in np.round(v * n) + 0)
+    return None
 
 
 def euler_from_matrix(U):
@@ -435,21 +451,21 @@ class OrientationMap:
         return rgb[of.reshape(self.group.shape)]
 
     def _corner_dirs(self):
-        '''The region's corners as unit vectors in the crystal frame. dpgen gives them, like
-        the beam directions, in reciprocal lattice components.'''
-        c = self.corners @ reciprocal_basis(self.basis)
+        '''The region's corners, zone axes [u v w], as unit vectors in the crystal frame.'''
+        c = self.corners @ self.basis
         return c / np.linalg.norm(c, axis=1, keepdims=True)
 
     def _corner_label(self, i):
-        '''[u v w] when the corner is a zone axis with small indices, else its plane normal (h k l).'''
-        hkl = self.corners[i]
-        uvw = self._corner_dirs()[i] @ np.linalg.inv(self.basis)
-        uvw = uvw / np.max(np.abs(uvw))
-        for n in range(1, 7):
-            v = uvw * n
-            if np.allclose(v, np.round(v), atol=0.02):
-                return '[' + ' '.join(f'{int(x):d}' for x in np.round(v) + 0) + ']'
-        return '(' + ' '.join(f'{x:g}' for x in hkl) + ') normal'
+        '''[u v w] when the corner is a zone axis with small indices, or the plane normal (h k l)
+        when that has them; otherwise [u v w] to two decimals, the largest index 1.'''
+        uvw = self.corners[i]
+        text = _small_indices(uvw)
+        if text:
+            return f'[{text}]'
+        text = _small_indices(self._corner_dirs()[i] @ np.linalg.inv(reciprocal_basis(self.basis)))
+        if text:
+            return f'({text}) normal'
+        return '[' + ' '.join(f'{x:.2g}' for x in uvw / np.max(np.abs(uvw)) + 0) + ']'
 
     @staticmethod
     def _stereo(dirs, corners):
@@ -550,11 +566,11 @@ class OrientationMap:
         '''
         import ast
         with np.load(path, allow_pickle=False) as z:
-            kw = {f: z[f] for f in _FIELDS}
+            kw = {f: z[f] for f in _FIELDS + ('basis', 'corners')}
             params = ast.literal_eval(str(z['params']))
             kw.update({f: z[f] for f in _LATER_FIELDS if f in z.files})
-            return cls(tuple(z['scan_shape']), basis=z['basis'], corners=z['corners'],
-                       database=str(z['database']), params=params, **_corrected(kw))
+            return cls(tuple(z['scan_shape']), database=str(z['database']), params=params,
+                       **_corrected(kw))
 
 
 class _DatabaseGeometry:
@@ -569,7 +585,31 @@ class _DatabaseGeometry:
         self.recip = reciprocal_basis(self.basis)
         ret, uvw, n = stem4d.getDPDBCorners(12)
         self.corners = np.array(uvw, dtype=float).reshape(4, 3)[:n] if ret == 0 else np.eye(3)
+        if ret == 0:
+            self._correct_corners()
         self._frames = {}
+
+    def _correct_corners(self):
+        '''
+        Make the corners zone axes [u v w]. They are, as *vertices* gives them, but dpgen up to
+        emaps 2.16.0 took the directions between them for reciprocal lattice components: the
+        patterns of such a database lie between the plane normals with the corners' indices. The
+        two are the same for a cubic crystal. For another, the right reading is the one that has
+        a pattern next to every corner.
+        '''
+        def unit(v):
+            return v / np.linalg.norm(v, axis=1, keepdims=True)
+
+        zones, normals = unit(self.corners @ self.basis), unit(self.corners @ self.recip)
+        if np.allclose(zones, normals, atol=1e-4):
+            return
+        ret, n = self._s.getDPDBSize()
+        if ret != 0 or n <= 0:
+            return
+        beams = unit(np.array([self._s.getDPDBBeam(k)[1:4] for k in range(n)]) @ self.recip)
+        # how close the nearest pattern comes to the corner it's furthest from
+        if (normals @ beams.T).max(axis=1).min() > (zones @ beams.T).max(axis=1).min():
+            self.corners = _zone_axes(self.corners, self.basis)
 
     def pattern(self, idp):
         ret, refl, ng = self._s.getDPDBPattern(int(idp), 6 * 256)
