@@ -94,6 +94,8 @@ The map holds, for each pattern:
   orientation accounts for. It needs emaps 2.16.0 or later.
 - *mirror*: whether the pattern matched the mirror image of its database pattern (see
   `Mirror images and twins`_ below).
+- *group*: the group of similar patterns it was indexed with, if they were grouped first (see
+  `Grouping similar patterns first`_ below); -1 elsewhere.
 - *orientation*: the orientation matrix U, which turns a vector's components in the crystal
   frame into its components in the image frame: x along the image columns, y down the rows and
   z into the image, the way the electrons travel. The crystal frame has x along a, and y in the
@@ -125,6 +127,44 @@ scan of large, separate grains, ``omap.show(min_explained=0.7)`` also blackens t
 fewer than 7 peaks indexed whose orientation explains less than 70% of the intensity. Where grains
 overlap, that drops right orientations too: part of the pattern's intensity belongs to another
 grain, so no single orientation explains all of it.
+
+Grouping similar patterns first
+-------------------------------
+
+In a scan of large grains, most patterns are alike. With *group*, the map finds the groups of similar
+patterns first, by their correlation, and indexes only the average of each. Every pattern of a group
+gets that result:
+
+.. code-block:: python
+
+   omap = scan.mapOrientation(db_file, cc=29.0, sigma=3.0, img_center=(99.9, 99.9),
+                              rmin=10, search_box=10.0, peak_threshold=0.6, min_snr=3.0,
+                              group=0.5)
+   omap.show('group')       # the groups, each in its own colour
+   omap.show()
+
+*group* is the correlation a pattern needs to join a group, between 0 and 1. The patterns that no
+group takes are indexed one by one. The map then takes seconds instead of minutes, and the averages
+are less noisy than single patterns. In the synthetic scan of *al_orientmap.py*, any value from 0.2 to
+0.7 kept the four grains apart, and all 144 orientations were within 2 degrees of the truth.
+
+**Check the groups before you trust the map.** If the value is too low, a group joins grains, and the
+average of their patterns can still index with a high reliability index: at 0.1, two grains of the
+same scan were joined, and one of them, 34 patterns, got the other's orientation, though all of it
+counted as reliable.
+Noisy patterns correlate less with each other, so they need a lower value than clean ones.
+
+What grouping costs is detail. The patterns of a group all get the same orientation, so bending and
+other small changes inside a grain are lost, and a small grain can disappear into a larger one's
+group. Leave *group* out to see them. Scans of small, overlapping or weakly scattering grains gain
+little from it, since few of their patterns are alike.
+
+The patterns are compared by their spots alone. The mean of each ring around *img_center* is taken
+out first, because the direct beam's shoulder and the diffuse background look the same in every
+grain. To group the patterns another way, such as by hand, give *group* one integer label per pattern.
+Those with a negative label aren't indexed, which leaves out vacuum, for example. The labels that
+:py:meth:`~pyemaps.stackimg.StackImage.findSimilar` returns work too (see :doc:`similar`); it compares
+the patterns as they are, with their background.
 
 Mirror images and twins
 -----------------------

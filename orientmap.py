@@ -41,8 +41,8 @@ _STATUS_NAMES = {OM_INDEXED: 'indexed', OM_FEW_PEAKS: 'too few peaks',
 _FIELDS = ('status', 'dp', 'rotation', 'correlation', 'map_peak', 'rindex', 'npeaks',
            'nindexed', 'orientation')
 # Saved too, but missing from the files of earlier versions: 'explained' came with pyEMAPS 2.19.0,
-# 'lead' and 'mirror' after it.
-_LATER_FIELDS = ('explained', 'lead', 'mirror')
+# 'lead', 'mirror' and 'group' after it.
+_LATER_FIELDS = ('explained', 'lead', 'mirror', 'group')
 
 #: The fewest peaks a reliable match indexes, by default. Of the simulated patterns matched on
 #: just 3 peaks, more were wrong than right.
@@ -93,6 +93,22 @@ def image_rotation(alpha):
     a = np.radians(alpha)
     c, s = np.cos(a), np.sin(a)
     return np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+def _blank_fields(npat):
+    '''A map's fields for *npat* patterns, none of them indexed yet.'''
+    fields = {k: np.zeros(npat, dtype=np.float32)
+              for k in ('rotation', 'correlation', 'map_peak', 'rindex')}
+    fields.update(status=np.full(npat, OM_NOT_RUN, dtype=np.int8),
+                  dp=np.full(npat, -1, dtype=np.int32),
+                  npeaks=np.zeros(npat, dtype=np.int32),
+                  nindexed=np.zeros(npat, dtype=np.int32),
+                  orientation=np.full((npat, 3, 3), np.nan),
+                  explained=np.full(npat, np.nan, dtype=np.float32),
+                  lead=np.full(npat, -1, dtype=np.int32),
+                  mirror=np.zeros(npat, dtype=bool),
+                  group=np.full(npat, -1, dtype=np.int32))
+    return fields
 
 
 # 180 degrees about the beam
@@ -206,7 +222,9 @@ class OrientationMap:
     and matrices. Orientation mapping is experimental; see *mapOrientation*.
 
     Every pattern is indexed against the database on its own, as by
-    :py:meth:`~pyemaps.stackimg.StackImage.indexImage`. Each result is a database pattern
+    :py:meth:`~pyemaps.stackimg.StackImage.indexImage`, unless *mapOrientation* was asked to
+    group similar patterns first: then the average of each group is indexed, and every pattern of
+    the group has its result (``group``). Each result is a database pattern
     (``dp``) and the in-plane rotation that best match the pattern. The orientation follows
     from them.
 
@@ -234,7 +252,7 @@ class OrientationMap:
 
     def __init__(self, scan_shape, status, dp, rotation, correlation, map_peak, rindex,
                  npeaks, nindexed, orientation, basis, corners, database='', params=None,
-                 explained=None, lead=None, mirror=None):
+                 explained=None, lead=None, mirror=None, group=None):
         '''
         :param scan_shape: ``(rows, columns)``.
         :param status: per pattern, one of ``OM_INDEXED``, ``OM_FEW_PEAKS``, ``OM_FAILED``,
@@ -265,6 +283,8 @@ class OrientationMap:
         :param mirror: whether the pattern matches the mirror image of its database pattern.
             False everywhere in a map made with emaps 2.16.0 or earlier, which doesn't try the
             mirror images.
+        :param group: the label of the group of similar patterns whose average was indexed for
+            the pattern. -1 where the pattern was indexed on its own.
         '''
         self.scan_shape = tuple(int(n) for n in scan_shape)
         shape = self.scan_shape
@@ -283,6 +303,8 @@ class OrientationMap:
                      else np.asarray(lead, dtype=np.int32).reshape(shape))
         self.mirror = (np.zeros(shape, dtype=bool) if mirror is None
                        else np.asarray(mirror, dtype=bool).reshape(shape))
+        self.group = (np.full(shape, -1, dtype=np.int32) if group is None
+                      else np.asarray(group, dtype=np.int32).reshape(shape))
         self.basis = np.asarray(basis, dtype=float).reshape(3, 3)
         self.corners = np.asarray(corners, dtype=float).reshape(-1, 3)
         self.database = str(database)
@@ -293,6 +315,10 @@ class OrientationMap:
         counts = ', '.join(f'{np.count_nonzero(self.status == k)} {name}'
                            for k, name in _STATUS_NAMES.items()
                            if np.count_nonzero(self.status == k))
+        held = np.count_nonzero(self.group >= 0)
+        if held:
+            counts += (f'; {held} in {len(np.unique(self.group[self.group >= 0]))} groups indexed '
+                       f'as one')
         return (f'OrientationMap: {self.scan_shape[0]} x {self.scan_shape[1]} scan, {n} '
                 f'patterns: {counts}; {np.count_nonzero(self.reliable())} reliable '
                 f'(reliability index >= 5 or a lead of {MIN_LEAD} peaks, '
@@ -401,6 +427,13 @@ class OrientationMap:
                   for i in range(k)]
         return xy, rgb, labels
 
+    def _group_colors(self):
+        '''A colour for each group, shape (rows, columns, 3); black outside the groups.'''
+        values, of = np.unique(self.group, return_inverse=True)
+        rgb = np.random.default_rng(1).uniform(0.25, 1.0, (len(values), 3))
+        rgb[values < 0] = 0.0
+        return rgb[of.reshape(self.group.shape)]
+
     def _corner_dirs(self):
         '''The region's corners as unit vectors in the crystal frame. dpgen gives them, like
         the beam directions, in reciprocal lattice components.'''
@@ -445,7 +478,8 @@ class OrientationMap:
         :param kind: ``'ipf'`` for the inverse pole figure colours of the beam direction, with
             their colour key; or one of ``'rindex'``, ``'lead'``, ``'explained'``,
             ``'correlation'``, ``'nindexed'``, ``'npeaks'`` and ``'status'`` for that value at
-            each pattern.
+            each pattern; or ``'group'`` for the groups of similar patterns, each in a colour of
+            its own, with the patterns indexed on their own in black.
         :param min_rindex: for ``'ipf'``, the reliability index below which a pattern is
             black, unless it's reliable by its ``lead``; see :py:meth:`reliable`.
         :param title: the figure title.
@@ -472,12 +506,17 @@ class OrientationMap:
             kax.set_aspect('equal')
             kax.axis('off')
             kax.set_title('Colour key', pad=14)     # above the corner labels
+        elif kind == 'group':
+            fig, ax = plt.subplots(figsize=(6, 5))
+            ax.imshow(self._group_colors(), interpolation='nearest')
+            ax.set_title(title or 'Groups of similar patterns')
         else:
             values = {'rindex': self.rindex, 'lead': self.lead, 'explained': self.explained,
                       'correlation': self.correlation, 'nindexed': self.nindexed,
                       'npeaks': self.npeaks, 'status': self.status}
             if kind not in values:
-                raise ValueError(f"kind must be 'ipf' or one of {sorted(values)}, not {kind!r}")
+                raise ValueError(f"kind must be 'ipf', 'group' or one of {sorted(values)}, "
+                                 f"not {kind!r}")
             fig, ax = plt.subplots(figsize=(6, 5))
             im = ax.imshow(values[kind], interpolation='nearest', cmap='viridis')
             fig.colorbar(im, ax=ax)
