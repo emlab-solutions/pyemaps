@@ -24,6 +24,12 @@ KINDS = (DIFFRACTION, UNKNOWN, REAL_SPACE, SPECTRUM_MAP)
 _LENGTHS = {'m', 'mm', 'um', 'nm', 'pm', 'a', 'ang', 'angstrom', 'angstroms'}
 _ANGLES = {'rad', 'mrad', 'urad', 'deg', 'degree', 'degrees', '°'}
 
+# For camera_constant: each length in Å, each angle in radians.
+_ANGSTROMS = {'m': 1e10, 'mm': 1e7, 'um': 1e4, 'nm': 10.0, 'pm': 0.01, 'a': 1.0, 'ang': 1.0,
+              'angstrom': 1.0, 'angstroms': 1.0}
+_RADIANS = {'rad': 1.0, 'mrad': 1e-3, 'urad': 1e-6, 'deg': np.pi / 180, 'degree': np.pi / 180,
+            'degrees': np.pi / 180, '°': np.pi / 180}
+
 
 def unit_kind(units):
     '''
@@ -48,6 +54,37 @@ def calibration_kind(axes):
     '''The kind of image with pattern *axes* (rows, columns), when both axes' units agree.'''
     kinds = {unit_kind(a.get('units')) for a in axes or []}
     return kinds.pop() if len(kinds) == 1 else UNKNOWN
+
+
+def camera_constant(axes, high_voltage_kV=None):
+    '''
+    The camera constant, in pixels per 1/Å, that the pattern *axes* (rows, columns) of a file
+    give: None unless both are calibrated alike, within 1%, in reciprocal lengths, or in
+    scattering angles with the high voltage known.
+    '''
+    out = []
+    for a in axes or []:
+        u = a.get('units')
+        if not isinstance(u, str):
+            return None
+        u = u.strip().lower().replace('µ', 'u').replace('μ', 'u').replace('å', 'a')
+        u = u.replace(' ', '').replace('_', '')
+        length = u[2:] if u.startswith('1/') else u[:-3] if u.endswith('^-1') else u[:-2]
+        if u in _RADIANS and high_voltage_kV and high_voltage_kV > 0:
+            v = 1e3 * float(high_voltage_kV)
+            wavelength = 12.2643 / np.sqrt(v * (1.0 + 0.978476e-6 * v))
+            per_unit = _RADIANS[u] / wavelength
+        elif unit_kind(u) == DIFFRACTION and length in _ANGSTROMS:
+            per_unit = 1.0 / _ANGSTROMS[length]
+        else:
+            return None
+        step = abs(float(a.get('scale', 0.0))) * per_unit          # 1/Å per pixel
+        if not (np.isfinite(step) and step > 0):
+            return None
+        out.append(1.0 / step)
+    if len(out) != 2 or abs(out[0] - out[1]) > 0.01 * max(out):
+        return None
+    return float(np.mean(out))
 
 
 class Dataset:

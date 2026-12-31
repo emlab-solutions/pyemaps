@@ -25,7 +25,8 @@ First, generate a DP database for the crystal, here Aluminium:
    aluminium = Crystal.from_builtin('Aluminium')
    ret, db_file = aluminium.generateDPDB(emc=EMC(zone=(0, 0, 1)), res=200, xa=(2, 0, 0))
 
-*ret* is 0 on success, and *db_file* is the database file name. An optional *vertices* argument,
+*ret* is 0 on success, and *db_file* is the database file name. The database is for 200 kV; for
+another voltage, give it, as in ``EMC(zone=(0, 0, 1), vt=300)`` (see :ref:`scan-settings`). An optional *vertices* argument,
 an array of 3 or 4 zone axis indexes, encloses the orientation area within which the
 diffraction patterns are generated. For details, see
 :py:obj:`generateDPDB <pyemaps.crystals.Crystal.generateDPDB>`.
@@ -64,6 +65,10 @@ from TIFF, DigitalMicrograph, MRC, EMD and other files, see :doc:`data`.
 pattern that best matches the image. For all the parameters, see
 :py:obj:`StackImage.indexImage <pyemaps.stackimg.StackImage.indexImage>`. The *al_ediom.py*
 sample runs this whole example.
+
+Without *cc*, *indexImage* takes the camera constant from the file's calibration, and without
+*img_center* it measures the direct beam's position; it prints both. *al.img* needs them given: it has
+no calibration, and two of its spots are equally bright. See :ref:`scan-calibration`.
 
 *sigma* sets the width of a peak. pyEMAPS draws peaks as Gaussians whose full width at half
 maximum is *sigma*, both for the starting kernel of the peak search and for the database

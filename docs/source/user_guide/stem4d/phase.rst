@@ -58,12 +58,38 @@ black. On six synthetic scans of aluminium with copper and of aluminium with sil
 of the patterns were decided, and every decided pattern had the right phase.
 
 The spacing score is only as good as the camera constant and the pattern centre: a peak counts
-within *spacing_tol* (1 pixel) of a reflection spacing. Calibrate them on a known pattern first,
-and check the map's ambiguous patterns.
+within *spacing_tol* (1 pixel) of a reflection spacing. On the scan of the sample below, whose
+phases are known, small errors in them left patterns ambiguous and larger ones gave wrong phases:
+
+.. list-table::
+   :header-rows: 1
+
+   * - *cc* and *img_center*
+     - Patterns decided, of 196
+     - Of those, wrong
+   * - right
+     - 196
+     - 0
+   * - *cc* 2% too low
+     - 128
+     - 0
+   * - *cc* 5% too low
+     - 154
+     - 108
+   * - centre 1 pixel off
+     - 171
+     - 0
+   * - centre 2 pixels off
+     - 34
+     - 33
+
+If you leave them out, *mapPhases* takes the camera constant from the file's calibration and measures
+the centre on the scan, or stops if it can't. That calibration can be several percent off, so check it
+on a known crystal first: :ref:`scan-calibration` tells how. For the voltage, precession, and the peak
+width and search settings, see :ref:`scan-settings`.
 
 The sample *al_cu_phasemap.py* maps a synthetic scan of five aluminium and copper grains and
-compares the map with the truth: 194 of the 196 patterns are decided, all correctly; the two left
-have no peaks the search could find. Its crystal structures are refined ones from the
+compares the map with the truth: all 196 patterns are decided, and correctly. Its crystal structures are refined ones from the
 `Crystallography Open Database <https://www.crystallography.net>`_ (COD entries 4004108 and 7101269,
 public domain), with their thermal factors, in CIF files that come with the sample. The notebook
 :doc:`al_cu_phasemap.ipynb <../../notebooks/al_cu_phasemap>` walks through the same run step by

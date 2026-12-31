@@ -27,7 +27,8 @@ position. This feature requires :ref:`License Activation`.
 :py:meth:`StackImage.mapOrientation <pyemaps.stackimg.StackImage.mapOrientation>` indexes every
 pattern of a scan against a database, and returns the crystal orientation at each scan point as
 an :py:class:`~pyemaps.orientmap.OrientationMap`. It takes the same parameters as
-*indexImage*, so try them on a few patterns with *indexImage* first (see :doc:`indexing`):
+*indexImage*, so try them on a few patterns with *indexImage* first (see :doc:`indexing`). It can
+find two of them itself, *cc* and *img_center*: see :ref:`scan-calibration`.
 
 .. code-block:: python
 
@@ -63,7 +64,8 @@ results; ``pyemaps -cp notebooks`` copies it to run yourself.
 is. The default (0.825) suits clean patterns such as selected area diffraction, but in a scan
 the spots are often fainter and noisier, and it can miss them all. Try 0.6 to 0.7, with
 *min_snr* 3 to keep the background out of the peak list. A higher *min_snr*, such as 5, starts
-dropping weak real peaks.
+dropping weak real peaks. :ref:`scan-settings` has a table of what each setting does, with the voltage
+and precession.
 
 The direct beam's background is taken out of each pattern before the search, as in *indexImage*,
 so that the spots on the beam's shoulder are found too (see :doc:`indexing`). Without them a
@@ -127,6 +129,26 @@ scan of large, separate grains, ``omap.show(min_explained=0.7)`` also blackens t
 fewer than 7 peaks indexed whose orientation explains less than 70% of the intensity. Where grains
 overlap, that drops right orientations too: part of the pattern's intensity belongs to another
 grain, so no single orientation explains all of it.
+
+The camera constant and the pattern center
+------------------------------------------
+
+*mapOrientation* needs the camera constant *cc* and the pattern center *img_center*. Without them, it
+takes the camera constant from the file's calibration and measures the center on the scan's average
+pattern, and prints both:
+
+.. code-block:: python
+
+   omap = scan.mapOrientation(db_file, sigma=3.0, rmin=10, peak_threshold=0.6, min_snr=3.0)
+
+.. code-block:: none
+
+   mapOrientation: camera constant 29.00 pixels per 1/Å, from the file's calibration; check it on a known crystal, or give cc
+   mapOrientation: pattern center (99.92, 99.92), measured on the direct beam in the scan's average pattern
+
+If it can't find one of them, it stops and says why. :ref:`scan-calibration` tells how to measure the
+camera constant, and what to do when the beam moves across the scan. *omap.params* has the values that
+were used.
 
 Grouping similar patterns first
 -------------------------------

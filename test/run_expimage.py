@@ -45,6 +45,10 @@ What it checks:
   name and title; the default passes over elemental maps and empty images), scan_roi,
   binning, refused files, closed files, and the message when h5py is missing.
 - The default dataset choice the DM and EMD readers share (pyemaps.readerbase).
+- The camera constant a file's calibration gives: every unit against the same calibration in 1/Å,
+  angles with the high voltage, binning, and None where the file doesn't tell.
+- The direct beam in an average pattern: found to a small fraction of a pixel, and refused where
+  it isn't the one bright spot near the middle.
 - StackImage.from_file and convertImage(E_FILE), on full builds: single patterns, stacks
   through a temporary .im3 (byte-exact, removed afterwards), the scan width, and the size
   checks that ask for binning or scan_roi.
@@ -652,6 +656,102 @@ def c_unit_kinds():
     assert calibration_kind([]) == 'unknown'
 
 
+@check("the camera constant from a file's calibration: units, angles, binning, and None")
+def c_camera_constant():
+    from pyemaps import read_image
+    from pyemaps.readerbase import camera_constant
+
+    def cc(scale, units, kv=None, columns=None):
+        return camera_constant([{'scale': scale, 'units': units},
+                                {'scale': columns or scale, 'units': units}], kv)
+    # 0.02 1/Å a pixel, so 50 pixels per 1/Å, in every unit
+    same = {'1/Å': 0.02, 'Å^-1': 0.02, 'A^-1': 0.02, '1/nm': 0.2, 'nm^-1': 0.2, 'n_m^-1': 0.2,
+            'nm-1': 0.2, '1/pm': 2e-4, '1/µm': 200, '1/m': 2e8, '1 / nm': 0.2}
+    wrong = {u: cc(v, u) for u, v in same.items() if not np.isclose(cc(v, u) or 0, 50)}
+    assert not wrong, wrong
+    # the wavelength at 200 kV is 0.02508 Å: 1 mrad is 0.03987 1/Å
+    for u, v in (('mrad', 1.0), ('rad', 1e-3), ('deg', np.degrees(1e-3))):
+        assert np.isclose(cc(v, u, 200.0), 25.08, atol=0.005), (u, cc(v, u, 200.0))
+    assert np.isclose(cc(-0.2, '1/nm'), 50), 'an axis the other way round'
+    assert np.isclose(cc(0.2, '1/nm', columns=0.201), 49.876, atol=0.001), 'rows and columns'
+    for args in ((1.0, 'mrad'), (1.0, ''), (1.0, None), (0.2, 'nm'), (0.0, '1/nm'), (np.nan, '1/nm'),
+                 (0.2, '1/s'), (0.2, '1/nm', None, 0.21)):
+        assert cc(*args) is None, args
+    assert camera_constant([]) is None and camera_constant(None) is None
+    # from a file, and binned: two pixels in one
+    name = next(n for n in DM_GOOD if all(a.get('units') == '1/nm' for a in DM_MANIFEST[n]['axes']))
+    img, half = read_image(DM / name), read_image(DM / name, binning=2)
+    want = 10 / DM_MANIFEST[name]['axes'][0]['scale']
+    assert np.isclose(camera_constant(img.axes), want), camera_constant(img.axes)
+    assert np.isclose(camera_constant(half.axes), want / 2), camera_constant(half.axes)
+    return f'{len(same)} ways to write 50 pixels per 1/Å; {name}: {want:.1f}'
+
+
+@check('StackImage.from_file keeps the camera constant the file gives')
+def c_from_calibration():
+    from pyemaps import StackImage, expimage
+    read = expimage.read_image
+
+    def calibrated(path, **kw):
+        img = read(path, **kw)
+        for a in img.axes:
+            a.update(scale=scale * a['scale'], units=units)
+        img.metadata.update(metadata)
+        return img
+    scale, units, metadata = 0.2, '1/nm', {}
+    fn = DATA / 'stem4d_scan.tif'
+    assert StackImage.from_file(fn).camera_constant is None, 'a TIFF has none'
+    expimage.read_image = calibrated
+    try:
+        assert np.isclose(StackImage.from_file(fn).camera_constant, 50), 'a scan'
+        assert np.isclose(StackImage.from_file(DATA / 'al.tif').camera_constant, 50), 'one pattern'
+        scale, units = 0.5, 'mrad'
+        assert StackImage.from_file(fn).camera_constant is None, 'mrad without the voltage'
+        metadata = {'high_voltage_kV': 200.0}
+        got = StackImage.from_file(fn).camera_constant
+        assert got is not None and np.isclose(got, 50.16, atol=0.01), f'mrad at 200 kV: {got}'
+        # another file or another array in its place isn't calibrated by the first one
+        one, scan = StackImage.from_file(DATA / 'al.tif'), StackImage.from_file(fn)
+        assert one.camera_constant and scan.camera_constant
+        one.data = np.zeros((100, 100), np.float32)
+        scan.fname = str(DATA / 'other.im3')
+        assert one.camera_constant is None and scan.camera_constant is None, 'a new source'
+    finally:
+        expimage.read_image = read
+    assert StackImage.from_array(np.zeros((2, 100, 100))).camera_constant is None, 'an array'
+
+
+@check('the direct beam in an average pattern: its center, or why it is refused')
+def c_find_beam():
+    from pyemaps.stackimg import _find_beam
+    yy, xx = np.indices((130, 120)).astype(float)
+
+    def spot(col, row, height, width=3.0):
+        return height * np.exp(-((xx - col) ** 2 + (yy - row) ** 2) / (2 * width ** 2))
+    rng = np.random.default_rng(5)
+    around = sum(spot(57.3 + 30 * np.cos(t), 64.8 + 30 * np.sin(t), 40) for t in np.arange(6) * np.pi / 3)
+    beam = 5 + spot(57.3, 64.8, 100) + around + rng.normal(0, 0.5, xx.shape)
+    hot = beam.copy()
+    hot[20, 100] = 300                          # one pixel, three times the beam's height
+    disk = 5.0 + 100 * (np.hypot(xx - 61, yy - 70) < 9)
+    worst = 0
+    for name, img, center in (('a spot', beam, (57.3, 64.8)), ('a hot pixel', hot, (57.3, 64.8)),
+                              ('a disk', disk, (61, 70))):
+        col, row, radius = _find_beam(img)
+        off = np.hypot(col - center[0], row - center[1])
+        assert off < 0.1 and 3 < radius < 11, f'{name}: ({col:.2f}, {row:.2f}), radius {radius:.1f}'
+        worst = max(worst, off)
+    raises(ValueError, lambda: _find_beam(beam + spot(80, 40, 80)), 'bright spots at both', '(80, 40)')
+    raises(ValueError, lambda: _find_beam(5 + spot(20, 64, 100)), 'far from the middle')
+    raises(ValueError, lambda: _find_beam(5 + spot(57, 64, 100) + spot(64, 64, 70)), 'smeared')
+    raises(ValueError, lambda: _find_beam(np.full((130, 120), 7.0)), 'flat')
+    # a ring without its beam, whole and cut by a beam stop
+    ring = 5 + 100 * np.exp(-(np.hypot(xx - 57.3, yy - 64.8) - 25) ** 2 / 18)
+    raises(ValueError, lambda: _find_beam(ring), 'is a ring')
+    raises(ValueError, lambda: _find_beam(np.where((np.abs(yy - 64) < 6) & (xx > 57), 5, ring)), 'is a ring')
+    return f'off by at most {worst:.3f} pixels'
+
+
 @check("image_datasets lists an EMD file's images with kinds and titles, and the default")
 def c_emd_image_datasets():
     from pyemaps import image_datasets
@@ -858,6 +958,7 @@ def main():
         c_img_options(tmp)
         c_default_dataset()
         c_unit_kinds()
+        c_camera_constant()
         c_image_datasets(tmp)
         if have_h5py():
             c_emd_good()
@@ -872,6 +973,8 @@ def main():
             RESULTS.append(('EMD checks', None, 'skipped: h5py not installed '
                             '(pip install "pyemaps[emd]"; no Windows wheels for Python 3.15 yet)'))
         if stackimage() is not None:
+            c_from_calibration()
+            c_find_beam()
             c_from_single()
             c_from_scan(tmp)
             c_from_limits(tmp)
