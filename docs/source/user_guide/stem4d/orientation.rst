@@ -28,7 +28,7 @@ position. This feature requires :ref:`License Activation`.
 pattern of a scan against a database, and returns the crystal orientation at each scan point as
 an :py:class:`~pyemaps.orientmap.OrientationMap`. It takes the same parameters as
 *indexImage*, so try them on a few patterns with *indexImage* first (see :doc:`indexing`). It can
-find two of them itself, *cc* and *img_center*: see :ref:`scan-calibration`.
+find three of them itself, *cc*, *img_center* and *sigma*: see :ref:`scan-calibration`.
 
 .. code-block:: python
 
@@ -130,21 +130,22 @@ fewer than 7 peaks indexed whose orientation explains less than 70% of the inten
 overlap, that drops right orientations too: part of the pattern's intensity belongs to another
 grain, so no single orientation explains all of it.
 
-The camera constant and the pattern center
-------------------------------------------
+The camera constant, the pattern center and the peak width
+----------------------------------------------------------
 
-*mapOrientation* needs the camera constant *cc* and the pattern center *img_center*. Without them, it
-takes the camera constant from the file's calibration and measures the center on the scan's average
-pattern, and prints both:
+*mapOrientation* needs the camera constant *cc*, the pattern center *img_center* and the peak width
+*sigma*. Without them, it takes the camera constant from the file's calibration and measures the center
+on the scan's average pattern and the width on its diffraction spots, and prints all three:
 
 .. code-block:: python
 
-   omap = scan.mapOrientation(db_file, sigma=3.0, rmin=10, peak_threshold=0.6, min_snr=3.0)
+   omap = scan.mapOrientation(db_file, rmin=10, peak_threshold=0.6, min_snr=3.0)
 
 .. code-block:: none
 
    mapOrientation: camera constant 29.00 pixels per 1/Å, from the file's calibration; check it on a known crystal, or give cc
    mapOrientation: pattern center (99.92, 99.92), measured on the direct beam in the scan's average pattern
+   mapOrientation: sigma 4.0 pixels, for the diffraction spots, 7.0 pixels wide at half their height, measured on 753 spots in 104 of the 144 patterns
 
 If it can't find one of them, it stops and says why. :ref:`scan-calibration` tells how to measure the
 camera constant, and what to do when the beam moves across the scan. *omap.params* has the values that

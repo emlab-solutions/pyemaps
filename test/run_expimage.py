@@ -49,6 +49,8 @@ What it checks:
   angles with the high voltage, binning, and None where the file doesn't tell.
 - The direct beam in an average pattern: found to a small fraction of a pixel, and refused where
   it isn't the one bright spot near the middle.
+- The width of the diffraction spots (pyemaps.peakwidth): spots and disks of known widths, bright
+  and at a few counts, beside a direct beam and noise; refused where no spots stand out.
 - StackImage.from_file and convertImage(E_FILE), on full builds: single patterns, stacks
   through a temporary .im3 (byte-exact, removed afterwards), the scan width, and the size
   checks that ask for binning or scan_roi.
@@ -752,6 +754,83 @@ def c_find_beam():
     return f'off by at most {worst:.3f} pixels'
 
 
+@check('the width of the diffraction spots is measured, or refused where none stand out')
+def c_spot_width():
+    from pyemaps.peakwidth import spot_width, search_sigma, TooFewSpots
+    rng = np.random.default_rng(6)
+    center = (75.3, 91.8)
+    yy, xx = np.indices((190, 160)).astype(float)
+    r = np.hypot(xx - center[0], yy - center[1])
+    beam = 3000 / (1 + (r / 3) ** 2) ** 1.5             # its shoulder reaches the inner spots
+
+    def patterns(half, count, shape='spot', spacing=26, n=12):
+        # *n* square lattices of spots, each turned at random, *count* counts high at most
+        out = []
+        for turn in rng.uniform(0, np.pi, n):
+            p = np.zeros_like(xx)
+            for i in range(-4, 5):
+                for j in range(-4, 5):
+                    if i or j:
+                        x, y = (spacing * (i * np.cos(turn) - j * np.sin(turn)),
+                                spacing * (i * np.sin(turn) + j * np.cos(turn)))
+                        d = np.hypot(xx - center[0] - x, yy - center[1] - y)
+                        p += rng.uniform(0.3, 1) * (0.5 ** ((d / half) ** 2) if shape == 'spot'
+                                                    else np.clip(half + 0.5 - d, 0, 1))
+            out.append(rng.poisson(count * p + beam + 0.02 * count))
+        return np.array(out, dtype=np.float32)
+    said = []
+    for half, count, shape, low, high in (
+            (1.0, 300, 'spot', 0.85, 1.2), (2.0, 300, 'spot', 0.9, 1.1), (4.0, 300, 'spot', 0.9, 1.1),
+            (4.0, 6, 'spot', 0.85, 1.1), (2.5, 5, 'spot', 0.8, 1.1), (1.2, 10, 'spot', 0.85, 1.15),
+            (6.0, 300, 'spot', 0.85, 1.1), (5.0, 300, 'disk', 0.7, 1.0)):
+        got, n = spot_width(patterns(half, count, shape), center, 10)
+        assert low * half < got < high * half and 20 <= n <= 12 * 16, \
+            f'{shape}s of half width {half}, {count} counts: {got:.2f}, from {n}'
+        said.append(f'{got:.2f} for {half:g}')
+    # at 3 counts, the few spots that stand out look narrower than they are
+    faint = patterns(2.5, 2)
+    raises(TooFewSpots, lambda: spot_width(faint, center, 10), 'stand out from the noise')
+    # a few bright spots among many small, faint clumps, as detectors make them
+    scan = []
+    for _ in range(40):
+        p = beam.copy()
+        for half, count, k in ((3.0, 100, 2), (0.6, 12, 7)):
+            for _ in range(k):
+                t, d = rng.uniform(0, 2 * np.pi), rng.uniform(25, 65)
+                p += count * 0.5 ** (((xx - center[0] - d * np.cos(t)) ** 2
+                                      + (yy - center[1] - d * np.sin(t)) ** 2) / half ** 2)
+        scan.append(rng.poisson(p))
+    got, n = spot_width(np.array(scan, dtype=np.float32), center, 10)
+    assert 2.6 < got < 3.2, f'spots of half width 3 among clumps: {got:.2f}, from {n}'
+    # one pattern, and one with fewer spots than indexing needs
+    got, n = spot_width(patterns(2.0, 300, n=1), center, 10)
+    assert 1.7 < got < 2.3 and n >= 10, (got, n)
+
+    def few(n):
+        spots = sum(200 * 0.5 ** (((xx - 30 - 40 * k) ** 2 + (yy - 40) ** 2) / 4) for k in range(n))
+        return rng.poisson(spots + beam + 4)[None].astype(np.float32)
+    two = few(2)
+    raises(TooFewSpots, lambda: spot_width(two, center, 10), 'only 2 stand out')
+    # a wide, bright spot within rmin isn't measured
+    inner = patterns(2.0, 300) + 3000 * 0.5 ** (((xx - 87) ** 2 + (yy - 92) ** 2) / 36)
+    got, _ = spot_width(inner.astype(np.float32), center, 30)
+    assert 1.8 < got < 2.2, f'with a wide spot within rmin: {got:.2f}'
+    for name, level in (('noise', np.full_like(xx, 5)), ('the direct beam alone', beam + 5)):
+        nothing = rng.poisson(level, (12,) + xx.shape).astype(np.float32)
+        try:
+            raises(TooFewSpots, lambda: spot_width(nothing, center, 10), 'out from the noise')
+        except AssertionError as e:
+            raise AssertionError(f'{name}: {e}') from e
+    raises(TooFewSpots, lambda: spot_width(np.zeros((3, 190, 160)), center, 10), 'none stands out')
+    # simulated patterns without noise: nothing but zeros between the spots
+    clean = sum(0.5 ** (((xx - x) ** 2 + (yy - y) ** 2) / 9) for x in (45, 105) for y in (50, 80, 110))
+    got, n = spot_width(np.where(clean > 1e-4, clean, 0)[None], center, 10)
+    assert 2.8 < got < 3.2 and n == 6, f'without noise: {got:.2f}, from {n}'
+    sigmas = [search_sigma(x) for x in (0.5, 1.2, 1.9, 2.5, 2.57, 3.23, 10)]
+    assert sigmas == [2.0, 2.0, 2.5, 3.0, 3.0, 4.0, 11.0], sigmas
+    return 'half widths, in pixels: ' + ', '.join(said)
+
+
 @check("image_datasets lists an EMD file's images with kinds and titles, and the default")
 def c_emd_image_datasets():
     from pyemaps import image_datasets
@@ -959,6 +1038,7 @@ def main():
         c_default_dataset()
         c_unit_kinds()
         c_camera_constant()
+        c_spot_width()
         c_image_datasets(tmp)
         if have_h5py():
             c_emd_good()

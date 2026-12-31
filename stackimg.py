@@ -19,7 +19,6 @@ from . import (E_INT, EM_INT,
                DEF_FILTER_THRESHOLD, DEF_SEARCH_THRESHOLD,
                
                DEF_RMIN, DEF_BOXSIZE,
-               DEF_SIGMA,
                DEF_XSCALE, DEF_TSCALE,
                
                E_SH,
@@ -99,6 +98,9 @@ _BEAM_DRIFT = 1.5
 # pattern by pattern, so one too large for the memory must not have to be loaded for its center.
 _CENTER_PATTERNS = 1000
 _CENTER_BYTES = 128 * 1024 ** 2
+# The same for sigma, the width of the diffraction peaks: about 1 second's work.
+_WIDTH_PATTERNS = 200
+_WIDTH_BYTES = 16 * 1024 ** 2
 
 
 def _available_memory():
@@ -1907,7 +1909,7 @@ class StackImage():
     def indexImage(self, 
                    dpdbfn,                    
                    cc                      = None,
-                   sigma                   = DEF_SIGMA,
+                   sigma                   = None,
                    img_center              = None,
                    rmin                    = DEF_RMIN,
                    search_box              = DEF_BOXSIZE,
@@ -1939,7 +1941,9 @@ class StackImage():
             peak search, and the peaks of the database patterns. Set it to about half the
             measured full width at half maximum of the peaks: for *al.img*, whose peaks are
             about 6 pixels wide at half height, 3.0. Smaller values can find too few peaks (for
-            *al.img*, 2.5 fails), and much larger ones index fewer.
+            *al.img*, 2.5 fails), and much larger ones index fewer. By default, the width of the
+            pattern's diffraction spots is measured, and the value used is printed: a little more
+            than half that width, and at least 2.
         :type sigma: float, optional
         :param img_center: center of the diffraction pattern ``(column, row)``, in pixels. By
             default, the direct beam's position in the pattern, which is measured and printed. Give
@@ -2003,7 +2007,7 @@ class StackImage():
         :rtype: int
         :raise ~pyemaps.errors.XDPImageError: if *scaling_option* is out of range, the database or
             the image can't be loaded, *cc* isn't given and the file has no calibration, or
-            *img_center* isn't given and can't be measured.
+            *img_center* or *sigma* isn't given and can't be measured.
         :raise ValueError: if *img_center* is outside the image, *rmax* isn't larger than
             *rmin*, or *near_best* isn't from 0 to below 1.
 
@@ -2103,7 +2107,8 @@ class StackImage():
         if soption == 0:
              raise XDPImageError('Both scaling factors out of range')
 
-        cc, img_center = self._calibration('indexImage', cc, img_center, stack=ssel)
+        cc, sigma, img_center = self._calibration('indexImage', cc, sigma, img_center, rmin,
+                                                  stack=ssel)
 
         # loading theoretical diffraction image database 
         # generated from pyemaps dpgen module
@@ -2180,7 +2185,7 @@ class StackImage():
     def mapOrientation(self,
                        dpdbfn,
                        cc                      = None,
-                       sigma                   = DEF_SIGMA,
+                       sigma                   = None,
                        img_center              = None,
                        rmin                    = DEF_RMIN,
                        search_box              = DEF_BOXSIZE,
@@ -2216,7 +2221,8 @@ class StackImage():
             gives (:py:attr:`camera_constant`), which is printed; a scan without one needs *cc*.
         :type cc: float, optional
         :param sigma: width of the diffraction peaks, in pixels: about half their measured
-            full width at half maximum, as in *indexImage*.
+            full width at half maximum, as in *indexImage*. By default, it's measured on the
+            diffraction spots of the scan, in up to 200 of its patterns, and printed.
         :type sigma: float, optional
         :param img_center: center of the diffraction patterns ``(column, row)``, in pixels. By
             default, the direct beam's position, measured in the scan's average pattern (of up
@@ -2277,8 +2283,8 @@ class StackImage():
         :raise ~pyemaps.errors.XDPImageError: if *scaling_option* or *scan_shape* is invalid,
             the database or the image can't be loaded, the installed emaps is too old for
             orientation mapping, *cc* isn't given and the file has no calibration, or *img_center*
-            isn't given and can't be measured, also because the beam moves across the scan (see
-            :py:meth:`centerPatterns`).
+            or *sigma* isn't given and can't be measured, because too few spots stand out or the beam
+            moves across the scan (see :py:meth:`centerPatterns`).
         :raise ValueError: if *img_center* is outside the image, *near_best* isn't from 0 to
             below 1, or *group* isn't valid.
 
@@ -2334,7 +2340,7 @@ class StackImage():
         where the default left about one in five unindexed, and agreed with an independent
         indexing of the same patterns about four times as often.
         """
-        cc, img_center = self._calibration('mapOrientation', cc, img_center)
+        cc, sigma, img_center = self._calibration('mapOrientation', cc, sigma, img_center, rmin)
         how = dict(cc=cc, sigma=sigma, img_center=img_center, rmin=rmin, search_box=search_box,
                    scaling_option=scaling_option, filter_threshold=filter_threshold,
                    peak_threshold=peak_threshold, progress=progress, min_snr=min_snr, rmax=rmax,
@@ -2348,11 +2354,11 @@ class StackImage():
            img_center[1] < 0 or img_center[1] > self.dim[1]:
             raise ValueError('Point of interest on Experimental image invalid')
 
-    def _calibration(self, what, cc, img_center, stack=None):
+    def _calibration(self, what, cc, sigma, img_center, rmin, stack=None):
         '''
-        The camera constant and pattern center for *what*: the ones given or, where they're
-        None, the file's camera constant and the center measured from the scan, or from pattern
-        *stack* only, which are printed.
+        The camera constant, peak width and pattern center for *what*: the ones given or, where
+        they're None, the file's camera constant, and the width and center measured from the scan, or
+        from pattern *stack* only, which are printed.
         '''
         if cc is None:
             cc = self.camera_constant
@@ -2363,7 +2369,33 @@ class StackImage():
                     'distance from the center, in pixels, times its lattice spacing, in Å')
             print(f"{what}: camera constant {cc:.2f} pixels per 1/Å, from the file's calibration; "
                   'check it on a known crystal, or give cc', flush=True)
-        return cc, self._pattern_center(what, img_center, name='img_center', stack=stack)
+        img_center = self._pattern_center(what, img_center, name='img_center', stack=stack)
+        if sigma is None:
+            sigma = self._measure_sigma(what, img_center, rmin, stack)
+        return cc, sigma, img_center
+
+    def _measure_sigma(self, what, center, rmin, stack=None):
+        # the peak search's sigma for the diffraction spots of pattern *stack*, or of the scan
+        # (some of its patterns, in a large one), which is printed
+        from .peakwidth import spot_width, search_sigma, TooFewSpots
+
+        scan, npat = self._center_patterns(stack, _WIDTH_PATTERNS, _WIDTH_BYTES)
+        self._check_center(center)
+        patterns = scan._stack
+        where = ('the pattern' if npat == 1 else f'pattern {stack}' if stack is not None else
+                 f'the {npat} patterns' if len(patterns) == npat else
+                 f'{len(patterns)} of the {npat} patterns')
+        try:
+            half, count = spot_width(patterns, center, rmin)
+        except TooFewSpots as e:
+            raise XDPImageError(
+                f"{what} can't measure the width of the diffraction spots in {where}: {e}. Give "
+                "sigma, a little more than half the spots' full width at half maximum, in pixels, "
+                'and at least 2') from e
+        sigma = search_sigma(half)
+        print(f'{what}: sigma {sigma:.1f} pixels, for the diffraction spots, {2 * half:.1f} pixels '
+              f'wide at half their height, measured on {count} spots in {where}', flush=True)
+        return sigma
 
     def _pattern_center(self, what, center, name='center', stack=None, moving=False):
         '''
@@ -2378,13 +2410,14 @@ class StackImage():
               f'beam in {where}', flush=True)
         return center
 
-    def _center_patterns(self, stack=None):
+    def _center_patterns(self, stack=None, count=None, size=None):
         # the patterns to measure the center on, as a scan of their own, and how many the scan has:
         # pattern *stack* (from 1), or all of them or, in a large scan, some drawn at random, the
-        # same ones every time
+        # same ones every time: *count* of them, or fewer to stay within *size* bytes
         npat, _ = self._load_scan(None)
         cols, rows = self._dim[:2]
-        most = min(_CENTER_PATTERNS, max(1, _CENTER_BYTES // (4 * rows * cols)))
+        most = min(count or _CENTER_PATTERNS,
+                   max(1, (size or _CENTER_BYTES) // (4 * rows * cols)))
         which = np.arange(npat)
         if stack is not None:
             if not 1 <= stack <= npat:
@@ -2661,7 +2694,7 @@ class StackImage():
     def mapPhases(self,
                   phases,
                   cc                      = None,
-                  sigma                   = DEF_SIGMA,
+                  sigma                   = None,
                   img_center              = None,
                   rmin                    = DEF_RMIN,
                   search_box              = DEF_BOXSIZE,
@@ -2762,14 +2795,14 @@ class StackImage():
         The other parameters are those of :py:meth:`mapOrientation`, the same for every phase. The
         camera constant *cc* and the center *img_center* matter most here, because the spacings
         decide the phase: a few percent or 2 pixels off is enough for wrong phases. Without them,
-        they're taken from the file's calibration and measured on the scan, or, if they can't be,
-        *mapPhases* stops and says so.
+        they're taken from the file's calibration and measured on the scan, as the peak width *sigma*
+        is, or, if they can't be, *mapPhases* stops and says so.
 
         :return: the phase map, with each phase's orientation map unless *orientations* is False.
         :rtype: :py:class:`~pyemaps.phasemap.PhaseMap`
         :raise ~pyemaps.errors.XDPImageError: if the image or a database can't be loaded, the
-            settings are invalid, *cc* or *img_center* isn't given and can't be found, or there's
-            no valid license.
+            settings are invalid, *cc*, *img_center* or *sigma* isn't given and can't be found, or
+            there's no valid license.
 
         .. note::
 
@@ -2795,7 +2828,7 @@ class StackImage():
             raise XDPImageError("spacing_score='corrected' needs a newer emaps: "
                                 'pip install --upgrade emaps')
         names = list(phases)
-        cc, img_center = self._calibration('mapPhases', cc, img_center)
+        cc, sigma, img_center = self._calibration('mapPhases', cc, sigma, img_center, rmin)
         npat, scan_shape = self._load_scan(scan_shape)
         search = dict(cc=cc, sigma=sigma, img_center=img_center, rmin=rmin, search_box=search_box,
                       peak_threshold=peak_threshold, min_snr=min_snr, remove_beam=remove_beam)
