@@ -30,10 +30,10 @@ a TIFF file, ready for indexing or for bright and dark field imaging:
    from pyemaps import StackImage
 
    pattern = StackImage.from_file('pattern.tif')
-   pattern.indexImage(db_file, cc=29.0, img_center=(256.0, 256.0))
+   pattern.indexImage(db_file, cc=29.0)
 
    scan = StackImage.from_file('scan.tif', scan_shape=(64, 64))
-   ret, bf = scan.generateBDF(center=(128.0, 128.0), rads=(0.0, 20.0))   # scan width 64
+   ret, bf = scan.generateBDF(rads=(0.0, 20.0))         # scan width 64
 
 A multi-page TIFF holds the patterns one after another, in scan order. When tifffile wrote the
 file, it recorded the scan's shape, and pyEMAPS uses it. Otherwise, as for ImageJ stacks, give
@@ -46,8 +46,8 @@ pyEMAPS doesn't shrink larger data for you; it says what to ask for:
 
 - *binning* averages square blocks of pixels: ``binning=2`` turns 1024 x 1024 patterns into
   512 x 512. Divide the camera constant *cc* and the pattern center *img_center* you give
-  *indexImage*, *mapOrientation* or *mapPhases* by the same factor. The camera constant that the
-  maps take from the file (see :ref:`scan-calibration`) allows for the binning already.
+  *indexImage*, *mapOrientation* or *mapPhases* by the same factor. Without them, the values
+  pyEMAPS finds (see :ref:`scan-calibration`) allow for the binning already.
 - *scan_roi* reads part of a scan, and only that part of the file: ``scan_roi=(row, column,
   rows, columns)`` for a 2-D scan, ``(first, count)`` for a series of patterns.
 
@@ -191,6 +191,57 @@ with *dataset*: its number, its name, or for a Velox file its title:
 
    overview = read_image('scan.emd', dataset=1)
    stem = read_image('spectrum_image.emd', dataset='DF-S')
+
+.. _scan-calibration:
+
+Camera constant and pattern center
+----------------------------------
+
+Many 4D-STEM features need one or both of two values that belong to your microscope session, so no
+default would suit every scan. If you leave them out, pyEMAPS finds them and prints what it found, or
+stops and says what to give:
+
+.. code-block:: none
+
+   mapPhases: camera constant 29.00 pixels per 1/Å, from the file's calibration; check it on a known crystal, or give cc
+   mapPhases: pattern center (99.92, 99.92), measured on the direct beam in the scan's average pattern
+
+**The camera constant**, *cc* in *indexImage*, *mapOrientation* and *mapPhases*, turns distances in the
+pattern into lattice spacings. It comes from the file's calibration,
+:py:attr:`StackImage.camera_constant <pyemaps.stackimg.StackImage.camera_constant>`, if *from_file*
+read one. TIFF files and numpy arrays have none, and then you have to give *cc*. The calibration in a
+file can also be several percent off. So measure the camera constant on a pattern of a known crystal,
+recorded at the same camera length: it's a spot's distance from the center, in pixels, times its
+lattice spacing, in Å. For example, a 111 spot of aluminium (2.338 Å) 12.4 pixels from the center gives
+29.0 pixels per 1/Å.
+
+**The pattern center**, *img_center* in those three and *center* in the other functions, is where the
+direct beam hits the detector, as ``(column, row)`` in pixels. It's measured on the scan's average
+pattern (in a large scan, the average of up to 1000 patterns drawn from all over it), or, in
+*indexImage* and the functions that take one pattern, on that pattern. The direct beam must be the one
+bright spot near the middle. If another spot is about as bright, or the beam is smeared, pyEMAPS stops
+and says so. Then give the center. Give it too if the beam is behind a beam stop.
+
+One center has to fit the whole scan. If the direct beam moves by more than about 1.5 pixels, pyEMAPS
+stops as well. Center the patterns first (see :doc:`centering`). The new scan keeps the camera
+constant:
+
+.. code-block:: python
+
+   scan, centers = scan.centerPatterns((99.9, 99.9), radius=16)
+   omap = scan.mapOrientation(db_file, sigma=3.0, rmin=10, peak_threshold=0.6, min_snr=3.0)
+
+*fitRings*, *fluctuationImage*, *findBeamCenters* and *centerPatterns* take the center before another
+value they need, so pass ``None`` there to have it measured: ``scan.fitRings(None, [62, 112])``.
+*findBeamCenters*, *centerPatterns* and *symmetryCenters* measure it for a moving beam too.
+
+Values you give are used as they are, without these checks.
+
+.. note::
+
+   In pyEMAPS 2.19.0 and earlier, *indexImage*, *mapOrientation* and *mapPhases* used 23.75 for *cc* and
+   (256, 256) for *img_center* when they weren't given, and *generateBDF* put the detector at (0, 0), the
+   pattern's corner. To repeat such a result, give those values.
 
 .. _diffraction-or-not:
 

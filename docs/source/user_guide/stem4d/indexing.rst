@@ -65,6 +65,10 @@ pattern that best matches the image. For all the parameters, see
 :py:obj:`StackImage.indexImage <pyemaps.stackimg.StackImage.indexImage>`. The *al_ediom.py*
 sample runs this whole example.
 
+Without *cc*, *indexImage* takes the camera constant from the file's calibration, and without
+*img_center* it measures the direct beam's position; it prints both. *al.img* needs them given: it has
+no calibration, and two of its spots are equally bright. See :ref:`scan-calibration`.
+
 *sigma* sets the width of a peak. pyEMAPS draws peaks as Gaussians whose full width at half
 maximum is *sigma*, both for the starting kernel of the peak search and for the database
 patterns, but the value that works is about half the width you measure across your peaks at

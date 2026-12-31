@@ -67,7 +67,10 @@ What it checks:
   spacing scores at several settings, from one peak search per pattern and no indexing; it has no
   orientations and says so when asked for them; decide, save and load work on it, and stopping it
   keeps the patterns done.
-- calibration: without cc and img_center, mapPhases and mapOrientation use the file's camera
+- measured center: every other function that takes a pattern center gives the same result, bit for
+  bit, without one as with the measured one given, prints it, and stops on patterns without a
+  direct beam and, where one center must fit the whole scan, on a beam that moves.
+- calibration: without cc and img_center, mapPhases, mapOrientation and indexImage use the file's camera
   constant and the center measured on the scan, print both, and give the same map, bit for bit, as
   with those values given, without loading the whole scan; they stop, saying why, on a scan without a calibration, one whose beam
   moves (until centerPatterns has centered it), and al.img, with two spots as bright.
@@ -2162,7 +2165,6 @@ def case_rings(tmp, out_file=None):
         ('threshold inf', lambda: fit_rings(img, c0, [22], threshold=np.inf)),
         ('image 1-D', lambda: fit_rings(img[0], c0, [22])),
         ('image NaN', lambda: fit_rings(np.where(xx == 3, np.nan, img), c0, [22])),
-        ('profile without center', lambda: radial_profile(img)),
         ('profile fit not a RingFit', lambda: radial_profile(img, fit=(1, 2))),
         ('profile rmax negative', lambda: radial_profile(img, c0, rmax=-1)),
         ('profile mask wrong size', lambda: radial_profile(img, c0, mask=np.ones((5, 5)))),
@@ -2360,7 +2362,6 @@ def case_symmetry(tmp, out_file=None):
         ('image 1-D', lambda: pattern_symmetry(img[0], c0)),
         ('image NaN', lambda: pattern_symmetry(np.where(xx == 3, np.nan, img), c0)),
         ('search 0', lambda: symmetry_center(img, c0, search=0)),
-        ('maps without center', lambda: si.symmetryMaps()),
         ('maps centers wrong shape', lambda: si.symmetryMaps(centers=np.ones((4, 2)))),
         ('maps pattern out of range', lambda: si.symmetryMaps(c0, pattern=sr * sc)),
         ('centers search negative', lambda: si.symmetryCenters(c0, search=-1)),
@@ -4108,6 +4109,40 @@ def case_calibration(dbfn, tmp):
                 bad.append(f'{name}, {what}: accepted')
         printed(run, moving, img_center=given['img_center'])        # given, it isn't checked
 
+    # indexImage: pattern 2's own center, also where the beam moves
+    headless_plots()
+
+    def index(si, **kw):
+        out, error = StringIO(), ''
+        with redirect_stdout(out):
+            try:
+                ret = si.indexImage(dbfn, **settings, **kw)
+                error = f'code {ret}' if ret else ''
+            except Exception as e:
+                error = f'{type(e).__name__}: {e}'
+        lines = out.getvalue().splitlines()
+        said = [l for l in lines if l.startswith('indexImage: ')]
+        return [l for l in lines if l not in said], said, error
+    for what, si, x in (('a still scan', known, 0), ('a moving beam', moving, -4)):
+        own = index(si, ssel=2)
+        beam = si._measure_center('x', stack=2)[0]
+        same = index(si, ssel=2, cc=given['cc'], img_center=beam)
+        if own[2] or same[2] or same[1] or own[0] != same[0] or len(own[1]) != 2 \
+                or not own[1][1].endswith('measured on the direct beam in pattern 2') \
+                or not any('Miller' in l for l in own[0]):
+            bad.append(f'indexImage, {what}: printed {own[1]}, {own[2]}, {same[2]}, '
+                       f'{len(own[0])} and {len(same[0])} lines')
+        if not np.hypot(beam[0] - given['img_center'][0] - x, beam[1] - given['img_center'][1]) < 0.1:
+            bad.append(f'indexImage, {what}: center {beam}')
+    for what, si, kw, words in (
+            ('no calibration', unknown, {}, ('indexImage needs the camera constant, cc',)),
+            ('two bright spots', StackImage(str(ALIMG)), dict(cc=given['cc']),
+             ("can't find the direct beam in the pattern", 'img_center=(column, row)')),
+            ('no such pattern', known, dict(ssel=7), ('no pattern 7',))):
+        error = index(si, **kw)[2]
+        if 'XDPImageError' not in error or any(w not in error for w in words):
+            bad.append(f'indexImage, {what}: {error or "accepted"}')
+
     # the same scan read from its file, and from a few of its patterns
     path = os.path.join(tmp, 'calibration.im3')
     write_im3(path, patterns)
@@ -4479,10 +4514,134 @@ def check_cepstralimage():
     return results
 
 
+def case_nocenter():
+    '''The functions that take a pattern center, without one: measured on the direct beam.'''
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import numpy as np
+    from pyemaps import (StackImage, fit_rings, pattern_symmetry, polar_transform, radial_profile,
+                         symmetry_center)
+
+    rows, cols, true = 128, 140, (66.3, 61.8)
+    yy, xx = np.indices((rows, cols)).astype(float)
+    r = np.hypot(xx - true[0], yy - true[1])
+    ring = 15 * np.exp(-(r - 40) ** 2 / 8)
+    rng = np.random.default_rng(3)
+    noise = rng.normal(0, 1, (12, rows, cols))
+    still = (10 + ring * (1 + rng.random((12, 1, 1))) + 200 * np.exp(-r ** 2 / 18) + noise)
+    still = still.astype(np.float32)
+    moving = np.array([np.roll(p, i - 6, axis=1) for i, p in enumerate(still)])
+    blocked = (10 + ring + noise).astype(np.float32)
+
+    def flat(x):
+        # what a function returned, as one list of arrays
+        if isinstance(x, StackImage):
+            return [np.array(x._stack)]
+        if hasattr(x, 'terms'):
+            return [np.array(x.center), np.array(x.radii), np.array(x.terms)]
+        if isinstance(x, (tuple, list)) and any(np.ndim(v) or isinstance(v, StackImage) for v in x):
+            return [a for v in x for a in flat(v)]
+        return [np.array(x, dtype=float)]
+
+    rings = [(40, 8)]
+    scans = {
+        'generateBDF': lambda s, c: s.generateBDF(center=c, rads=(30.0, 50.0)),
+        'polarTransform': lambda s, c: s.polarTransform(c),
+        'fluctuationSpectra': lambda s, c: s.fluctuationSpectra(c, rmin=10),
+        'fluctuationSpectrum': lambda s, c: s.fluctuationSpectrum(c, rmin=10),
+        'fluctuationImage': lambda s, c: s.fluctuationImage(c, 36, 44),
+        'fitRings': lambda s, c: s.fitRings(c, rings),
+        'radialProfiles': lambda s, c: s.radialProfiles(c),
+        'symmetryMaps': lambda s, c: s.symmetryMaps(c),
+        'symmetryCenters': lambda s, c: s.symmetryCenters(c),
+        'findBeamCenters': lambda s, c: s.findBeamCenters(c, 16),
+        'centerPatterns': lambda s, c: s.centerPatterns(c, 16)}
+    for_moving = ('symmetryCenters', 'findBeamCenters', 'centerPatterns')
+    images = {
+        'polar_transform': lambda a, c: polar_transform(a, c),
+        'fit_rings': lambda a, c: fit_rings(a, c, rings),
+        'radial_profile': lambda a, c: radial_profile(a, c),
+        'pattern_symmetry': lambda a, c: pattern_symmetry(a, c),
+        'symmetry_center': lambda a, c: symmetry_center(a, c)}
+
+    def call(name, fn, data, c):
+        # its results, the center it printed and the error it gave
+        out, got, error = StringIO(), None, ''
+        with redirect_stdout(out):
+            try:
+                got = fn(data, c)
+            except Exception as e:
+                error = f'{type(e).__name__}: {e}'
+        lines = out.getvalue().splitlines()
+        if name == 'generateBDF' and got[0] != 0:       # it prints its errors
+            got, error = None, f'code {got[0]}: {lines[-1]}'
+        return got, [l for l in lines if l.startswith(f'{name}: pattern center (')], error
+
+    bad = []
+    for data, fns, where in ((StackImage.from_array(still, scan_shape=(3, 4)), scans,
+                              "the scan's average pattern"), (still[0], images, 'the pattern')):
+        for name, fn in fns.items():
+            got, lines, error = call(name, fn, data, None)
+            if error or len(lines) != 1 or not lines[0].endswith(f'direct beam in {where}'):
+                bad.append(f'{name} printed {lines}, {error}')
+                continue
+            col, row = (float(v) for v in lines[0].split('(')[1].split(')')[0].split(','))
+            if np.hypot(col - true[0], row - true[1]) > 0.1:
+                bad.append(f'{name} found ({col}, {row}), not {true}')
+            c = data._measure_center('x')[0] if fns is scans else None
+            if c is None:
+                from pyemaps.stackimg import _find_beam
+                c = _find_beam(data)[:2]
+            want, lines, error = call(name, fn, data, c)
+            if error or lines or len(flat(got)) != len(flat(want)) \
+                    or not all(np.array_equal(x, y, equal_nan=True)
+                               for x, y in zip(flat(got), flat(want))):
+                bad.append(f'{name}: not the result with {c} given; printed {lines}, {error}')
+            off, _, error = call(name, fn, data, (c[0] + 3, c[1]))
+            if name not in ('fitRings', 'fit_rings', 'symmetry_center', 'symmetryCenters',
+                            'findBeamCenters') and all(np.array_equal(x, y, equal_nan=True) for x, y
+                                                       in zip(flat(got), flat(off))):
+                bad.append(f'{name}: the center changes nothing, so the test shows nothing')
+            _, _, error = call(name, fn, blocked[0] if fns is images else
+                               StackImage.from_array(blocked, scan_shape=(3, 4)), None)
+            if f"{name} can't find the direct beam in {where}" not in error \
+                    or 'center=(column, row)' not in error:
+                bad.append(f'{name} without a beam: {error}')
+    for name, fn in scans.items():
+        got, lines, error = call(name, fn, StackImage.from_array(moving, scan_shape=(3, 4)), None)
+        if name in for_moving:
+            if error or len(lines) != 1:
+                bad.append(f'{name}, moving beam: printed {lines}, {error}')
+        elif 'moves across the scan' not in error or 'or give center=(column, row)' not in error:
+            bad.append(f'{name}, moving beam: {error or "accepted"}')
+
+    # a fit or the patterns' own centers take its place, and a detector needs its radii
+    scan = StackImage.from_array(still, scan_shape=(3, 4))
+    with redirect_stdout(StringIO()):
+        fit, beams = scan.fitRings(true, rings), scan.findBeamCenters(true, 16)
+    for name, fn in (('radialProfiles', lambda s, c: s.radialProfiles(fit=fit)),
+                     ('symmetryMaps', lambda s, c: s.symmetryMaps(centers=beams)),
+                     ('symmetryCenters', lambda s, c: s.symmetryCenters(centers=beams))):
+        got, lines, error = call(name, fn, scan, None)
+        if error or lines:
+            bad.append(f'{name} with its own centers printed {lines}, {error}')
+    got, lines, error = call('generateBDF', lambda s, c: s.generateBDF(), scan, None)
+    if 'code -3' not in error or 'rads=(inner, outer)' not in error or lines:
+        bad.append(f'generateBDF without rads: {error}, printed {lines}')
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS {len(scans) + len(images)} functions measure the center when none is given, '
+          'with the same results bit for bit as with it given, and refuse patterns without a beam')
+
+
 def check_centering():
     import tempfile
     import numpy as np
     results = []
+    code, out, err = run_child('nocenter')
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('measured center', ok, line[7:] if line else child_failure(code, err)))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         code, out, err = run_child('centering', tmp)
     line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
@@ -4863,6 +5022,8 @@ if __name__ == '__main__':
             case_cepstralgpu(*rest)
         elif kind == 'cepstralimagelicense':
             case_cepstralimagelicense(*rest)
+        elif kind == 'nocenter':
+            case_nocenter()
         elif kind == 'centering':
             case_centering(*rest)
         elif kind == 'centeringlicense':

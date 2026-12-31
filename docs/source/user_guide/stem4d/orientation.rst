@@ -129,15 +129,12 @@ fewer than 7 peaks indexed whose orientation explains less than 70% of the inten
 overlap, that drops right orientations too: part of the pattern's intensity belongs to another
 grain, so no single orientation explains all of it.
 
-.. _scan-calibration:
+The camera constant and the pattern center
+------------------------------------------
 
-Camera constant and pattern center
-----------------------------------
-
-*mapOrientation* and *mapPhases* need two values that belong to your microscope session, so no
-default would suit every scan: the camera constant *cc*, which turns distances in the pattern into
-lattice spacings, and *img_center*, where the direct beam hits the detector. Without them, both come
-from the scan, and are printed:
+*mapOrientation* needs the camera constant *cc* and the pattern center *img_center*. Without them, it
+takes the camera constant from the file's calibration and measures the center on the scan's average
+pattern, and prints both:
 
 .. code-block:: python
 
@@ -148,35 +145,9 @@ from the scan, and are printed:
    mapOrientation: camera constant 29.00 pixels per 1/Å, from the file's calibration; check it on a known crystal, or give cc
    mapOrientation: pattern center (99.92, 99.92), measured on the direct beam in the scan's average pattern
 
-**The camera constant** is the one the file's calibration gives,
-:py:attr:`scan.camera_constant <pyemaps.stackimg.StackImage.camera_constant>`, if *from_file* read
-one. Without a calibration, as in TIFF files and numpy arrays, the map stops and asks for *cc*. The
-calibration in a file can also be several percent off. So measure the camera constant on a pattern of
-a known crystal, recorded at the same camera length: it's a spot's distance from the center, in
-pixels, times its lattice spacing, in Å. For example, a 111 spot of aluminium (2.338 Å) 12.4 pixels
-from the center gives 29.0 pixels per 1/Å.
-
-**The pattern center** is measured on the scan's average pattern (in a large scan, the average of up to
-1000 patterns drawn from all over it), where the direct beam must be the one bright spot near the
-middle. If another spot is about as bright, or the beam is smeared, the map
-stops and says so. Then give *img_center*, as ``(column, row)``. Give it too if the beam is behind a
-beam stop.
-
-One center has to fit the whole scan. If the direct beam moves by more than about 1.5 pixels, the map
-stops as well. Center the patterns first; the new scan keeps the camera constant:
-
-.. code-block:: python
-
-   scan, centers = scan.centerPatterns((99.9, 99.9), radius=16)
-   omap = scan.mapOrientation(db_file, sigma=3.0, rmin=10, peak_threshold=0.6, min_snr=3.0)
-
-Values you give are used as they are, without these checks. Either way, *omap.params* has the ones
-that were used. *indexImage* doesn't look for them: give it both.
-
-.. note::
-
-   In pyEMAPS 2.19.0 and earlier, *cc* was 23.75 and *img_center* (256, 256) when they weren't
-   given. To repeat such a map, give those values.
+If it can't find one of them, it stops and says why. :ref:`scan-calibration` tells how to measure the
+camera constant, and what to do when the beam moves across the scan. *omap.params* has the values that
+were used.
 
 Grouping similar patterns first
 -------------------------------

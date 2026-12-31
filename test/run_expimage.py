@@ -710,6 +710,12 @@ def c_from_calibration():
         metadata = {'high_voltage_kV': 200.0}
         got = StackImage.from_file(fn).camera_constant
         assert got is not None and np.isclose(got, 50.16, atol=0.01), f'mrad at 200 kV: {got}'
+        # another file or another array in its place isn't calibrated by the first one
+        one, scan = StackImage.from_file(DATA / 'al.tif'), StackImage.from_file(fn)
+        assert one.camera_constant and scan.camera_constant
+        one.data = np.zeros((100, 100), np.float32)
+        scan.fname = str(DATA / 'other.im3')
+        assert one.camera_constant is None and scan.camera_constant is None, 'a new source'
     finally:
         expimage.read_image = read
     assert StackImage.from_array(np.zeros((2, 100, 100))).camera_constant is None, 'an array'
@@ -739,6 +745,10 @@ def c_find_beam():
     raises(ValueError, lambda: _find_beam(5 + spot(20, 64, 100)), 'far from the middle')
     raises(ValueError, lambda: _find_beam(5 + spot(57, 64, 100) + spot(64, 64, 70)), 'smeared')
     raises(ValueError, lambda: _find_beam(np.full((130, 120), 7.0)), 'flat')
+    # a ring without its beam, whole and cut by a beam stop
+    ring = 5 + 100 * np.exp(-(np.hypot(xx - 57.3, yy - 64.8) - 25) ** 2 / 18)
+    raises(ValueError, lambda: _find_beam(ring), 'is a ring')
+    raises(ValueError, lambda: _find_beam(np.where((np.abs(yy - 64) < 6) & (xx > 57), 5, ring)), 'is a ring')
     return f'off by at most {worst:.3f} pixels'
 
 
