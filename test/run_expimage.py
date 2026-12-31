@@ -763,7 +763,7 @@ def c_spot_width():
     r = np.hypot(xx - center[0], yy - center[1])
     beam = 3000 / (1 + (r / 3) ** 2) ** 1.5             # its shoulder reaches the inner spots
 
-    def patterns(half, count, shape='spot', spacing=26, n=12):
+    def patterns(half, count, shape='spot', spacing=26, n=12, beam=beam):
         # *n* square lattices of spots, each turned at random, *count* counts high at most
         out = []
         for turn in rng.uniform(0, np.pi, n):
@@ -780,16 +780,25 @@ def c_spot_width():
         return np.array(out, dtype=np.float32)
     said = []
     for half, count, shape, low, high in (
-            (1.0, 300, 'spot', 0.85, 1.2), (2.0, 300, 'spot', 0.9, 1.1), (4.0, 300, 'spot', 0.9, 1.1),
+            (1.0, 300, 'spot', 0.95, 1.1), (2.0, 300, 'spot', 0.95, 1.1), (4.0, 300, 'spot', 0.9, 1.1),
             (4.0, 6, 'spot', 0.85, 1.1), (2.5, 5, 'spot', 0.8, 1.1), (1.2, 10, 'spot', 0.85, 1.15),
             (6.0, 300, 'spot', 0.85, 1.1), (5.0, 300, 'disk', 0.7, 1.0)):
         got, n = spot_width(patterns(half, count, shape), center, 10)
         assert low * half < got < high * half and 20 <= n <= 12 * 16, \
             f'{shape}s of half width {half}, {count} counts: {got:.2f}, from {n}'
         said.append(f'{got:.2f} for {half:g}')
-    # at 3 counts, the few spots that stand out look narrower than they are
+    # one pattern of wide spots, each found once: that needs a larger box than the first
+    y, x = np.indices((300, 280)).astype(float)
+    wide = sum(300 * 0.5 ** (((x - 140 - 75 * np.cos(t)) ** 2 + (y - 150 - 75 * np.sin(t)) ** 2) / 100)
+               for t in np.arange(6) * np.pi / 3)
+    got, n = spot_width(rng.poisson(wide + 5)[None].astype(np.float32), (140, 150), 15)
+    assert 9.5 < got < 10.5 and n == 6, f'spots of half width 10: {got:.2f}, from {n}'
+    # faint ones on almost no background, where a smaller box finds single counts
+    got, n = spot_width(patterns(4.0, 2, spacing=30, beam=beam / 1000), center, 15)
+    assert 3.2 < got < 4.4, f'spots of half width 4, 2 counts: {got:.2f}, from {n}'
+    # at 2 counts on the beam's tail, the few spots that stand out look narrower than they are
     faint = patterns(2.5, 2)
-    raises(TooFewSpots, lambda: spot_width(faint, center, 10), 'stand out from the noise')
+    raises(TooFewSpots, lambda: spot_width(faint, center, 10), 'out from the noise')
     # a few bright spots among many small, faint clumps, as detectors make them
     scan = []
     for _ in range(40):

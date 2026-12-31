@@ -66,14 +66,14 @@ def spot_width(patterns, center, rmin):
 
     # the box has to suit the spots: a small one finds the noise's peaks on faint, wide spots,
     # and a large one misses small spots
-    m = box(_first_width(flat, dist > rmin))
+    m = 5
     half, n = measure(m)
-    while half is None:
-        if m == 3:
-            raise TooFewSpots(f'only {n} stand{"s" if n == 1 else ""} out from the noise' if n
-                              else 'none stands out from the noise')
-        m = m // 4 * 2 + 1                      # about half the box
+    if half is None:
+        m = 3
         half, n = measure(m)
+    if half is None:
+        raise TooFewSpots(f'only {n} stand{"s" if n == 1 else ""} out from the noise' if n else
+                          'none stands out from the noise')
     tried = {m}
     while box(half) not in tried:
         m = box(half)
@@ -157,40 +157,13 @@ def _fit_width(r, y, weight):
     return float(best[1])
 
 
-def _first_width(flat, outside):
-    # about the spots' half width, by how far a pattern can be shifted and still be like itself.
-    # Random noise is like itself only unshifted, so however much there is, it doesn't count
-    rows, cols = outside.shape
-    reach = min(rows, cols) // 4
-    dy, dx = np.meshgrid(np.fft.fftfreq(rows, 1 / rows), np.fft.fftfreq(cols, 1 / cols),
-                         indexing='ij')
-    k = np.floor(np.hypot(dy, dx) + 0.5).astype(int)
-    near = k <= reach
-    counts = np.bincount(k[near])
-    total = np.zeros(reach + 1)
-    for d in flat:
-        a = np.where(outside, np.maximum(d, 0), 0)
-        b = a * a
-        scale = np.sqrt(np.sum(b[:, 1:] * b[:, :-1]) + np.sum(b[1:] * b[:-1]))
-        if scale > 0:
-            like = np.fft.irfft2(np.abs(np.fft.rfft2(a)) ** 2, a.shape) / scale
-            total += np.bincount(k[near], like[near]) / counts
-    if not total[1] > 0:
-        return 0.0
-    r = np.arange(1, reach + 1)
-    return _fit_width(r, total[1:], r) / math.sqrt(2)
-
-
 def _spots(flat, noise, outside, m, most):
     # the brightest spots, by their means over m x m pixels: [(row, column, mean)]
     means = _box_means(flat, m)
     least = _SNR * np.maximum(noise / m, _overall_noise(means))
     # simulated patterns without noise still have rounding errors
     least = np.maximum(least, 1e-6 * np.abs(means).max())
-    p = np.pad(means, 1, mode='edge')           # local maxima only, not the flank of a bright spot
-    top = np.max([p[i:i + flat.shape[0], j:j + flat.shape[1]] for i in range(3) for j in range(3)],
-                 axis=0)
-    left = np.where(outside & (means > least) & (means == top), means, 0.0)
+    left = np.where(outside & (means > least), means, 0.0)
     left[:m] = left[-m:] = left[:, :m] = left[:, -m:] = 0.0
     spots = []
     while len(spots) < most:

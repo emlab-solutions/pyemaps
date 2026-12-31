@@ -145,7 +145,7 @@ on the scan's average pattern and the width on its diffraction spots, and prints
 
    mapOrientation: camera constant 29.00 pixels per 1/Å, from the file's calibration; check it on a known crystal, or give cc
    mapOrientation: pattern center (99.92, 99.92), measured on the direct beam in the scan's average pattern
-   mapOrientation: sigma 4.0 pixels, for the diffraction spots, 7.0 pixels wide at half their height, measured on 753 spots in 104 of the 144 patterns
+   mapOrientation: sigma 4.0 pixels, for the diffraction spots, 7.0 pixels wide at half their height, measured on 776 spots in 104 of the 144 patterns
 
 If it can't find one of them, it stops and says why. :ref:`scan-calibration` tells how to measure the
 camera constant, and what to do when the beam moves across the scan. *omap.params* has the values that
