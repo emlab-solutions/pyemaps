@@ -4109,6 +4109,35 @@ def case_calibration(dbfn, tmp):
                 bad.append(f'{name}, {what}: accepted')
         printed(run, moving, img_center=given['img_center'])        # given, it isn't checked
 
+    # a still beam that saturates the detector, with a diffraction spot next to it, as bright, in
+    # one pattern of five: one center fits all; and the same with the beam moved in those
+    rng = np.random.default_rng(0)
+    yy, xx = np.indices((120, 126)).astype(float)
+
+    def spot(x, y, height, width):
+        return height * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * width ** 2))
+    crowded = []
+    for k in range(40):
+        p = spot(62.3, 58.6, 3000, 3.2)
+        turn = rng.uniform(0, np.pi)
+        for j in range(6):
+            a, height = turn + j * np.pi / 3, rng.uniform(20, 300)
+            if k % 5 == 0 and j == 0:
+                height = 1500
+            p += spot(62.3 + 12 * np.cos(a), 58.6 + 12 * np.sin(a), height, 2.5)
+        crowded.append(rng.poisson(np.minimum(p, 600) + 5))
+    crowded = np.array(crowded, np.float32)
+    beam = StackImage.from_array(crowded)._measure_center('x')[0]
+    if not np.hypot(beam[0] - 62.3, beam[1] - 58.6) < 0.1:
+        bad.append(f'a bright spot next to the beam: center {beam}')
+    crowded[::5] = np.roll(crowded[::5], 4, axis=2)
+    try:
+        beam = StackImage.from_array(crowded)._measure_center('x')[0]
+        bad.append(f'a beam moved in one pattern of five: accepted, {beam}')
+    except Exception as e:
+        if 'moves across the scan' not in str(e):
+            bad.append(f'a beam moved in one pattern of five: {e}')
+
     # indexImage: pattern 2's own center, also where the beam moves
     headless_plots()
 

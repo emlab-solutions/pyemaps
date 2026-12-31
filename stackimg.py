@@ -2416,9 +2416,11 @@ class StackImage():
         except ValueError as e:
             raise XDPImageError(f"{what} can't find the direct beam in {where}: {e}. Give the "
                                 f'pattern center, {name}=(column, row), in pixels') from e
-        circle = min(2 * radius + 3, col, row, shape[1] - 1 - col, shape[0] - 1 - row)
+        edge = min(col, row, shape[1] - 1 - col, shape[0] - 1 - row)
         if count > 1 and not moving:
-            beams = scan.findBeamCenters((col, row), circle, rmax=1.5 * radius + 1)
+            # just around the beam: a wider circle can take in a diffraction spot, which outshines
+            # the beam in some patterns, or is as bright where the detector saturates
+            beams = scan.findBeamCenters((col, row), min(radius + 1, edge), rmax=radius + 1)
             off = np.hypot(beams[:, 0] - col, beams[:, 1] - row)
             off = off[np.isfinite(off)]
             if off.size and np.percentile(off, 90) > _BEAM_DRIFT:
@@ -2426,7 +2428,8 @@ class StackImage():
                     f'{what} needs one pattern center, but the direct beam moves across the scan: '
                     f'in one pattern of ten it is {np.percentile(off, 90):.1f} pixels or more from '
                     f'its mean position. Center the patterns first, scan, _ = scan.centerPatterns('
-                    f'({col:.1f}, {row:.1f}), radius={circle:.0f}), or give {name}=(column, row)')
+                    f'({col:.1f}, {row:.1f}), radius={min(2 * radius + 3, edge):.0f}), or give '
+                    f'{name}=(column, row)')
         return (col, row), where
 
     def _load_scan(self, scan_shape):
