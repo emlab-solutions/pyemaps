@@ -67,6 +67,10 @@ What it checks:
   spacing scores at several settings, from one peak search per pattern and no indexing; it has no
   orientations and says so when asked for them; decide, save and load work on it, and stopping it
   keeps the patterns done.
+- calibration: without cc and img_center, mapPhases and mapOrientation use the file's camera
+  constant and the center measured on the scan, print both, and give the same map, bit for bit, as
+  with those values given, without loading the whole scan; they stop, saying why, on a scan without a calibration, one whose beam
+  moves (until centerPatterns has centered it), and al.img, with two spots as bright.
 - rmax and database reach: al.img indexes the same with rmax=None and with the automatic
   radius given explicitly (on an emaps without rmax, setting it says a newer emaps is needed);
   rmax must exceed rmin; no reach warning for al.img with its database, a warning when the
@@ -4006,6 +4010,149 @@ def case_phaseonly(dbfn, tmp):
           'bit for bit as the full run, from one peak search per pattern')
 
 
+def case_calibration(dbfn, tmp):
+    '''
+    mapPhases and mapOrientation without cc or img_center: the file's camera constant and the
+    center measured on the scan, printed, or an error that says what to give. The center must not
+    need the whole scan in memory: mapping reads it pattern by pattern.
+    '''
+    import warnings
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import numpy as np
+    from pyemaps import StackImage, stackimg, write_im3
+    from pyemaps.stackimg import EL_MORE, stem4d
+
+    if not hasattr(stem4d, 'phaseMapBegin'):
+        print('RESULT SKIP this emaps has no phase mapping')
+        return
+    warnings.simplefilter('ignore')
+    scan, cudb = al_cu_scan()
+    if scan is None:
+        return
+    # 10 rows off the top, so that the center's column and row differ
+    patterns = np.array(scan._stack, np.float32).reshape(8, 200, 200)[:6, 10:]
+    settings = {k: v for k, v in INDEX_PARAMS.items() if k not in ('cc', 'img_center')}
+    col, row = INDEX_PARAMS['img_center']
+    given = dict(cc=INDEX_PARAMS['cc'], img_center=(col, row - 10))
+
+    def phases(si, **kw):
+        return si.mapPhases({'Al': dbfn, 'Cu': cudb}, progress=False, **settings, **kw)
+
+    def orientations(si, **kw):
+        return si.mapOrientation(dbfn, progress=False, **settings, **kw)
+
+    def printed(fn, *args, **kw):
+        out = StringIO()
+        with redirect_stdout(out):
+            m = fn(*args, **kw)
+        return m, [l for l in out.getvalue().splitlines() if l.startswith('map')]
+
+    def arrays(m):
+        if hasattr(m, 'maps'):
+            return [m.phase, m.ambiguous, m.confidence, m.best, m.spacing, m.explained] \
+                + [a for one in m.maps for a in arrays(one)]
+        return [m.status, m.dp, m.rotation, m.correlation, m.map_peak, m.rindex, m.npeaks,
+                m.nindexed, m.orientation, m.explained]
+
+    def differ(a, b):
+        a, b = arrays(a), arrays(b)
+        return len(a) != len(b) or any(not np.array_equal(x, y, equal_nan=x.dtype.kind == 'f')
+                                       for x, y in zip(a, b))
+
+    bad = []
+    unknown = StackImage.from_array(patterns, scan_shape=(2, 3))
+    known = StackImage.from_array(patterns, scan_shape=(2, 3))
+    known._camera_constant = given['cc']                 # as from_file sets it
+    moving = StackImage.from_array(np.array([np.roll(p, 3 * i - 7, axis=1)
+                                             for i, p in enumerate(patterns)]), scan_shape=(2, 3))
+    moving._camera_constant = given['cc']
+    for name, run in (('mapPhases', phases), ('mapOrientation', orientations)):
+        want, lines = printed(run, known, **given)
+        if lines:
+            bad.append(f'{name} with both given printed {lines}')
+        # neither given, then one of them
+        got, lines = printed(run, known)
+        center = got.params['img_center']
+        off = np.hypot(*np.subtract(center, given['img_center']))
+        if got.params['cc'] != given['cc'] or not off < 0.1:
+            bad.append(f"{name} used cc {got.params['cc']} and the center {center}")
+        if len(lines) != 2 or f'{name}: camera constant 29.00 pixels per 1/' not in lines[0] \
+                or f'{name}: pattern center ({center[0]:.2f}, {center[1]:.2f})' not in lines[1]:
+            bad.append(f'{name} printed {lines}')
+        if differ(got, run(known, cc=given['cc'], img_center=center)):
+            bad.append(f'{name}: not the map with the same values given')
+        if not differ(got, run(known, cc=0.9 * given['cc'], img_center=center)):
+            bad.append(f'{name}: cc changes nothing, so the test shows nothing')
+        for kw, line in ((dict(cc=given['cc']), 'pattern center'),
+                         (dict(img_center=given['img_center']), 'camera constant')):
+            m, lines = printed(run, known, **kw)
+            if len(lines) != 1 or line not in lines[0]:
+                bad.append(f'{name} with {list(kw)} printed {lines}')
+            if differ(m, want if 'img_center' in kw else got):
+                bad.append(f'{name} with {list(kw)} gives another map')
+        # what it can't find
+        for what, si, kw, words in (
+                ('no calibration', unknown, {}, ('camera constant, cc', 'known crystal')),
+                ('a moving beam', moving, {}, ('moves across the scan', 'scan.centerPatterns(')),
+                ('two bright spots', StackImage(str(ALIMG)), dict(cc=given['cc']),
+                 ('bright spots at both', 'img_center=(column, row)'))):
+            try:
+                printed(run, si, **kw)
+            except Exception as e:
+                if type(e).__name__ != 'XDPImageError' or name not in str(e) \
+                        or any(w not in str(e) for w in words):
+                    bad.append(f'{name}, {what}: {type(e).__name__}: {e}')
+            else:
+                bad.append(f'{name}, {what}: accepted')
+        printed(run, moving, img_center=given['img_center'])        # given, it isn't checked
+
+    # the same scan read from its file, and from a few of its patterns
+    path = os.path.join(tmp, 'calibration.im3')
+    write_im3(path, patterns)
+    limits = stackimg._CENTER_PATTERNS, stackimg._CENTER_BYTES
+    for what, si in (('memory', StackImage.from_array(patterns)), ('a file', StackImage(path))):
+        modes, load = [], si.loadImage
+
+        def counted(rmode, stack=1, load=load, modes=modes):
+            modes.append(rmode)
+            return load(rmode=rmode, stack=stack)
+        si.loadImage = counted
+        for limit, count in ((limits, 6), ((4, limits[1]), 4), ((1000, 4 * 190 * 200 * 3), 3)):
+            stackimg._CENTER_PATTERNS, stackimg._CENTER_BYTES = limit
+            try:
+                (_, got), lines = printed(si._calibration, 'map', given['cc'], None)
+            finally:
+                stackimg._CENTER_PATTERNS, stackimg._CENTER_BYTES = limits
+            said = "the scan's average" if count == 6 else f'the average of {count} of the 6'
+            if not np.hypot(*np.subtract(got, given['img_center'])) < 0.1 or said not in lines[0] \
+                    or (count == 6 and got != center):
+                bad.append(f'from {what}, {count} patterns: {got}, printed {lines}')
+        if EL_MORE in modes or not modes:
+            bad.append(f'from {what}: the whole scan was loaded for its center')
+        del si.loadImage
+
+    # centered as the message says, it works, and the phases are those of the still scan
+    centered, _ = moving.centerPatterns((99.9, 89.9), radius=16)
+    m, _ = printed(phases, centered)
+    want, _ = printed(phases, known)
+    if not np.array_equal(m.phase, want.phase) or not (want.phase >= 0).any():
+        bad.append(f'centered: phases {m.phase.tolist()}, not {want.phase.tolist()}')
+    for what, si, cc in (('centerPatterns', centered, given['cc']),
+                         ('averageNeighbors', known.averageNeighbors(), given['cc']),
+                         ('from_array', unknown, None)):
+        if si.camera_constant != cc:
+            bad.append(f'{what}: camera constant {si.camera_constant}, not {cc}')
+    try:
+        os.remove(cudb)
+    except OSError:
+        pass
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS the center within {off:.3f} pixels, the same maps bit for bit as with both '
+          'given, and an error without a calibration, with a moving beam and with two bright spots')
+
+
 def case_phasedecide(dbfn, tmp):
     '''
     Deciding a finished phase map again (PhaseMap.decide): with each group of settings it must be,
@@ -4125,7 +4272,7 @@ def case_phaselicense():
     said = 'nothing'
     try:
         StackImage.from_array(np.ones((4, 200, 200), np.float32)).mapPhases(
-            {'a': 'a.bin', 'b': 'b.bin'}, img_center=(100, 100), orientations=False)
+            {'a': 'a.bin', 'b': 'b.bin'}, cc=29.0, img_center=(100, 100), orientations=False)
     except Exception as e:
         said = f'{type(e).__name__}: {e}'
     ok = code == stem4d.LICENSE_NONEXISTENT and 'XDPImageError' in said and 'license' in said.lower()
@@ -4160,6 +4307,11 @@ def check_phasemap(dbfn):
     line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
     ok = code == 0 and line is not None and line.startswith('RESULT PASS')
     results.append(('phase map: only the phases', ok, line[7:] if line else child_failure(code, err)))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('calibration', dbfn, tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('phase map: calibration', ok, line[7:] if line else child_failure(code, err)))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         code, out, err = run_child('phasedecide', dbfn, tmp)
         line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
@@ -4671,6 +4823,8 @@ if __name__ == '__main__':
             case_phasechance(*rest)
         elif kind == 'phaseonly':
             case_phaseonly(*rest)
+        elif kind == 'calibration':
+            case_calibration(*rest)
         elif kind == 'phasedecide':
             case_phasedecide(*rest)
         elif kind == 'phasedecidelicense':

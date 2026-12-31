@@ -46,7 +46,8 @@ pyEMAPS doesn't shrink larger data for you; it says what to ask for:
 
 - *binning* averages square blocks of pixels: ``binning=2`` turns 1024 x 1024 patterns into
   512 x 512. Divide the camera constant *cc* and the pattern center *img_center* you give
-  *indexImage* by the same factor.
+  *indexImage*, *mapOrientation* or *mapPhases* by the same factor. The camera constant that the
+  maps take from the file (see :ref:`scan-calibration`) allows for the binning already.
 - *scan_roi* reads part of a scan, and only that part of the file: ``scan_roi=(row, column,
   rows, columns)`` for a 2-D scan, ``(first, count)`` for a series of patterns.
 

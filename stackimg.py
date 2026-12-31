@@ -92,6 +92,13 @@ _CEPSTRA_PER_CALL = 4096
 _CEPSTRA_PER_GPU_CALL = 65536
 _CEPSTRA_TIMED = 128
 _GPU_SECONDS = 2.0
+# Without img_center, one center is measured for the whole scan, unless in a tenth of its patterns
+# the beam is further than this from it, in pixels: 2 pixels off already gives wrong phases.
+_BEAM_DRIFT = 1.5
+# It's measured on at most this many patterns, taking at most this many bytes: mapping reads a scan
+# pattern by pattern, so one too large for the memory must not have to be loaded for its center.
+_CENTER_PATTERNS = 1000
+_CENTER_BYTES = 128 * 1024 ** 2
 
 
 def _available_memory():
@@ -395,6 +402,57 @@ def _index_peaks(rmin, soption, filter_threshold, rmax, near_best=0.1):
         return ediom.indexXPeaks(rmin, soption, filter_threshold, 1, 0, 0, 0, -1, 1, float(rmax))
     except TypeError as e:
         raise XDPImageError('rmax needs a newer emaps: pip install --upgrade emaps') from e
+
+
+def _find_beam(mean):
+    '''
+    The direct beam in a scan's *mean* pattern: its ``(column, row)`` and radius, in pixels. It
+    must be the one bright spot, in the pattern's middle half, and its centroid must hardly
+    depend on how much of the spot is taken; otherwise raises ValueError, which says why.
+    '''
+    a = np.asarray(mean, dtype=np.float64)
+    rows, cols = a.shape
+    p = np.pad(a, 1, mode='edge')               # 3 x 3 means, so that a hot pixel isn't a spot
+    s = sum(p[i:i + rows, j:j + cols] for i in range(3) for j in range(3)) / 9.0
+    row, col = np.unravel_index(np.argmax(s), s.shape)
+    background = np.median(a)
+    height = s[row, col] - background
+    if not height > 0:
+        raise ValueError('the average pattern is flat')
+    yy, xx = np.indices(a.shape)
+
+    def spot(fraction):
+        # the pixels above this fraction of the height that are joined to the brightest one
+        above = s - background - fraction * height
+        inside = above >= 0
+        found = np.zeros_like(inside)
+        found[row, col] = True
+        size = 0
+        while size != np.count_nonzero(found):
+            size = np.count_nonzero(found)
+            grown = found.copy()
+            grown[1:] |= found[:-1]
+            grown[:-1] |= found[1:]
+            grown[:, 1:] |= found[:, :-1]
+            grown[:, :-1] |= found[:, 1:]
+            found = grown & inside
+        weight = np.where(found, above, 0.0) + 1e-9 * height * found
+        total = weight.sum()
+        return (weight * xx).sum() / total, (weight * yy).sum() / total, np.sqrt(size / np.pi)
+
+    centers = np.array([spot(f) for f in (0.25, 0.5, 0.75)])
+    radius = centers[0, 2]
+    c, r = centers[1, :2]
+    if abs(c - (cols - 1) / 2) > cols / 4 or abs(r - (rows - 1) / 2) > rows / 4:
+        raise ValueError(f'the brightest spot, at ({c:.1f}, {r:.1f}), is far from the middle')
+    far = np.hypot(xx - c, yy - r) > 2 * radius + 3
+    if np.any(far) and s[far].max() - background > 0.5 * height:
+        y, x = np.unravel_index(np.argmax(np.where(far, s, -np.inf)), s.shape)
+        raise ValueError(f'there are bright spots at both ({c:.1f}, {r:.1f}) and ({x}, {y})')
+    if max(np.hypot(*(centers[i, :2] - centers[j, :2])) for i, j in ((0, 1), (0, 2), (1, 2))) > 1:
+        raise ValueError(f'the brightest spot, near ({c:.0f}, {r:.0f}), is smeared or uneven, '
+                         'perhaps because the beam moves across the scan (see centerPatterns)')
+    return float(c), float(r), float(radius)
 
 
 def _outer_radius(img_center, dim, rmax):
@@ -1095,6 +1153,7 @@ class StackImage():
         self._npdata = None                     # numpy input image (E_NPY)
         self._source = None                     # file read by from_file
         self._scan_shape = None                 # its scan shape
+        self._camera_constant = None            # its calibration
         setattr(self, 'nformat', nformat)       # image file type
         setattr(self, 'fname', imgfn)           # image file name
         setattr(self, 'noffset', noffset)       # image header offset to image data
@@ -1181,6 +1240,20 @@ class StackImage():
         ``None`` for other images.
         """
         return self._scan_shape
+
+    @property
+    def camera_constant(self):
+        """
+        The camera constant that the calibration in the file gives, in pixels per 1/Å, after
+        *binning*; ``None`` if the file has none, or for other images.
+        :py:meth:`mapOrientation` and :py:meth:`mapPhases` use it when they aren't given *cc*.
+
+        It's as good as the microscope's calibration, which can be several percent off: check it
+        on a pattern of a known crystal, where it's a spot's distance from the center, in pixels,
+        times its lattice spacing, in Å. The scans :py:meth:`shiftPatterns`,
+        :py:meth:`centerPatterns` and :py:meth:`averageNeighbors` return keep it.
+        """
+        return self._camera_constant
 
     @fname.setter
     def fname(self, fn):
@@ -1329,6 +1402,7 @@ class StackImage():
         a file's images and their kinds.
         """
         from .expimage import read_image
+        from .readerbase import camera_constant
 
         try:
             img = read_image(path, reader=reader, binning=binning, scan_roi=scan_roi,
@@ -1346,6 +1420,7 @@ class StackImage():
             si = cls._make_scan(np.ascontiguousarray(a), None, in_memory)
         si._source = img.source
         si._scan_shape = img.scan_shape
+        si._camera_constant = camera_constant(img.axes, img.metadata.get('high_voltage_kV'))
         return si
 
     @classmethod
@@ -2065,9 +2140,9 @@ class StackImage():
 
     def mapOrientation(self,
                        dpdbfn,
-                       cc                      = DEF_CC,
+                       cc                      = None,
                        sigma                   = DEF_SIGMA,
-                       img_center              = DEF_ICENTER,
+                       img_center              = None,
                        rmin                    = DEF_RMIN,
                        search_box              = DEF_BOXSIZE,
                        scaling_option          = (DEF_XSCALE, DEF_TSCALE),
@@ -2098,12 +2173,16 @@ class StackImage():
         :param dpdbfn: path of the diffraction pattern database file, made by
             :py:meth:`~pyemaps.crystals.Crystal.generateDPDB`.
         :type dpdbfn: str
-        :param cc: camera constant, in pixels per 1/Å.
+        :param cc: camera constant, in pixels per 1/Å. By default, the one the file's calibration
+            gives (:py:attr:`camera_constant`), which is printed; a scan without one needs *cc*.
         :type cc: float, optional
         :param sigma: width of the diffraction peaks, in pixels: about half their measured
             full width at half maximum, as in *indexImage*.
         :type sigma: float, optional
-        :param img_center: center of the diffraction patterns ``(column, row)``, in pixels.
+        :param img_center: center of the diffraction patterns ``(column, row)``, in pixels. By
+            default, the direct beam's position, measured in the scan's average pattern (of up
+            to 1000 of its patterns) and printed. Give it where the direct beam is blocked, or
+            isn't the brightest spot.
         :type img_center: tuple of float, optional
         :param rmin: radius around the center, in pixels, excluded from the search.
         :type rmin: float, optional
@@ -2157,8 +2236,10 @@ class StackImage():
         :return: the orientation map.
         :rtype: :py:class:`~pyemaps.orientmap.OrientationMap`
         :raise ~pyemaps.errors.XDPImageError: if *scaling_option* or *scan_shape* is invalid,
-            the database or the image can't be loaded, or the installed emaps is too old for
-            orientation mapping.
+            the database or the image can't be loaded, the installed emaps is too old for
+            orientation mapping, *cc* isn't given and the file has no calibration, or *img_center*
+            isn't given and can't be measured, also because the beam moves across the scan (see
+            :py:meth:`centerPatterns`).
         :raise ValueError: if *img_center* is outside the image, *near_best* isn't from 0 to
             below 1, or *group* isn't valid.
 
@@ -2214,6 +2295,7 @@ class StackImage():
         where the default left about one in five unindexed, and agreed with an independent
         indexing of the same patterns about four times as often.
         """
+        cc, img_center = self._calibration('mapOrientation', cc, img_center)
         how = dict(cc=cc, sigma=sigma, img_center=img_center, rmin=rmin, search_box=search_box,
                    scaling_option=scaling_option, filter_threshold=filter_threshold,
                    peak_threshold=peak_threshold, progress=progress, min_snr=min_snr, rmax=rmax,
@@ -2226,6 +2308,72 @@ class StackImage():
         if img_center[0] < 0 or img_center[0] > self.dim[0] or \
            img_center[1] < 0 or img_center[1] > self.dim[1]:
             raise ValueError('Point of interest on Experimental image invalid')
+
+    def _calibration(self, what, cc, img_center):
+        '''
+        The camera constant and pattern center for *what*: the ones given or, where they're
+        None, the file's camera constant and the center measured from the scan, which are printed.
+        '''
+        if cc is None:
+            cc = self.camera_constant
+            if cc is None:
+                raise XDPImageError(
+                    f'{what} needs the camera constant, cc, in pixels per 1/Å: this scan has no '
+                    "calibration from its file. Measure it on a pattern of a known crystal: a spot's "
+                    'distance from the center, in pixels, times its lattice spacing, in Å')
+            print(f"{what}: camera constant {cc:.2f} pixels per 1/Å, from the file's calibration; "
+                  'check it on a known crystal, or give cc', flush=True)
+        if img_center is None:
+            img_center, average = self._measure_center(what)
+            print(f'{what}: pattern center ({img_center[0]:.2f}, {img_center[1]:.2f}), measured on '
+                  f'the direct beam in {average}', flush=True)
+        return cc, img_center
+
+    def _center_patterns(self):
+        # the patterns to measure the center on, as a scan of their own, and how many the scan has:
+        # all of them or, in a large scan, some drawn at random, the same ones every time
+        npat, _ = self._load_scan(None)
+        cols, rows = self._dim[:2]
+        most = min(_CENTER_PATTERNS, max(1, _CENTER_BYTES // (4 * rows * cols)))
+        which = np.arange(npat)
+        if npat > most:
+            which = np.sort(np.random.default_rng(0).choice(npat, most, replace=False))
+        out = np.empty((which.size, rows, cols), dtype=np.float32)
+        for i, k in enumerate(which):
+            if self._stack is not None:
+                out[i] = self._stack[k]
+            elif self.nformat == E_NPY:
+                out[i] = self._npdata
+            else:
+                self.loadImage(rmode=EL_ONE, stack=int(k) + 1)
+                out[i] = np.asarray(self._data, dtype=np.float32).reshape(rows, cols)
+        return StackImage._make_scan(out, None, in_memory=True), npat
+
+    def _measure_center(self, what):
+        # the direct beam's (column, row) in the scan's average pattern, if one center fits all,
+        # and what it was measured in
+        scan, npat = self._center_patterns()
+        count, _, shape = scan._scan_for(what)
+        average = ("the scan's average pattern" if count == npat else
+                   f'the average of {count} of the {npat} patterns')
+        try:
+            col, row, radius = _find_beam(scan.averagePattern())
+        except ValueError as e:
+            raise XDPImageError(f"{what} can't find the direct beam in the scan's average pattern: "
+                                f'{e}. Give the pattern center, img_center=(column, row), in '
+                                'pixels') from e
+        circle = min(2 * radius + 3, col, row, shape[1] - 1 - col, shape[0] - 1 - row)
+        if count > 1:
+            beams = scan.findBeamCenters((col, row), circle, rmax=1.5 * radius + 1)
+            off = np.hypot(beams[:, 0] - col, beams[:, 1] - row)
+            off = off[np.isfinite(off)]
+            if off.size and np.percentile(off, 90) > _BEAM_DRIFT:
+                raise XDPImageError(
+                    f'{what} needs one pattern center, but the direct beam moves across the scan: '
+                    f'in one pattern of ten it is {np.percentile(off, 90):.1f} pixels or more from '
+                    f'its mean position. Center the patterns first, scan, _ = scan.centerPatterns('
+                    f'({col:.1f}, {row:.1f}), radius={circle:.0f}), or give img_center=(column, row)')
+        return (col, row), average
 
     def _load_scan(self, scan_shape):
         # load the first pattern: the number of patterns, and scan_shape or the scan's own
@@ -2455,9 +2603,9 @@ class StackImage():
 
     def mapPhases(self,
                   phases,
-                  cc                      = DEF_CC,
+                  cc                      = None,
                   sigma                   = DEF_SIGMA,
-                  img_center              = DEF_ICENTER,
+                  img_center              = None,
                   rmin                    = DEF_RMIN,
                   search_box              = DEF_BOXSIZE,
                   scaling_option          = (DEF_XSCALE, DEF_TSCALE),
@@ -2554,12 +2702,17 @@ class StackImage():
             effect.
         :type orientations: bool, optional
 
-        The other parameters are those of :py:meth:`mapOrientation`, the same for every phase.
+        The other parameters are those of :py:meth:`mapOrientation`, the same for every phase. The
+        camera constant *cc* and the center *img_center* matter most here, because the spacings
+        decide the phase: a few percent or 2 pixels off is enough for wrong phases. Without them,
+        they're taken from the file's calibration and measured on the scan, or, if they can't be,
+        *mapPhases* stops and says so.
 
         :return: the phase map, with each phase's orientation map unless *orientations* is False.
         :rtype: :py:class:`~pyemaps.phasemap.PhaseMap`
         :raise ~pyemaps.errors.XDPImageError: if the image or a database can't be loaded, the
-            settings are invalid, or there's no valid license.
+            settings are invalid, *cc* or *img_center* isn't given and can't be found, or there's
+            no valid license.
 
         .. note::
 
@@ -2585,6 +2738,7 @@ class StackImage():
             raise XDPImageError("spacing_score='corrected' needs a newer emaps: "
                                 'pip install --upgrade emaps')
         names = list(phases)
+        cc, img_center = self._calibration('mapPhases', cc, img_center)
         npat, scan_shape = self._load_scan(scan_shape)
         search = dict(cc=cc, sigma=sigma, img_center=img_center, rmin=rmin, search_box=search_box,
                       peak_threshold=peak_threshold, min_snr=min_snr, remove_beam=remove_beam)
@@ -3492,7 +3646,9 @@ class StackImage():
                                                   count * npix)
             _check_scan_call(ret, 'Shifting the patterns')
             out[first:first + count] = part.reshape(count, *shape)
-        return StackImage._from_stack(out, self._known_scan_shape(npat))
+        shifted = StackImage._from_stack(out, self._known_scan_shape(npat))
+        shifted._camera_constant = self._camera_constant
+        return shifted
 
     def centerPatterns(self, center, radius, threshold=None, fraction=0.5, rmax=None,
                        subpixel=True):
@@ -3571,7 +3727,9 @@ class StackImage():
                                                     count * npix)
             _check_scan_call(ret, 'Averaging the neighbors')
             out[first:first + count] = part.reshape(count, *shape)
-        return StackImage._from_stack(out, scan_shape)
+        averaged = StackImage._from_stack(out, scan_shape)
+        averaged._camera_constant = self._camera_constant
+        return averaged
 
     def _fluctuation(self, what, center, rmin, nk, width, angle, band, mask, page, count,
                      shape):
