@@ -263,6 +263,41 @@ def _warn_chance(pm, min_confidence):
                       PyemapsWarning, stacklevel=3)
 
 
+def _check_spacing(spacing_score, spacing_tol, spacing_window):
+    '''Check the spacing score's settings, for mapPhases and PhaseMap.decide.'''
+    if not spacing_tol > 0:
+        raise XDPImageError('spacing_tol must be positive')
+    if spacing_score not in ('plain', 'corrected'):
+        raise XDPImageError("spacing_score must be 'plain' or 'corrected', "
+                            f'not {spacing_score!r}')
+    if not spacing_window > 0:
+        raise XDPImageError('spacing_window must be positive')
+
+
+def _decide_phases(npat, nphase, min_confidence, min_rindex, orientation_weight):
+    '''
+    Decide the phase map scored in emaps and read it. Returns the
+    :py:class:`~pyemaps.phasemap.PhaseMap` arrays by name, and what decides a phase besides them:
+    each phase's reliability index and whether its indexing succeeded.
+    '''
+    _check_phase_map(stem4d.phaseMapDecide(float(min_confidence), float(min_rindex),
+                                           float(orientation_weight)), 'decide')
+    per = 4 + 7 * nphase
+    ret, out = stem4d.getPhaseMapResults(npat * per)
+    _check_phase_map(ret, 'read the results')
+    out = np.asarray(out).reshape(npat, per)
+    scores = out[:, 4:].reshape(npat, nphase, 7)
+    arrays = dict(phase=out[:, 0], ambiguous=out[:, 1] > 0.5, confidence=out[:, 2],
+                  best=out[:, 3], spacing=scores[..., 0], explained=scores[..., 1],
+                  predicted=scores[..., 2])
+    if hasattr(stem4d, 'getPhaseMapChance'):            # later than emaps 2.16.0
+        ret, chance = stem4d.getPhaseMapChance(npat * 2 * nphase)
+        _check_phase_map(ret, 'read the scores by chance')
+        chance = np.asarray(chance).reshape(npat, nphase, 2)
+        arrays.update(chance=chance[..., 0], corrected=chance[..., 1])
+    return arrays, scores[..., 3], scores[..., 4] > 0.5
+
+
 def _check_phase_map(ret, what):
     # a phase-map routine's return: 0, a license code, or -1
     if ret == 0:
@@ -2450,6 +2485,11 @@ class StackImage():
         says when the plain score can't tell the others from a phase. No choice is best for every
         sample: check it where the phase is known.
 
+        Of the parameters below, *spacing_tol* and those after it only change how the phases are
+        decided. The map keeps what they need, so try other values on the finished map, with
+        :py:meth:`PhaseMap.decide <pyemaps.phasemap.PhaseMap.decide>`: it takes seconds, not a new
+        run.
+
         :param phases: the phases and their databases, ``{name: database file}``, 2 to 10 of
             them, each database made by :py:meth:`~pyemaps.crystals.Crystal.generateDPDB` for
             that phase. Every database must reach as far out as the peaks used (see
@@ -2496,13 +2536,7 @@ class StackImage():
                                 'pip install --upgrade emaps')
         if not isinstance(phases, dict) or not 2 <= len(phases) <= 10:
             raise XDPImageError('phases must be a dictionary of 2 to 10 {name: database file}')
-        if not spacing_tol > 0:
-            raise XDPImageError('spacing_tol must be positive')
-        if spacing_score not in ('plain', 'corrected'):
-            raise XDPImageError("spacing_score must be 'plain' or 'corrected', "
-                                f'not {spacing_score!r}')
-        if not spacing_window > 0:
-            raise XDPImageError('spacing_window must be positive')
+        _check_spacing(spacing_score, spacing_tol, spacing_window)
         has_chance = hasattr(stem4d, 'getPhaseMapChance')
         if spacing_score == 'corrected' and not has_chance:
             raise XDPImageError("spacing_score='corrected' needs a newer emaps: "
@@ -2545,30 +2579,26 @@ class StackImage():
                                            remove_beam, near_best,
                                            on_loaded=on_loaded, on_pattern=on_pattern,
                                            label=f'Phase map, {name}'))
-            _check_phase_map(stem4d.phaseMapDecide(float(min_confidence), float(min_rindex),
-                                                   float(orientation_weight)), 'decide')
-            per = 4 + 7 * len(names)
-            ret, out = stem4d.getPhaseMapResults(npat * per)
-            _check_phase_map(ret, 'read the results')
-            chance = None
-            if has_chance:
-                ret, chance = stem4d.getPhaseMapChance(npat * 2 * len(names))
-                _check_phase_map(ret, 'read the scores by chance')
+            arrays, rindex, indexed = _decide_phases(npat, len(names), min_confidence,
+                                                     min_rindex, orientation_weight)
+            evidence = None
+            if hasattr(stem4d, 'phaseMapRescore'):      # later than emaps 2.16.0
+                evidence = dict(rindex=rindex, indexed=indexed, spacings=[])
+                ret, evidence['peaks'], evidence['counts'] = stem4d.getPhaseMapPeaks(
+                    stem4d.phaseMapPeakCount(), npat)
+                _check_phase_map(ret, 'read the peaks')
+                for p, name in enumerate(names):
+                    ret, g = stem4d.getPhaseMapRadii(p, stem4d.phaseMapRadiusCount(p))
+                    _check_phase_map(ret, f'read the reflection spacings of {name}')
+                    evidence['spacings'].append(g)
         finally:
             stem4d.phaseMapEnd()
 
-        out = np.asarray(out).reshape(npat, per)
-        scores = out[:, 4:].reshape(npat, len(names), 7)
         params = dict(maps[0].params, spacing_tol=spacing_tol, min_confidence=min_confidence,
                       min_rindex=min_rindex, orientation_weight=orientation_weight,
                       spacing_score=spacing_score, spacing_window=spacing_window,
                       databases={n: phases[n] for n in names})
-        by_chance = {}
-        if chance is not None:
-            chance = np.asarray(chance).reshape(npat, len(names), 2)
-            by_chance = dict(chance=chance[..., 0], corrected=chance[..., 1])
-        pm = PhaseMap(names, maps, out[:, 0], out[:, 1] > 0.5, out[:, 2], out[:, 3],
-                      scores[..., 0], scores[..., 1], scores[..., 2], params=params, **by_chance)
+        pm = PhaseMap(names, maps, params=params, evidence=evidence, **arrays)
         if spacing_score == 'plain' and not orientation_weight:
             _warn_chance(pm, min_confidence)
         return pm

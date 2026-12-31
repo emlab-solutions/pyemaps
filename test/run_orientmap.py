@@ -408,14 +408,18 @@ def c_save_load():
 
 
 def c_phasemap_save_load():
+    from pyemaps.errors import XDPImageError
     from pyemaps.phasemap import PhaseMap
     maps = [make_map([random_rotation() for _ in range(3)], explained=e, lead=n, mirror=i)
             for e, n, i in (([0.2, 0.7, np.nan], [2, -1, 0], [1, 0, 0]),
                             ([0.9, 0.3, 0.6], [-1, -1, 4], [0, 1, 1]))]
     one, two = np.zeros((1, 3)), np.zeros((1, 3, 2))
     chance = np.array([[[0.3, 0.9], [np.nan, np.nan], [0.5, 0.8]]])
+    evidence = dict(peaks=np.array([12.5, 30.25, 41.0], np.float32), counts=np.array([2, 0, 1]),
+                    rindex=two[0] + 7, indexed=two[0] > 0,
+                    spacings=[np.array([0.4, 0.7]), np.array([0.3, 0.5, 0.9])])
     pm = PhaseMap(['a', 'b'], maps, one.astype(int), one.astype(bool), one, one, two, two, two,
-                  chance=chance, corrected=two + 0.25)
+                  chance=chance, corrected=two + 0.25, evidence=evidence)
     with tempfile.TemporaryDirectory() as tmp:
         fn = os.path.join(tmp, 'phases.npz')
         pm.save(fn)
@@ -423,10 +427,21 @@ def c_phasemap_save_load():
         with np.load(fn) as z:
             np.savez(fn, **{k: z[k] for k in z.files
                             if not k.endswith(('_explained', '_lead', '_mirror', '_group'))
-                            and k not in ('chance', 'corrected')})
+                            and k not in ('chance', 'corrected')
+                            and not k.startswith('evidence_')})
         old = PhaseMap.load(fn)
     assert np.array_equal(pm2.chance, pm.chance, equal_nan=True), 'chance'
     assert np.array_equal(pm2.corrected, pm.corrected), 'corrected'
+    for f in ('peaks', 'counts', 'rindex', 'indexed'):
+        assert np.array_equal(pm2._evidence[f], evidence[f]), f'what decide needs: {f}'
+    assert len(pm2._evidence['spacings']) == 2 and all(
+        np.array_equal(a, b) for a, b in zip(pm2._evidence['spacings'], evidence['spacings']))
+    try:
+        old.decide()
+    except XDPImageError as e:
+        assert 'mapPhases' in str(e), e
+    else:
+        raise AssertionError('an older map is decided again')
     level = pm2.chance_level()
     assert np.allclose([level['a'], level['b']], [0.4, 0.85]), level
     assert 'by chance: a 0.40, b 0.85' in repr(pm2), repr(pm2)
@@ -453,6 +468,35 @@ def c_phasemap_save_load():
         assert np.array_equal(m0.orientation, m.orientation * [[-1.0], [-1.0], [1.0]]), \
             'an older file: orientations not corrected'
     return "each phase's orientation map keeps every field; an older file's orientations corrected"
+
+
+def c_numpy_params():
+    from pyemaps.orientmap import OrientationMap
+    from pyemaps.phasemap import PhaseMap
+    params = dict(cc=np.float64(29.5), img_center=(np.float32(99.5), np.float64(100.25)), rmax=None,
+                  search_box=np.int64(10), remove_beam=np.True_, databases={'a': r'C:\np.x(1)\a.bin'})
+    want = dict(cc=29.5, img_center=(99.5, 100.25), rmax=None, search_box=10, remove_beam=True,
+                databases={'a': r'C:\np.x(1)\a.bin'})
+    m = make_map([random_rotation() for _ in range(3)])
+    m.params = params
+    one, two = np.zeros((1, 3)), np.zeros((1, 3, 2))
+    pm = PhaseMap(['a', 'b'], [m, m], one, one, one, one, two, two, two, params=params)
+    with tempfile.TemporaryDirectory() as tmp:
+        fn = os.path.join(tmp, 'map.npz')
+        for obj in (m, pm):
+            obj.save(fn)
+            got = type(obj).load(fn).params
+            assert got == want and type(got['cc']) is float, got
+        # a file as pyEMAPS 2.19.0 wrote it
+        m.save(fn)
+        with np.load(fn) as z:
+            old = dict({k: z[k] for k in z.files}, params=np.array(
+                "{'cc': np.float64(29.5), 'img_center': (np.float32(99.5), np.float64(100.25)), "
+                "'rmax': None, 'search_box': np.int64(10), 'remove_beam': np.True_}"))
+        np.savez(fn, **old)
+        got = OrientationMap.load(fn).params
+        assert got == {k: v for k, v in want.items() if k != 'databases'}, got
+    return 'settings given as NumPy numbers load as plain ones, also from an older file'
 
 
 def c_show():
@@ -495,6 +539,7 @@ def main():
                      ('corners of older databases and maps', c_older_corners),
                      ('save and load', c_save_load),
                      ('save and load a phase map', c_phasemap_save_load),
+                     ('save and load NumPy settings', c_numpy_params),
                      ('plots', c_show)):
         check(name, fn)
     for name, ok, msg in RESULTS:
