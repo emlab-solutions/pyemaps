@@ -298,12 +298,42 @@ def _decide_phases(npat, nphase, min_confidence, min_rindex, orientation_weight)
     return arrays, scores[..., 3], scores[..., 4] > 0.5
 
 
+def _no_indexing(arrays):
+    '''Take the scores the indexing gives out of the PhaseMap *arrays*: there was none.'''
+    for k in ('explained', 'predicted'):
+        arrays[k] = np.full_like(arrays[k], np.nan)
+
+
 def _check_phase_map(ret, what):
     # a phase-map routine's return: 0, a license code, or -1
     if ret == 0:
         return
     _check_license_code(ret, 'Phase mapping')
     raise XDPImageError(f'Phase map: could not {what}')
+
+
+def _run_patterns(order, one, label, progress):
+    '''
+    Call one(k) for each pattern k of *order*, quietly, printing with *progress* how many are done
+    and about how long is left. Ctrl+C stops it and keeps what is done.
+    '''
+    import time
+    total, done = len(order), 0
+    step = max(1, total // 20)
+    start = time.perf_counter()
+    stem4d.setVerbose(0)
+    try:
+        for k in order:
+            one(k)
+            done += 1
+            if progress and (done % step == 0 or done == total):
+                left = (time.perf_counter() - start) / done * (total - done)
+                print(f'{label}: {done} of {total} patterns, '
+                      f'about {left / 60:.1f} min left', flush=True)
+    except KeyboardInterrupt:
+        print(f'{label} stopped: {done} of {total} patterns done', flush=True)
+    finally:
+        stem4d.setVerbose(1)
 
 
 def _check_rmax(rmax, rmin):
@@ -2197,6 +2227,41 @@ class StackImage():
            img_center[1] < 0 or img_center[1] > self.dim[1]:
             raise ValueError('Point of interest on Experimental image invalid')
 
+    def _load_scan(self, scan_shape):
+        # load the first pattern: the number of patterns, and scan_shape or the scan's own
+        try:
+            self.loadImage(rmode=EL_ONE, stack=1)
+        except Exception as e:
+            raise XDPImageError(f"Error loading image for stem4d analysis: {e}") from e
+        npat = self._dim[2] if self.nformat != E_NPY else 1
+
+        if scan_shape is None:
+            if (self._scan_shape is not None and len(self._scan_shape) == 2
+                    and self._scan_shape[0] * self._scan_shape[1] == npat):
+                scan_shape = tuple(self._scan_shape)
+            else:
+                scan_shape = (1, npat)
+        scan_shape = tuple(int(n) for n in scan_shape)
+        if len(scan_shape) != 2 or scan_shape[0] * scan_shape[1] != npat:
+            raise XDPImageError(f'scan_shape {scan_shape} does not hold the {npat} patterns')
+        return npat, scan_shape
+
+    def _search_pattern(self, k, cc, sigma, img_center, rmin, search_box, peak_threshold, min_snr,
+                        remove_beam):
+        # load pattern k (the first one is loaded, by _load_scan) and search its peaks: how many
+        # it has, or below 0 if the search failed
+        if k > 0:
+            self.loadImage(rmode=EL_ONE, stack=k + 1)
+        edc = stem4d.cvar.edc
+        edc.cc = cc
+        edc.sigma = sigma
+        edc.set_center(img_center[0], img_center[1])
+        # a new kernel for every pattern: the search refines it from the pattern
+        ret, kc, kr = stem4d.prepareSearch(img_center[0], img_center[1], rmin)
+        if ret != 0 or kc <= 0 or kr <= 0:
+            return -1
+        return _search_peaks(search_box, peak_threshold, min_snr, remove_beam)
+
     def _map_groups(self, dpdbfn, group, scan_shape, how):
         # mapOrientation with *group*, from _check_group. how: _map_scan's other parameters
         from .orientmap import OrientationMap, OM_NOT_RUN, _blank_fields
@@ -2310,9 +2375,8 @@ class StackImage():
         # on_pattern(k, status, searched) after pattern k, searched telling whether its peak
         # search ran. only: the patterns to index, in increasing order; by default all of them.
         # check_reach: warn if the database doesn't reach far enough.
-        import time
         from .orientmap import (OrientationMap, _DatabaseGeometry, _blank_fields, OM_INDEXED,
-                                OM_FEW_PEAKS, OM_FAILED, OM_NOT_RUN)
+                                OM_FEW_PEAKS, OM_FAILED)
 
         if not hasattr(stem4d, 'getIndexResult'):
             raise XDPImageError('Orientation mapping needs a newer emaps: '
@@ -2332,22 +2396,7 @@ class StackImage():
         if on_loaded is not None:
             on_loaded()
 
-        try:
-            self.loadImage(rmode=EL_ONE, stack=1)
-        except Exception as e:
-            raise XDPImageError(f"Error loading image for stem4d analysis: {e}") from e
-        npat = self._dim[2] if self.nformat != E_NPY else 1
-
-        if scan_shape is None:
-            if (self._scan_shape is not None and len(self._scan_shape) == 2
-                    and self._scan_shape[0] * self._scan_shape[1] == npat):
-                scan_shape = tuple(self._scan_shape)
-            else:
-                scan_shape = (1, npat)
-        scan_shape = tuple(int(n) for n in scan_shape)
-        if len(scan_shape) != 2 or scan_shape[0] * scan_shape[1] != npat:
-            raise XDPImageError(f'scan_shape {scan_shape} does not hold the {npat} patterns')
-
+        npat, scan_shape = self._load_scan(scan_shape)
         self._check_center(img_center)
         _check_rmax(rmax, rmin)
         _check_near_best(near_best)
@@ -2361,19 +2410,9 @@ class StackImage():
         searched = np.zeros(npat, dtype=bool)
         order = range(npat) if only is None else [int(k) for k in only]
 
-        edc = stem4d.cvar.edc
-
         def index_one(k):
-            if k > 0:
-                self.loadImage(rmode=EL_ONE, stack=k + 1)
-            edc.cc = cc
-            edc.sigma = sigma
-            edc.set_center(img_center[0], img_center[1])
-            # a new kernel for every pattern: the search refines it from the pattern
-            ret, kc, kr = stem4d.prepareSearch(img_center[0], img_center[1], rmin)
-            if ret != 0 or kc <= 0 or kr <= 0:
-                return OM_FAILED
-            n = _search_peaks(search_box, peak_threshold, min_snr, remove_beam)
+            n = self._search_pattern(k, cc, sigma, img_center, rmin, search_box, peak_threshold,
+                                     min_snr, remove_beam)
             searched[k] = n >= 0
             npeaks[k] = max(n, 0)
             if n <= 3:
@@ -2399,24 +2438,12 @@ class StackImage():
             orientation[k] = geometry.orientation(dp[k], fields['rotation'][k], mirror[k])
             return OM_INDEXED
 
-        total = len(order)
-        step = max(1, total // 20)
-        start = time.perf_counter()
-        stem4d.setVerbose(0)
-        try:
-            for done, k in enumerate(order, 1):
-                status[k] = index_one(k)
-                if on_pattern is not None:
-                    on_pattern(k, status[k], searched[k])
-                if progress and (done % step == 0 or done == total):
-                    left = (time.perf_counter() - start) / done * (total - done)
-                    print(f'{label}: {done} of {total} patterns, '
-                          f'about {left / 60:.1f} min left', flush=True)
-        except KeyboardInterrupt:
-            print(f'{label} stopped: {np.count_nonzero(status != OM_NOT_RUN)} of '
-                  f'{total} patterns done', flush=True)
-        finally:
-            stem4d.setVerbose(1)
+        def one(k):
+            status[k] = index_one(k)
+            if on_pattern is not None:
+                on_pattern(k, status[k], searched[k])
+
+        _run_patterns(order, one, label, progress)
 
         params = dict(cc=cc, sigma=sigma, img_center=tuple(img_center), rmin=rmin,
                       search_box=search_box, scaling_option=tuple(scaling_option),
@@ -2447,7 +2474,8 @@ class StackImage():
                   remove_beam             = True,
                   near_best               = 0.1,
                   spacing_score           = 'plain',
-                  spacing_window          = 4.0
+                  spacing_window          = 4.0,
+                  orientations            = True
                   ):
         """
         Map which of several crystal phases each pattern of a scan belongs to, with one
@@ -2469,6 +2497,13 @@ class StackImage():
 
         The best-scoring phase is the pattern's phase; where it leads the second best by less
         than *min_confidence*, the pattern is ambiguous.
+
+        **Only the phases, much faster.** Nearly all the time goes into the indexing, which by
+        default (*orientation_weight* 0) doesn't change the phases. ``orientations=False`` leaves it
+        out: each pattern's peaks are searched once and scored for every phase. The phases and
+        their spacing scores are the same, bit for bit, but the map has no orientations and no
+        scores that come from them. For the orientations of one phase, use
+        :py:meth:`mapOrientation` with its database.
 
         On synthetic scans the spacing score alone decided best: at the default
         *min_confidence*, 78 to 98% of the patterns were decided, all of them correctly, while
@@ -2513,10 +2548,15 @@ class StackImage():
         :param spacing_window: how far, in pixels, the peaks are moved either way for the score by
             chance: a few times *spacing_tol*.
         :type spacing_window: float, optional
+        :param orientations: ``False`` to map the phases without indexing the patterns, which is
+            much faster. *orientation_weight* must then be 0, and *scaling_option*,
+            *filter_threshold*, *near_best* and *min_rindex*, which only the indexing uses, have no
+            effect.
+        :type orientations: bool, optional
 
         The other parameters are those of :py:meth:`mapOrientation`, the same for every phase.
 
-        :return: the phase map, with each phase's orientation map.
+        :return: the phase map, with each phase's orientation map unless *orientations* is False.
         :rtype: :py:class:`~pyemaps.phasemap.PhaseMap`
         :raise ~pyemaps.errors.XDPImageError: if the image or a database can't be loaded, the
             settings are invalid, or there's no valid license.
@@ -2537,17 +2577,29 @@ class StackImage():
         if not isinstance(phases, dict) or not 2 <= len(phases) <= 10:
             raise XDPImageError('phases must be a dictionary of 2 to 10 {name: database file}')
         _check_spacing(spacing_score, spacing_tol, spacing_window)
+        if orientation_weight and not orientations:
+            raise XDPImageError('orientation_weight needs the orientations: with '
+                                'orientations=False it must be 0')
         has_chance = hasattr(stem4d, 'getPhaseMapChance')
         if spacing_score == 'corrected' and not has_chance:
             raise XDPImageError("spacing_score='corrected' needs a newer emaps: "
                                 'pip install --upgrade emaps')
         names = list(phases)
+        npat, scan_shape = self._load_scan(scan_shape)
+        search = dict(cc=cc, sigma=sigma, img_center=img_center, rmin=rmin, search_box=search_box,
+                      peak_threshold=peak_threshold, min_snr=min_snr, remove_beam=remove_beam)
+        self._check_center(img_center)
+        _check_rmax(rmax, rmin)
+        # the radius the indexing uses bounds the scored peaks
+        r_out = _outer_radius(img_center, self.dim, rmax)
 
-        try:
-            self.loadImage(rmode=EL_ONE, stack=1)
-        except Exception as e:
-            raise XDPImageError(f"Error loading image for stem4d analysis: {e}") from e
-        npat = self._dim[2] if self.nformat != E_NPY else 1
+        def read_phase(p):
+            _check_phase_map(stem4d.phaseMapPhase(p), f'read the {names[p]} database')
+
+        def score(k, p, indexed):
+            _check_phase_map(stem4d.phaseMapScore(int(k), p, int(indexed), float(rmin),
+                                                  float(r_out), float(spacing_tol)),
+                             'score the pattern')
 
         ret = stem4d.phaseMapBegin(npat, len(names))
         _check_phase_map(ret, 'start the phase map')
@@ -2557,28 +2609,21 @@ class StackImage():
                                                         float(spacing_window)),
                                  'set the spacing score')
             maps = []
-            for p, name in enumerate(names):
-                # the radius the indexing uses (see indexXPeaks) bounds the scored peaks
-                def on_loaded(p=p, name=name):
-                    _check_phase_map(stem4d.phaseMapPhase(p), f'read the {name} database')
+            if orientations:
+                for p, name in enumerate(names):
+                    def on_pattern(k, status, searched, p=p):
+                        if searched:
+                            score(k, p, status == OM_INDEXED)
 
-                def on_pattern(k, status, searched, p=p):
-                    if not searched:
-                        return
-                    redge = min(img_center[0], self.dim[0] - img_center[0],
-                                img_center[1], self.dim[1] - img_center[1])
-                    r_out = min(rmax, redge) if rmax else 2.0 * redge / 3.0
-                    _check_phase_map(stem4d.phaseMapScore(int(k), p, int(status == OM_INDEXED),
-                                                          float(rmin), float(r_out),
-                                                          float(spacing_tol)),
-                                     'score the pattern')
-
-                maps.append(self._map_scan(phases[name], cc, sigma, img_center, rmin,
-                                           search_box, scaling_option, filter_threshold,
-                                           peak_threshold, scan_shape, progress, min_snr, rmax,
-                                           remove_beam, near_best,
-                                           on_loaded=on_loaded, on_pattern=on_pattern,
-                                           label=f'Phase map, {name}'))
+                    maps.append(self._map_scan(phases[name], scan_shape=scan_shape, rmax=rmax,
+                                               scaling_option=scaling_option,
+                                               filter_threshold=filter_threshold,
+                                               near_best=near_best, progress=progress,
+                                               on_loaded=lambda p=p: read_phase(p),
+                                               on_pattern=on_pattern,
+                                               label=f'Phase map, {name}', **search))
+            else:
+                self._score_scan(phases, npat, search, rmax, read_phase, score, progress)
             arrays, rindex, indexed = _decide_phases(npat, len(names), min_confidence,
                                                      min_rindex, orientation_weight)
             evidence = None
@@ -2594,14 +2639,35 @@ class StackImage():
         finally:
             stem4d.phaseMapEnd()
 
-        params = dict(maps[0].params, spacing_tol=spacing_tol, min_confidence=min_confidence,
+        if not orientations:
+            _no_indexing(arrays)
+        params = dict(maps[0].params if maps else dict(search, img_center=tuple(img_center),
+                                                       rmax=rmax),
+                      spacing_tol=spacing_tol, min_confidence=min_confidence,
                       min_rindex=min_rindex, orientation_weight=orientation_weight,
                       spacing_score=spacing_score, spacing_window=spacing_window,
-                      databases={n: phases[n] for n in names})
-        pm = PhaseMap(names, maps, params=params, evidence=evidence, **arrays)
+                      orientations=bool(orientations), databases={n: phases[n] for n in names})
+        pm = PhaseMap(names, maps, params=params, evidence=evidence, scan_shape=scan_shape,
+                      **arrays)
         if spacing_score == 'plain' and not orientation_weight:
             _warn_chance(pm, min_confidence)
         return pm
+
+    def _score_scan(self, phases, npat, search, rmax, read_phase, score, progress):
+        # mapPhases without the orientations: read each database's reflection spacings, then score
+        # each pattern's peaks for every phase
+        for p, dpdbfn in enumerate(phases.values()):
+            if StackImage.loadDPDB(dpdbfn, bShowDBMap=False)[0] != 0:
+                raise XDPImageError("Error loading theoretical diffraction pattern database")
+            read_phase(p)
+            _check_reach(dpdbfn, search['cc'], search['img_center'], self.dim, rmax)
+
+        def one(k):
+            if self._search_pattern(k, **search) >= 0:
+                for p in range(len(phases)):
+                    score(k, p, False)
+
+        _run_patterns(range(npat), one, 'Phase map', progress)
 
     def generateBDF(self,
                     center=(0.0, 0.0), 

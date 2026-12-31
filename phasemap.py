@@ -39,8 +39,9 @@ class PhaseMap:
     '''
     The crystal phase at each pattern of a 4D-STEM scan, from
     :py:meth:`StackImage.mapPhases <pyemaps.stackimg.StackImage.mapPhases>`, with each phase's
-    orientation map. Arrays have the scan's shape, ``(rows, columns)``; the scores have one more
-    axis, for the phase. Phase mapping is experimental; see *mapPhases*.
+    orientation map unless it was made with ``orientations=False``. Arrays have the scan's shape,
+    ``(rows, columns)``; the scores have one more axis, for the phase. Phase mapping is experimental;
+    see *mapPhases*.
 
     Each pattern is indexed against every phase's database, and emaps scores each phase from
     0 to 1:
@@ -51,6 +52,9 @@ class PhaseMap:
     - ``explained``: the share of the peaks the indexing matched to the phase's database.
     - ``predicted``: the share of the matched database pattern's predicted intensity that has a
       peak where it's predicted.
+
+    The last two come from the indexing, and are NaN in a map made without it
+    (``orientations=False``).
 
     A phase with many reflection spacings has a high ``spacing`` on any pattern, because every
     peak is close to one of them. Two more scores show and correct that (NaN with emaps 2.16.0
@@ -74,15 +78,18 @@ class PhaseMap:
     :ivar phase: the phase of each pattern, or :py:data:`PM_NONE`.
     :ivar ambiguous: True where the best phase doesn't lead clearly.
     :ivar confidence: the best phase's lead over the second.
-    :ivar maps: each phase's :py:class:`~pyemaps.orientmap.OrientationMap`.
+    :ivar maps: each phase's :py:class:`~pyemaps.orientmap.OrientationMap`; empty in a map made with
+        ``orientations=False``.
     :ivar params: the settings the map was made with, by name.
     '''
 
     def __init__(self, names, maps, phase, ambiguous, confidence, best, spacing, explained,
-                 predicted, params=None, chance=None, corrected=None, evidence=None):
+                 predicted, params=None, chance=None, corrected=None, evidence=None,
+                 scan_shape=None):
         self.names = tuple(str(n) for n in names)
         self.maps = list(maps)
-        self.scan_shape = self.maps[0].scan_shape
+        # maps is empty in a map without orientations, and scan_shape then has to be given
+        self.scan_shape = self.maps[0].scan_shape if self.maps else tuple(scan_shape)
         shape = self.scan_shape
         n = len(self.names)
         self.phase = np.asarray(phase, dtype=np.int8).reshape(shape)
@@ -110,6 +117,12 @@ class PhaseMap:
         chance = f'; spacing score by chance: {", ".join(known)}' if known else ''
         return (f'PhaseMap({self.scan_shape[0]} x {self.scan_shape[1]} patterns: {parts}; '
                 f'{np.count_nonzero(self.ambiguous)} ambiguous{chance})')
+
+    def _need_orientations(self):
+        if not self.maps:
+            raise ValueError('This map has no orientations: it was made with orientations=False. '
+                             "Map the phases again without that, or one phase's orientations with "
+                             'mapOrientation')
 
     def chance_level(self):
         '''
@@ -148,7 +161,8 @@ class PhaseMap:
         :param spacing_window: how far the peaks are moved either way for the score by chance, in
             pixels.
         :param min_rindex: the reliability index from which a phase's indexing adds its score.
-        :param orientation_weight: the weight of the indexing's score.
+        :param orientation_weight: the weight of the indexing's score; 0 for a map without
+            orientations.
         :return: the new map.
         :rtype: PhaseMap
         :raise ~pyemaps.errors.XDPImageError: if the map was made with emaps 2.16.0 or earlier,
@@ -156,7 +170,7 @@ class PhaseMap:
         '''
         from .errors import XDPImageError
         from .stackimg import (stem4d, _check_phase_map, _check_spacing, _decide_phases,
-                               _warn_chance)
+                               _no_indexing, _warn_chance)
 
         ev = self._evidence
         if ev is None:
@@ -171,11 +185,15 @@ class PhaseMap:
         params = dict(self.params, **{k: v for k, v in given.items() if v is not None})
         now = {k: params[k] for k in given}
         _check_spacing(now['spacing_score'], now['spacing_tol'], now['spacing_window'])
+        if now['orientation_weight'] and not self.maps:
+            raise XDPImageError('orientation_weight needs the orientations: this map was made with '
+                                'orientations=False')
 
         n = len(self.names)
         npat = self.phase.size
-        index = np.stack([v.reshape(npat, n) for v in (self.explained, self.predicted,
-                                                       ev['rindex'], ev['indexed'])], axis=-1)
+        index = np.stack([np.nan_to_num(v.reshape(npat, n))
+                          for v in (self.explained, self.predicted, ev['rindex'], ev['indexed'])],
+                         axis=-1)
         _check_phase_map(stem4d.phaseMapBegin(npat, n), 'start the phase map')
         try:
             _check_phase_map(stem4d.phaseMapSpacing(int(now['spacing_score'] == 'corrected'),
@@ -192,7 +210,10 @@ class PhaseMap:
                                           now['orientation_weight'])
         finally:
             stem4d.phaseMapEnd()
-        pm = PhaseMap(self.names, self.maps, params=params, evidence=ev, **arrays)
+        if not self.maps:
+            _no_indexing(arrays)
+        pm = PhaseMap(self.names, self.maps, params=params, evidence=ev,
+                      scan_shape=self.scan_shape, **arrays)
         if now['spacing_score'] == 'plain' and not now['orientation_weight']:
             _warn_chance(pm, now['min_confidence'])
         return pm
@@ -215,8 +236,9 @@ class PhaseMap:
         '''
         Each pattern's orientation from its phase's orientation map, shape
         ``(rows, columns, 3, 3)``; NaN where the pattern has no phase or that phase's indexing
-        failed.
+        failed. A map without orientations raises ValueError.
         '''
+        self._need_orientations()
         out = np.full(self.scan_shape + (3, 3), np.nan)
         for p, m in enumerate(self.maps):
             sel = self.phase == p
@@ -228,8 +250,10 @@ class PhaseMap:
         Inverse pole figure colours of each pattern's orientation, from its phase's orientation
         map (see :py:meth:`OrientationMap.ipf_colors
         <pyemaps.orientmap.OrientationMap.ipf_colors>`), shape ``(rows, columns, 3)``.
-        Ambiguous patterns, and those without a reliable orientation, get *background*.
+        Ambiguous patterns, and those without a reliable orientation, get *background*. A map
+        without orientations raises ValueError.
         '''
+        self._need_orientations()
         rgb = np.empty(self.scan_shape + (3,))
         rgb[:] = background
         for p, m in enumerate(self.maps):
@@ -254,7 +278,7 @@ class PhaseMap:
             its spacing score by chance (see :py:meth:`chance_level`); ``'confidence'``; ``'ipf'``
             for each pattern's orientation colours from its phase; or ``'spacing'``,
             ``'explained'``, ``'predicted'``, ``'chance'`` or ``'corrected'`` for that score of
-            each phase.
+            each phase. ``'ipf'``, ``'explained'`` and ``'predicted'`` need a map with orientations.
         :param min_rindex: for ``'ipf'``, the reliability index below which a pattern is
             black, unless it's reliable by its ``lead``; see :py:meth:`OrientationMap.reliable
             <pyemaps.orientmap.OrientationMap.reliable>`.
@@ -265,6 +289,8 @@ class PhaseMap:
         import matplotlib.pyplot as plt
         from matplotlib.patches import Patch
 
+        if kind in ('ipf', 'explained', 'predicted'):
+            self._need_orientations()
         if kind in _SCORES:
             values = getattr(self, kind)
             if np.isnan(values).all():
@@ -348,7 +374,8 @@ class PhaseMap:
         with np.load(path, allow_pickle=False) as z:
             names = [str(n) for n in z['names']]
             maps = []
-            for p in range(len(names)):
+            # a map made with orientations=False has none
+            for p in range(len(names) if 'map0_scan_shape' in z.files else 0):
                 kw = {f: z[f'map{p}_{f}'] for f in _FIELDS + ('basis', 'corners')}
                 kw.update({f: z[f'map{p}_{f}'] for f in _LATER_FIELDS if f'map{p}_{f}' in z.files})
                 maps.append(OrientationMap(
@@ -361,4 +388,5 @@ class PhaseMap:
             return cls(names, maps, z['phase'], z['ambiguous'], z['confidence'], z['best'],
                        z['spacing'], z['explained'], z['predicted'],
                        params=_read_params(z['params']), evidence=evidence,
+                       scan_shape=z['phase'].shape,
                        **{f: z[f] for f in ('chance', 'corrected') if f in z.files})

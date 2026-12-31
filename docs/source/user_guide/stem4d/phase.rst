@@ -38,7 +38,8 @@ crystal phases each pattern of a scan belongs to. Make a database for each phase
 
 It indexes every pattern against each phase's database, as *mapOrientation* does against one,
 so it takes as long as one orientation map per phase, and it takes the same parameters. The
-result, a :py:class:`~pyemaps.phasemap.PhaseMap`, holds each phase's orientation map too.
+result, a :py:class:`~pyemaps.phasemap.PhaseMap`, holds each phase's orientation map too. If you
+only need the phases, :ref:`leave the orientations out <phase-only>`: it's much faster.
 
 Indexing alone can't tell phases apart: it matches the angles and length ratios of the peaks, so
 a database also indexes the patterns of a phase with a similar structure. Aluminium and copper,
@@ -72,6 +73,29 @@ copies it to run yourself.
 .. image:: ../../_static/images/al_cu_phasemap.png
    :width: 100%
 
+.. _phase-only:
+
+Mapping only the phases
+-----------------------
+
+Nearly all of a phase map's time goes into the indexing, and while only the spacing score decides,
+the phases don't depend on it. ``orientations=False`` leaves the indexing out: each pattern's peaks
+are searched once and scored for every phase.
+
+.. code-block:: python
+
+   pmap = scan.mapPhases({'Aluminium': al_db, 'Copper': cu_db}, cc=29.0, sigma=3.0,
+                         img_center=(99.9, 99.9),
+                         orientations=False)
+
+The phases, their confidence and their spacing scores are exactly those of the full run. The
+notebook's scan of 196 patterns took 1.4 s instead of 18 s, and phases with larger databases gain
+more. Use it for a large scan, or to calibrate and choose the settings before a full run.
+
+The map has no orientations: *pmap.maps* is empty, *pmap.show('ipf')* isn't available, and there are
+no scores from the indexing, so *orientation_weight* must stay 0. Everything else on this page
+works on it. For the orientations of one phase, run *mapOrientation* with that phase's database.
+
 Phases with many reflection spacings
 ------------------------------------
 
@@ -102,8 +126,8 @@ more, and a few of its own patterns can be lost. The map keeps both scores, whic
 Trying other settings on a finished map
 ---------------------------------------
 
-Indexing the patterns takes nearly all of a phase map's time, and the settings that decide the
-phases don't change it. The map keeps what they need, so :py:meth:`PhaseMap.decide
+Searching and indexing the patterns takes nearly all of a phase map's time, and the settings that
+decide the phases don't change it. The map keeps what they need, so :py:meth:`PhaseMap.decide
 <pyemaps.phasemap.PhaseMap.decide>` tries other values on the finished map, in seconds even for a
 scan of 65,536 patterns. It returns the map *mapPhases* would have made with them and leaves the
 first one as it was:
@@ -146,7 +170,8 @@ score too. A map loaded with *PhaseMap.load* can be decided again as well.
      - The distance the peaks are moved over for the score by chance: a few times *spacing_tol*.
    * - *orientation_weight*
      - 0
-     - How much the indexing's score counts, for phases whose reflection spacings coincide.
+     - How much the indexing's score counts, for phases whose reflection spacings coincide. It
+       needs a map with orientations.
    * - *min_rindex*
      - 5
      - The reliability index from which that score counts.
@@ -154,6 +179,7 @@ score too. A map loaded with *PhaseMap.load* can be decided again as well.
 To choose them:
 
 #. Map the scan once, with the camera constant and the centre calibrated, and save the map.
+   ``orientations=False`` is enough, unless you want to try *orientation_weight*.
 #. Look at the map, *pmap.show('confidence')*, and each phase's score by chance.
 #. If a phase's score by chance is high, decide again with ``spacing_score='corrected'``.
 #. Adjust *min_confidence*, then *spacing_tol*, one at a time, and see which patterns change. Each
@@ -167,6 +193,6 @@ To choose them:
    expected isn't evidence for its settings; an area whose phase is known is. Report the settings
    with the map: *pmap.params* has them.
 
-Another camera constant, centre, peak search setting or database changes the indexing, so it needs
-a new run of *mapPhases*. Maps made with emaps 2.16.0 or earlier can't be decided again, and
-deciding needs an active license, as mapping does.
+Another camera constant, centre, peak search setting or database needs a new run of *mapPhases*.
+Maps made with emaps 2.16.0 or earlier can't be decided again, and deciding needs an active license,
+as mapping does.

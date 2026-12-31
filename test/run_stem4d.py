@@ -63,6 +63,10 @@ What it checks:
   a phase, nothing printed for each pattern, and PhaseMap save and load agreeing. Without a
   license (LOCALAPPDATA and PROGRAMDATA at an empty folder), phaseMapBegin returns the
   no-license code.
+- only the phases: mapPhases with orientations=False gives, bit for bit, the full run's phases and
+  spacing scores at several settings, from one peak search per pattern and no indexing; it has no
+  orientations and says so when asked for them; decide, save and load work on it, and stopping it
+  keeps the patterns done.
 - rmax and database reach: al.img indexes the same with rmax=None and with the automatic
   radius given explicitly (on an emaps without rmax, setting it says a newer emaps is needed);
   rmax must exceed rmin; no reach warning for al.img with its database, a warning when the
@@ -3828,6 +3832,180 @@ def case_phasechance(dbfn, tmp):
           f'numerically; 6 Al patterns undecided by the plain score, all right by the corrected one')
 
 
+def al_cu_scan():
+    '''
+    A scan of 8 patterns for the phase map cases, and a new Copper database (None if dpgen fails):
+    Al and Cu patterns and two at a lattice constant in between, so that the settings matter; a
+    blank one, and one of noise.
+    '''
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import numpy as np
+    from pyemaps import Crystal, EMC, StackImage
+
+    with redirect_stdout(StringIO()):
+        ret, cudb = Crystal.from_builtin('Copper_FCC').generateDPDB(
+            emc=EMC(zone=(0, 0, 1)), res=200, xa=(2, 0, 0))
+    if ret != 0:
+        print(f'RESULT FAIL dpgen Copper_FCC returned {ret}')
+        return None, None
+    grains = [(4.0493, (1, 1, 1), 17.0), (3.6149, (1, 1, 2), 141.0), (3.83, (0, 1, 2), 302.0),
+              (3.6149, (1, 1, 1), 64.0), (4.0493, (1, 1, 2), 200.0), (3.75, (0, 1, 2), 12.0)]
+    patterns = [synth_pattern(zone_orientation(z, t, np.eye(3) * a), np.eye(3) / a)
+                for a, z, t in grains]
+    patterns += [np.zeros((200, 200), np.float32),
+                 np.random.default_rng(1).random((200, 200), np.float32) * 100]
+    return StackImage.from_array(np.array(patterns, np.float32)), cudb
+
+
+def case_phaseonly(dbfn, tmp):
+    '''
+    Phases without the orientations (orientations=False): the phases and spacing scores must be, bit
+    for bit, those of the full run, from one peak search per pattern and no indexing.
+    '''
+    import warnings
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import numpy as np
+    from pyemaps import PhaseMap, StackImage, stackimg, write_im3
+    from pyemaps.stackimg import stem4d
+
+    if not hasattr(stem4d, 'phaseMapBegin'):
+        print('RESULT SKIP this emaps has no phase mapping')
+        return
+    warnings.simplefilter('ignore')
+    scan, cudb = al_cu_scan()
+    if scan is None:
+        return
+    has_chance = hasattr(stem4d, 'getPhaseMapChance')
+
+    def run(**kw):
+        return scan.mapPhases({'Al': dbfn, 'Cu': cudb}, scan_shape=(2, 4),
+                              **{**INDEX_PARAMS, 'progress': False, **kw})
+
+    def without_indexing(**kw):
+        # the map, how many peak searches it took and how many times it indexed
+        search, index, count = stackimg._search_peaks, stackimg._index_peaks, [0, 0]
+
+        def counted(i, fn):
+            def call(*args, **kwargs):
+                count[i] += 1
+                return fn(*args, **kwargs)
+            return call
+        stackimg._search_peaks, stackimg._index_peaks = counted(0, search), counted(1, index)
+        try:
+            return run(orientations=False, **kw), count
+        finally:
+            stackimg._search_peaks, stackimg._index_peaks = search, index
+
+    def differ(a, b, sel=np.s_[:]):
+        return [f for f in ('phase', 'ambiguous', 'confidence', 'best', 'spacing', 'chance',
+                            'corrected')
+                if not np.array_equal(getattr(a, f)[sel], getattr(b, f)[sel],
+                                      equal_nan=f in ('chance', 'corrected'))]
+
+    settings = [{}, dict(min_confidence=0.6), dict(spacing_tol=2.5), dict(rmax=22.0)]
+    if has_chance:
+        settings += [dict(spacing_score='corrected'),
+                     dict(spacing_score='corrected', spacing_tol=0.5, spacing_window=2.0)]
+    bad, fulls, onlys = [], [], []
+    for kw in settings:
+        full = run(**kw)
+        only, (searches, indexed) = without_indexing(**kw)
+        fulls.append(full)
+        onlys.append(only)
+        off = differ(only, full)
+        if off:
+            bad.append(f'{kw}: {off} differ from the full run')
+        if (searches, indexed) != (8, 0):
+            bad.append(f'{kw}: {searches} peak searches and {indexed} indexings of 8 patterns')
+        if only.maps or not (np.isnan(only.explained).all() and np.isnan(only.predicted).all()):
+            bad.append(f'{kw}: it has orientations or their scores')
+        if np.isnan(full.explained).any() or len(full.maps) != 2:
+            bad.append(f'{kw}: the full run has no orientations')
+        # a setting that doesn't take part says nothing about the orientations either
+        want = {k: v for k, v in full.params.items() if k in only.params and k != 'orientations'}
+        got = {k: v for k, v in only.params.items() if k != 'orientations'}
+        if got != want or only.params['orientations'] or not full.params['orientations']:
+            bad.append(f'{kw}: params {only.params}')
+    for kw, full in zip(settings[1:], fulls[1:]):
+        if not differ(full, fulls[0]):
+            bad.append(f'{kw} changes nothing: the test shows nothing')
+    full, only = fulls[0], onlys[0]
+    if not full.decided().any() or full.decided().all():
+        bad.append(f'{np.count_nonzero(full.decided())} of 8 patterns decided: too easy')
+
+    # the same scan read from its file, pattern by pattern
+    path = os.path.join(tmp, 'only.im3')
+    write_im3(path, np.array(scan._stack, np.float32).reshape(8, 200, 200))
+    from_file = StackImage(path).mapPhases({'Al': dbfn, 'Cu': cudb}, scan_shape=(2, 4), progress=False,
+                                           orientations=False, **INDEX_PARAMS)
+    if differ(from_file, only):
+        bad.append('from a file: {} differ'.format(differ(from_file, only)))
+
+    # deciding it again, and saving and loading it
+    path = os.path.join(tmp, 'only.npz')
+    only.save(path)
+    loaded = PhaseMap.load(path)
+    if differ(loaded, only) or loaded.maps or loaded.scan_shape != (2, 4) \
+            or loaded.params != only.params:
+        bad.append('save and load differ')
+    if has_chance:
+        for how, pm in (('the map', only), ('a saved one', loaded)):
+            for kw, want in zip(settings, onlys):
+                if 'rmax' in kw:
+                    continue
+                got = pm.decide(**kw)
+                if differ(got, want) or got.params != want.params or got.maps \
+                        or not np.isnan(got.explained).all():
+                    bad.append(f'deciding {how} again with {kw} differs from a new run')
+
+    # what it can't give
+    ask = [('orientation', only.orientation, 'ValueError'),
+           ('ipf_colors', only.ipf_colors, 'ValueError'),
+           ('mapPhases with a weight',
+            lambda: run(orientations=False, orientation_weight=1.0), 'XDPImageError')]
+    ask += [(f'show {kind}', lambda kind=kind: only.show(kind, show=False), 'ValueError')
+            for kind in ('ipf', 'explained', 'predicted')]
+    if has_chance:
+        ask += [('decide with a weight', lambda: only.decide(orientation_weight=1.0),
+                 'XDPImageError')]
+    for what, fn, error in ask:
+        try:
+            fn()
+        except Exception as e:
+            if type(e).__name__ != error or 'orientations=False' not in str(e):
+                bad.append(f'{what} raised {type(e).__name__}: {e}')
+        else:
+            bad.append(f'{what} is accepted')
+
+    # Ctrl+C at the fifth pattern
+    load = scan.loadImage
+
+    def stop(rmode, stack):
+        if stack == 5:
+            raise KeyboardInterrupt
+        return load(rmode=rmode, stack=stack)
+    scan.loadImage, out = stop, StringIO()
+    try:
+        with redirect_stdout(out):
+            part = run(orientations=False, progress=True)
+    finally:
+        del scan.loadImage
+    if differ(part, only, np.s_[0]) or (part.phase[1] >= 0).any() \
+            or '4 of 8 patterns done' not in out.getvalue():
+        bad.append(f'stopped at pattern 5: phases {part.phase.tolist()}, printed {out.getvalue()!r}')
+    try:
+        os.remove(cudb)
+    except OSError:
+        pass
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS {len(settings)} groups of settings, each the same phases and spacing scores '
+          'bit for bit as the full run, from one peak search per pattern')
+
+
 def case_phasedecide(dbfn, tmp):
     '''
     Deciding a finished phase map again (PhaseMap.decide): with each group of settings it must be,
@@ -3835,32 +4013,18 @@ def case_phasedecide(dbfn, tmp):
     once already, and the map it starts from mustn't change.
     '''
     import warnings
-    from contextlib import redirect_stdout
-    from io import StringIO
 
     import numpy as np
-    from pyemaps import Crystal, EMC, PhaseMap, StackImage
+    from pyemaps import PhaseMap
     from pyemaps.stackimg import stem4d
 
     if not hasattr(stem4d, 'phaseMapRescore'):
         print("RESULT SKIP this emaps can't decide a phase map again")
         return
     warnings.simplefilter('ignore')
-    with redirect_stdout(StringIO()):
-        ret, cudb = Crystal.from_builtin('Copper_FCC').generateDPDB(
-            emc=EMC(zone=(0, 0, 1)), res=200, xa=(2, 0, 0))
-    if ret != 0:
-        print(f'RESULT FAIL dpgen Copper_FCC returned {ret}')
+    scan, cudb = al_cu_scan()
+    if scan is None:
         return
-    # Al and Cu patterns and two at a lattice constant in between, so that the settings matter;
-    # a blank one, and one of noise
-    grains = [(4.0493, (1, 1, 1), 17.0), (3.6149, (1, 1, 2), 141.0), (3.83, (0, 1, 2), 302.0),
-              (3.6149, (1, 1, 1), 64.0), (4.0493, (1, 1, 2), 200.0), (3.75, (0, 1, 2), 12.0)]
-    patterns = [synth_pattern(zone_orientation(z, t, np.eye(3) * a), np.eye(3) / a)
-                for a, z, t in grains]
-    patterns += [np.zeros((200, 200), np.float32),
-                 np.random.default_rng(1).random((200, 200), np.float32) * 100]
-    scan = StackImage.from_array(np.array(patterns, np.float32))
     dbs = {'Al': dbfn, 'Cu': cudb}
 
     def run(**kw):
@@ -3951,13 +4115,22 @@ def case_phasedecidelicense(path):
 
 def case_phaselicense():
     '''Without a license (LOCALAPPDATA and PROGRAMDATA empty), phase mapping refuses.'''
+    import numpy as np
+    from pyemaps import StackImage
     from pyemaps.stackimg import stem4d
     if not hasattr(stem4d, 'phaseMapBegin'):
         print('RESULT SKIP this emaps has no phase mapping')
         return
     code = stem4d.phaseMapBegin(4, 2)
-    print(f'RESULT {"PASS" if code == stem4d.LICENSE_NONEXISTENT else "FAIL"} '
-          f'phaseMapBegin without a license returned {code}')
+    said = 'nothing'
+    try:
+        StackImage.from_array(np.ones((4, 200, 200), np.float32)).mapPhases(
+            {'a': 'a.bin', 'b': 'b.bin'}, img_center=(100, 100), orientations=False)
+    except Exception as e:
+        said = f'{type(e).__name__}: {e}'
+    ok = code == stem4d.LICENSE_NONEXISTENT and 'XDPImageError' in said and 'license' in said.lower()
+    print(f'RESULT {"PASS" if ok else "FAIL"} phaseMapBegin without a license returned {code}, '
+          f'and mapPhases without orientations said {said}')
 
 
 def check_phasemap(dbfn):
@@ -3982,6 +4155,11 @@ def check_phasemap(dbfn):
         ok = code == 0 and line is not None and line.startswith('RESULT PASS')
         results.append(('phase map: spacing score by chance', ok,
                         line[7:] if line else child_failure(code, err)))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('phaseonly', dbfn, tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('phase map: only the phases', ok, line[7:] if line else child_failure(code, err)))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         code, out, err = run_child('phasedecide', dbfn, tmp)
         line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
@@ -4491,6 +4669,8 @@ if __name__ == '__main__':
             case_phasemap(*rest)
         elif kind == 'phasechance':
             case_phasechance(*rest)
+        elif kind == 'phaseonly':
+            case_phaseonly(*rest)
         elif kind == 'phasedecide':
             case_phasedecide(*rest)
         elif kind == 'phasedecidelicense':
