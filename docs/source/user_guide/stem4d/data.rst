@@ -194,10 +194,10 @@ with *dataset*: its number, its name, or for a Velox file its title:
 
 .. _scan-calibration:
 
-Camera constant and pattern center
-----------------------------------
+Camera constant, pattern center and peak width
+----------------------------------------------
 
-Many 4D-STEM features need one or both of two values that belong to your microscope session, so no
+Many 4D-STEM features need one or more of three values that belong to your microscope session, so no
 default would suit every scan. If you leave them out, pyEMAPS finds them and prints what it found, or
 stops and says what to give:
 
@@ -205,6 +205,7 @@ stops and says what to give:
 
    mapPhases: camera constant 29.00 pixels per 1/Å, from the file's calibration; check it on a known crystal, or give cc
    mapPhases: pattern center (99.92, 99.92), measured on the direct beam in the scan's average pattern
+   mapPhases: sigma 4.0 pixels, for the diffraction spots, 6.7 pixels wide at half their height, measured on 750 spots in 104 of the 196 patterns
 
 **The camera constant**, *cc* in *indexImage*, *mapOrientation* and *mapPhases*, turns distances in the
 pattern into lattice spacings. It comes from the file's calibration,
@@ -222,6 +223,13 @@ pattern (in a large scan, the average of up to 1000 patterns drawn from all over
 bright spot near the middle. If another spot is about as bright, or the beam is smeared, pyEMAPS stops
 and says so. Then give the center. Give it too if the beam is behind a beam stop.
 
+**The peak width**, *sigma* in *indexImage*, *mapOrientation* and *mapPhases*, tells the peak search how
+wide the diffraction spots are. It's measured on the spots further than *rmin* from the center, in up to
+200 patterns drawn from all over the scan or, in *indexImage*, in that pattern. pyEMAPS takes a
+little more than half their full width at half maximum, and at least 2 pixels: too small a width loses
+peaks, while a somewhat larger one hardly matters. If fewer than 30 spots stand out from the noise, or
+4 in a single pattern, pyEMAPS stops. Then give *sigma*.
+
 One center has to fit the whole scan. If the direct beam moves by more than about 1.5 pixels, pyEMAPS
 stops as well. Center the patterns first (see :doc:`centering`). The new scan keeps the camera
 constant:
@@ -229,7 +237,7 @@ constant:
 .. code-block:: python
 
    scan, centers = scan.centerPatterns((99.9, 99.9), radius=16)
-   omap = scan.mapOrientation(db_file, sigma=3.0, rmin=10, peak_threshold=0.6, min_snr=3.0)
+   omap = scan.mapOrientation(db_file, rmin=10, peak_threshold=0.6, min_snr=3.0)
 
 *fitRings*, *fluctuationImage*, *findBeamCenters* and *centerPatterns* take the center before another
 value they need, so pass ``None`` there to have it measured: ``scan.fitRings(None, [62, 112])``.
@@ -239,9 +247,9 @@ Values you give are used as they are, without these checks.
 
 .. note::
 
-   In pyEMAPS 2.19.0 and earlier, *indexImage*, *mapOrientation* and *mapPhases* used 23.75 for *cc* and
-   (256, 256) for *img_center* when they weren't given, and *generateBDF* put the detector at (0, 0), the
-   pattern's corner. To repeat such a result, give those values.
+   In pyEMAPS 2.19.0 and earlier, *indexImage*, *mapOrientation* and *mapPhases* used 23.75 for *cc*,
+   (256, 256) for *img_center* and 2 for *sigma* when they weren't given, and *generateBDF* put the
+   detector at (0, 0), the pattern's corner. To repeat such a result, give those values.
 
 .. _scan-settings:
 
@@ -251,7 +259,7 @@ Voltage, precession and the peak search
 The other values have defaults that suit many scans. This table says what each one does to the maps. The
 figures come from the two samples, synthetic scans whose answers are known: *al_cu_phasemap.py*, with
 196 patterns for the phases, and *al_orientmap.py*, with 144 noisy patterns for the orientations. Their
-spots have a *sigma* of 3 pixels.
+spots are 7 pixels wide at half their height, and the figures are for a *sigma* of 3 pixels.
 
 .. list-table::
    :header-rows: 1
@@ -272,9 +280,11 @@ spots have a *sigma* of 3 pixels.
        degrees, it gave 98% right orientations. A database with a wider *excitation* range has more
        reflections in each pattern, but fewer orientations stood out from the rest.
    * - *sigma*, the peak width
-     - 2 pixels
-     - About half the spots' full width at half maximum. It doesn't have to be exact: with 2 to 5,
-       every phase was right. With 1.5, 85 of the 196 patterns stayed undecided and one was wrong.
+     - measured
+     - A little more than half the spots' full width at half maximum. It doesn't have to be exact: with 2
+       to 5 pixels, every phase was right. With 1.5, 85 of the 196 patterns stayed undecided and one was
+       wrong. The measured value, 4, got every phase right too, and made 136 of the 144 orientations
+       reliable, against 134 with 3.
    * - *search_box*
      - 10 pixels
      - 3 to 4 times *sigma*, and smaller than the distance between neighbouring spots, 12 pixels

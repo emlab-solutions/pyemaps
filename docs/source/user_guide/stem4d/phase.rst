@@ -84,7 +84,7 @@ phases are known, small errors in them left patterns ambiguous and larger ones g
      - 33
 
 If you leave them out, *mapPhases* takes the camera constant from the file's calibration and measures
-the centre on the scan, or stops if it can't. That calibration can be several percent off, so check it
+the centre on the scan, as it does the peak width *sigma*, or stops if it can't. That calibration can be several percent off, so check it
 on a known crystal first: :ref:`scan-calibration` tells how. For the voltage, precession, and the peak
 width and search settings, see :ref:`scan-settings`.
 

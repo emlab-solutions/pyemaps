@@ -74,6 +74,9 @@ What it checks:
   constant and the center measured on the scan, print both, and give the same map, bit for bit, as
   with those values given, without loading the whole scan; they stop, saying why, on a scan without a calibration, one whose beam
   moves (until centerPatterns has centered it), and al.img, with two spots as bright.
+- peak width: without sigma, the same three measure the diffraction spots, print it and give the
+  same map or index, bit for bit, as with that value given; without spots, they stop and say what
+  to give.
 - rmax and database reach: al.img indexes the same with rmax=None and with the automatic
   radius given explicitly (on an emaps without rmax, setting it says a newer emaps is needed);
   rmax must exceed rmin; no reach warning for al.img with its database, a warning when the
@@ -4186,7 +4189,7 @@ def case_calibration(dbfn, tmp):
         for limit, count in ((limits, 6), ((4, limits[1]), 4), ((1000, 4 * 190 * 200 * 3), 3)):
             stackimg._CENTER_PATTERNS, stackimg._CENTER_BYTES = limit
             try:
-                (_, got), lines = printed(si._calibration, 'map', given['cc'], None)
+                (*_, got), lines = printed(si._calibration, 'map', given['cc'], 3.0, None, 10)
             finally:
                 stackimg._CENTER_PATTERNS, stackimg._CENTER_BYTES = limits
             said = "the scan's average" if count == 6 else f'the average of {count} of the 6'
@@ -4215,6 +4218,131 @@ def case_calibration(dbfn, tmp):
     print(f'RESULT FAIL {bad}' if bad else
           f'RESULT PASS the center within {off:.3f} pixels, the same maps bit for bit as with both '
           'given, and an error without a calibration, with a moving beam and with two bright spots')
+
+
+def case_peakwidth(dbfn, tmp):
+    '''
+    mapPhases, mapOrientation and indexImage without sigma: the width measured on the diffraction
+    spots, printed, or an error that says what to give, without loading the whole scan.
+    '''
+    import re
+    import warnings
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import numpy as np
+    from pyemaps import StackImage, stackimg, write_im3
+    from pyemaps.stackimg import EL_MORE, stem4d
+
+    if not hasattr(stem4d, 'phaseMapBegin'):
+        print('RESULT SKIP this emaps has no phase mapping')
+        return
+    warnings.simplefilter('ignore')
+    headless_plots()
+    scan, cudb = al_cu_scan()
+    if scan is None:
+        return
+    patterns = np.array(scan._stack, np.float32).reshape(8, 200, 200)[:6, 10:]
+    col, row = INDEX_PARAMS['img_center']
+    settings = {k: v for k, v in INDEX_PARAMS.items() if k != 'sigma'}
+    settings['img_center'] = (col, row - 10)
+    known = StackImage.from_array(patterns, scan_shape=(2, 3))
+    said = re.compile(r'(\w+): sigma ([\d.]+) pixels, for the diffraction spots, ([\d.]+) pixels wide '
+                      r'at half their height, measured on (\d+) spots in (.*)')
+
+    def printed(fn, *args, **kw):
+        out = StringIO()
+        with redirect_stdout(out):
+            m = fn(*args, **kw)
+        lines = out.getvalue().splitlines()
+        return m, [said.fullmatch(l) for l in lines if 'sigma' in l], lines
+
+    def differ(a, b):
+        def arrays(m):
+            if hasattr(m, 'maps'):
+                return [m.phase, m.confidence, m.spacing] + [a for one in m.maps for a in arrays(one)]
+            return [m.status, m.dp, m.rotation, m.correlation, m.rindex, m.npeaks, m.orientation]
+        return any(not np.array_equal(x, y, equal_nan=x.dtype.kind == 'f')
+                   for x, y in zip(arrays(a), arrays(b)))
+
+    bad, sigma = [], None
+    empty = np.random.default_rng(3).poisson(50, (6, 190, 200)).astype(np.float32)
+    for name, first in (('mapPhases', {'Al': dbfn, 'Cu': cudb}), ('mapOrientation', dbfn)):
+        def run(si, **kw):
+            return getattr(si, name)(first, progress=False, **dict(settings, **kw))
+        got, lines, _ = printed(run, known)
+        sigma = got.params['sigma']
+        # the spots' standard deviation is 3 pixels: 7.1 wide at half their height
+        if len(lines) != 1 or not lines[0] or lines[0][1] != name or float(lines[0][2]) != sigma \
+                or not 6.0 < float(lines[0][3]) < 7.5 or lines[0][5] != 'the 6 patterns' \
+                or not 3.5 <= sigma <= 4.0:
+            bad.append(f'{name}: sigma {sigma}, printed {[l and l[0] for l in lines]}')
+        want, lines, _ = printed(run, known, sigma=sigma)
+        if lines or differ(got, want):
+            bad.append(f'{name}: not the map with sigma {sigma} given, or that printed {lines}')
+        if not differ(got, run(known, sigma=2.0)):
+            bad.append(f'{name}: sigma changes nothing, so the test shows nothing')
+        if name == 'mapPhases' and np.any(got.phase != run(known, sigma=3.0).phase):
+            bad.append(f'phases {got.phase.tolist()}')
+        for what, si, kw, error, words in (
+                ('no spots', StackImage.from_array(empty), {}, 'XDPImageError',
+                 (name, 'width of the diffraction spots in the 6 patterns', 'Give sigma')),
+                ('a center outside', StackImage.from_array(empty), dict(img_center=(500, 20)),
+                 'ValueError', ('Point of interest',))):
+            try:
+                printed(run, si, **kw)
+            except Exception as e:
+                if type(e).__name__ != error or any(w not in str(e) for w in words):
+                    bad.append(f'{name}, {what}: {type(e).__name__}: {e}')
+            else:
+                bad.append(f'{name}, {what}: accepted')
+
+    # indexImage: al.img, whose spots are about 6 pixels wide, and one pattern of a scan
+    for what, si, kw, where, value in (
+            ('al.img', StackImage(str(ALIMG)), dict(img_center=INDEX_PARAMS['img_center']),
+             'the pattern', 3.5),
+            ('pattern 2', known, dict(ssel=2), 'pattern 2', None)):
+        kw = dict(settings, **kw)
+        ret, lines, text = printed(si.indexImage, dbfn, **kw)
+        if ret or len(lines) != 1 or not lines[0] or lines[0][5] != where \
+                or value not in (None, float(lines[0][2])):
+            bad.append(f'indexImage, {what}: code {ret}, printed {[l and l[0] for l in lines]}')
+            continue
+        same, none, again = printed(si.indexImage, dbfn, sigma=float(lines[0][2]), **kw)
+        if same or none or [l for l in text if 'sigma' not in l] != again \
+                or not any('Miller' in l for l in again):
+            bad.append(f'indexImage, {what}: not the index with that sigma given')
+
+    # from a file as from memory, from some of the patterns, never loading the whole scan
+    path = os.path.join(tmp, 'peakwidth.im3')
+    write_im3(path, patterns)
+    limits = stackimg._WIDTH_PATTERNS, stackimg._WIDTH_BYTES
+    for what, si in (('memory', StackImage.from_array(patterns)), ('a file', StackImage(path))):
+        modes, load = [], si.loadImage
+
+        def counted(rmode, stack=1, load=load, modes=modes):
+            modes.append(rmode)
+            return load(rmode=rmode, stack=stack)
+        si.loadImage = counted
+        for limit, count in ((limits, 6), ((4, limits[1]), 4), ((200, 4 * 190 * 200 * 3), 3)):
+            stackimg._WIDTH_PATTERNS, stackimg._WIDTH_BYTES = limit
+            try:
+                got, lines, _ = printed(si._measure_sigma, 'map', settings['img_center'], 10)
+            finally:
+                stackimg._WIDTH_PATTERNS, stackimg._WIDTH_BYTES = limits
+            if lines[0][5] != ('the 6 patterns' if count == 6 else f'{count} of the 6 patterns') \
+                    or not abs(got - sigma) <= (0.5 if count < 6 else 0):
+                bad.append(f'from {what}, {count} patterns: {lines[0][0]}, not {sigma}')
+        if EL_MORE in modes or not modes:
+            bad.append(f'from {what}: the whole scan was loaded for the width')
+        del si.loadImage
+    try:
+        os.remove(cudb)
+    except OSError:
+        pass
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS sigma {sigma:g} for spots with a standard deviation of 3 pixels and 3.5 for '
+          'al.img, the same maps and index bit for bit as with it given, and an error without spots')
 
 
 def case_phasedecide(dbfn, tmp):
@@ -4376,6 +4504,11 @@ def check_phasemap(dbfn):
     line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
     ok = code == 0 and line is not None and line.startswith('RESULT PASS')
     results.append(('phase map: calibration', ok, line[7:] if line else child_failure(code, err)))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('peakwidth', dbfn, tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('phase map: peak width', ok, line[7:] if line else child_failure(code, err)))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         code, out, err = run_child('phasedecide', dbfn, tmp)
         line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
@@ -5013,6 +5146,8 @@ if __name__ == '__main__':
             case_phaseonly(*rest)
         elif kind == 'calibration':
             case_calibration(*rest)
+        elif kind == 'peakwidth':
+            case_peakwidth(*rest)
         elif kind == 'phasedecide':
             case_phasedecide(*rest)
         elif kind == 'phasedecidelicense':
