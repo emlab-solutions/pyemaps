@@ -25,8 +25,8 @@ atomic potential, added up. Pass it wherever a potential goes: to
    lens.show(potential, 'potential')
 
 The unit cell is filled from the space group by
-:py:meth:`~pyemaps.crystals.Crystal.generateMxtal`, and emaps computes the potential. Each
-atom's potential comes from its electron scattering factor, as emaps' structure factors have
+:py:meth:`~pyemaps.crystals.Crystal.generateMxtal`, and pyEMAPS computes the potential. Each
+atom's potential comes from its electron scattering factor, as pyEMAPS' structure factors have
 it, with its Debye–Waller factor and occupancy. The beam is along the zone axis. *x_axis* sets
 the direction along the map's columns; by default, it's the shortest lattice direction
 perpendicular to the zone axis. *shift* moves the crystal on the map.

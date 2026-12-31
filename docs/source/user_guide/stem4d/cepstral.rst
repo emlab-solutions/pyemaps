@@ -86,8 +86,8 @@ image. A mask on single peaks images the strength of particular harmonics.
 :py:meth:`~pyemaps.stackimg.StackImage.cepstrum`, and the radii are in cepstral pixels. To choose
 them, look at one pattern's cepstrum, or at the mean of a few.
 
-The cepstra themselves aren't kept: emaps computes only the part of each under the detectors. So
-large scans need no more memory than for the scan, and take less time. The power cepstrum of a
+The cepstra themselves aren't kept: pyEMAPS computes only the part of each under the detectors.
+So large scans need no more memory than for the scan, and take less time. The power cepstrum of a
 256 x 256 scan of 124 x 124 pixel patterns, over a ring of 8 to 40 pixels, took these times on a
 2019 laptop, with 12 CPU threads and a GeForce GTX 1650:
 
@@ -126,4 +126,4 @@ them, for the virtual detectors of :doc:`imaging` and the other methods for scan
    cepstra = StackImage.from_array(diff, scan_shape=(30, 30))
    mean = cepstra.averagePattern()
 
-These are computed in emaps, and the results are stored as floats.
+The results are stored as floats.
