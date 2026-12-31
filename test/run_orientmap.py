@@ -470,6 +470,43 @@ def c_phasemap_save_load():
     return "each phase's orientation map keeps every field; an older file's orientations corrected"
 
 
+def c_phases_only():
+    from pyemaps.phasemap import PhaseMap
+    one, two = np.zeros((2, 3)), np.zeros((2, 3, 2))
+    score = np.arange(12.0).reshape(2, 3, 2) / 16      # exact in single precision
+    phase = np.array([[0, 1, -1], [1, 1, 0]])
+    evidence = dict(peaks=np.array([12.5], np.float32), counts=np.array([1, 0, 0, 0, 0, 0]),
+                    rindex=np.zeros((6, 2)), indexed=np.zeros((6, 2), bool),
+                    spacings=[np.array([0.4]), np.array([0.3, 0.5])])
+    pm = PhaseMap(['a', 'b'], [], phase, one.astype(bool), one, one, score, two * np.nan,
+                  two * np.nan, params=dict(orientations=False), chance=score / 2, corrected=score / 4,
+                  evidence=evidence, scan_shape=(2, 3))
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    with tempfile.TemporaryDirectory() as tmp:
+        fn = os.path.join(tmp, 'phases.npz')
+        pm.save(fn)
+        pm2 = PhaseMap.load(fn)
+    for m in (pm, pm2):
+        assert m.maps == [] and m.scan_shape == (2, 3) and m.params == dict(orientations=False), m
+        assert np.array_equal(m.phase, phase) and np.array_equal(m.spacing, score), 'phase, spacing'
+        assert np.array_equal(m.corrected, score / 4) and np.isnan(m.explained).all(), 'scores'
+        assert len(m._evidence['spacings']) == 2, 'what decide needs'
+        for kind in ('phase', 'confidence', 'spacing', 'chance', 'corrected'):
+            plt.close(m.show(kind, show=False))
+        for what, fn in [('orientation', m.orientation), ('ipf_colors', m.ipf_colors)] + [
+                (kind, lambda kind=kind: m.show(kind, show=False))
+                for kind in ('ipf', 'explained', 'predicted')]:
+            try:
+                fn()
+            except ValueError as e:
+                assert 'orientations=False' in str(e), e
+            else:
+                raise AssertionError(f'{what} of a map without orientations')
+    return 'a map without orientations: saved, loaded and drawn; asking for orientations says why not'
+
+
 def c_numpy_params():
     from pyemaps.orientmap import OrientationMap
     from pyemaps.phasemap import PhaseMap
@@ -539,6 +576,7 @@ def main():
                      ('corners of older databases and maps', c_older_corners),
                      ('save and load', c_save_load),
                      ('save and load a phase map', c_phasemap_save_load),
+                     ('a phase map without orientations', c_phases_only),
                      ('save and load NumPy settings', c_numpy_params),
                      ('plots', c_show)):
         check(name, fn)
