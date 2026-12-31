@@ -64,7 +64,8 @@ results; ``pyemaps -cp notebooks`` copies it to run yourself.
 is. The default (0.825) suits clean patterns such as selected area diffraction, but in a scan
 the spots are often fainter and noisier, and it can miss them all. Try 0.6 to 0.7, with
 *min_snr* 3 to keep the background out of the peak list. A higher *min_snr*, such as 5, starts
-dropping weak real peaks.
+dropping weak real peaks. :ref:`scan-settings` has a table of what each setting does, with the voltage
+and precession.
 
 The direct beam's background is taken out of each pattern before the search, as in *indexImage*,
 so that the spots on the beam's shoulder are found too (see :doc:`indexing`). Without them a

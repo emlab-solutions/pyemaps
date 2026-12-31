@@ -85,7 +85,8 @@ phases are known, small errors in them left patterns ambiguous and larger ones g
 
 If you leave them out, *mapPhases* takes the camera constant from the file's calibration and measures
 the centre on the scan, or stops if it can't. That calibration can be several percent off, so check it
-on a known crystal first: :ref:`scan-calibration` tells how.
+on a known crystal first: :ref:`scan-calibration` tells how. For the voltage, precession, and the peak
+width and search settings, see :ref:`scan-settings`.
 
 The sample *al_cu_phasemap.py* maps a synthetic scan of five aluminium and copper grains and
 compares the map with the truth: all 196 patterns are decided, and correctly. Its crystal structures are refined ones from the

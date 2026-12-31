@@ -243,6 +243,57 @@ Values you give are used as they are, without these checks.
    (256, 256) for *img_center* when they weren't given, and *generateBDF* put the detector at (0, 0), the
    pattern's corner. To repeat such a result, give those values.
 
+.. _scan-settings:
+
+Voltage, precession and the peak search
+---------------------------------------
+
+The other values have defaults that suit many scans. This table says what each one does to the maps. The
+figures come from the two samples, synthetic scans whose answers are known: *al_cu_phasemap.py*, with
+196 patterns for the phases, and *al_orientmap.py*, with 144 noisy patterns for the orientations. Their
+spots have a *sigma* of 3 pixels.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 16 60
+
+   * - Setting
+     - Default
+     - What it does
+   * - High voltage: ``EMC(vt=300)`` in *generateDPDB*
+     - 200 kV
+     - Only the database depends on it, so make the database at the microscope's voltage. The phases
+       don't change: they were all right with databases made at 80, 200 and 300 kV. Orientations
+       suffer a little: 134 of the 144 were reliable at the right voltage, 200 kV, 127 at 300 kV and
+       111 at 80 kV.
+   * - Precession angle
+     - not a setting
+     - Use the same database as without precession. On simulated aluminium patterns precessed by 1.5
+       degrees, it gave 98% right orientations. A database with a wider *excitation* range has more
+       reflections in each pattern, but fewer orientations stood out from the rest.
+   * - *sigma*, the peak width
+     - 2 pixels
+     - About half the spots' full width at half maximum. It doesn't have to be exact: with 2 to 5,
+       every phase was right. With 1.5, 85 of the 196 patterns stayed undecided and one was wrong.
+   * - *search_box*
+     - 10 pixels
+     - 3 to 4 times *sigma*, and smaller than the distance between neighbouring spots, 12 pixels
+       here: a box that takes in a neighbour shifts the spot's position. With 20 pixels, a third of
+       the positions were more than 1 pixel off, 55 patterns stayed undecided and 31 got the wrong
+       phase.
+   * - *rmin*
+     - 7 pixels
+     - Leaves out the direct beam. Keep it smaller than the distance of the innermost spots: with 25
+       pixels, 110 patterns stayed undecided.
+   * - *peak_threshold* and *min_snr*
+     - 0.825 and 0
+     - How closely a peak must match the expected shape, and how far it must stand out from the
+       noise. For noisy scans, try 0.6 and 3: they made 134 of the 144 orientations reliable, against
+       116 with the defaults.
+
+A map's *params* records all of them except the database's voltage, which you have to note yourself. A
+DigitalMicrograph or EMD file often tells the scan's: ``read_image('scan.dm4').metadata['high_voltage_kV']``.
+
 .. _diffraction-or-not:
 
 Does a file hold diffraction patterns?
