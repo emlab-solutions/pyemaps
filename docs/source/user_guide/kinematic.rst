@@ -128,8 +128,8 @@ Large unit cells
 ----------------
 
 A kinematic pattern is made from its beams: the reciprocal lattice points within *gmax* of the
-origin that lie close enough to the Ewald sphere, within the excitation error limits. emaps takes
-at most 50,000 beams. The built-in crystals stay far below that: BiMnO\ :sub:`3`, the one with
+origin that lie close enough to the Ewald sphere, within the excitation error limits. pyEMAPS
+takes at most 50,000 beams. The built-in crystals stay far below that: BiMnO\ :sub:`3`, the one with
 the most, has 4,975 at the default controls, 11,179 in CBED mode. A crystal with a large unit
 cell can pass the limit, and :py:meth:`~pyemaps.crystals.Crystal.generateDP` then raises a
 :py:class:`~pyemaps.errors.DPError` that says so:

@@ -49,5 +49,5 @@ Leaving the direct beam out of the mask keeps it from dominating the correlation
 :py:meth:`~pyemaps.stackimg.StackImage.mapOrientation` can group similar patterns itself, and index
 one average per group (see :doc:`orientation`).
 
-These are computed in emaps. The correlations are true correlation coefficients over the mask's
+The correlations are true correlation coefficients over the mask's
 pixels.

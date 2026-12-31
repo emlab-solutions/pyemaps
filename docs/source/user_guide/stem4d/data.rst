@@ -63,7 +63,7 @@ or 64 kB. Three things need room for them:
   converts them to 32-bit floats unless they are 16-bit integers;
 - pyEMAPS' copy, in memory, or in a temporary file if it would take more than a quarter of the
   memory available (*in_memory* decides instead, if given);
-- emaps' own copy, which it keeps in memory while it analyses the scan.
+- a second copy, kept in memory while the scan is analysed.
 
 So a scan needs about twice its size in free memory, and more while it is read: a 64 x 64
 scan of 256 x 256 patterns, 1.1 GB in floats, needs about 2.2 GB; a 256 x 256 scan of them,

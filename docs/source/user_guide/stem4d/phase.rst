@@ -43,7 +43,7 @@ result, a :py:class:`~pyemaps.phasemap.PhaseMap`, holds each phase's orientation
 Indexing alone can't tell phases apart: it matches the angles and length ratios of the peaks, so
 a database also indexes the patterns of a phase with a similar structure. Aluminium and copper,
 both FCC with lattice constants 4.05 and 3.61 Å, give the same angles 12% apart in scale, and
-each one's database indexes most of the other's patterns. emaps decides with the peaks'
+each one's database indexes most of the other's patterns. pyEMAPS decides with the peaks'
 distances from the pattern centre instead: with the camera constant *cc*, they match one
 phase's reflection spacings and not the other's. This **spacing score** needs no orientation.
 Each phase is also scored on its indexing, the share of the peaks it explains and of its

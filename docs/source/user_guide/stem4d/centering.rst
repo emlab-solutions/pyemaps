@@ -122,7 +122,7 @@ patterns. Center first, so the averaged patterns line up:
    smoothed = centered.averageNeighbors(3)
    ret, adf = smoothed.generateBDF(center=(263.0, 263.0), rads=(50.0, 200.0))
 
-These are computed in emaps, for every type of scan.
+These work for every type of scan.
 :py:meth:`~pyemaps.stackimg.StackImage.findShifts` searches every whole-pixel shift up to
 *max_shift*, so it can't stop at a local best, and the patterns on the scan's edges are averaged
 over the neighbors they have.

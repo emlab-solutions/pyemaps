@@ -95,8 +95,8 @@ center:
 
 Each map holds one operation's score at each scan point. On a zone axis the scores are high;
 as the crystal tilts, they fall, and a mirror holds where the tilt keeps its line, so the
-mirror maps show which way the crystal tilts. The scores are computed in emaps, the patterns
-spread over the processor's cores.
+mirror maps show which way the crystal tilts. The patterns are spread over the processor's
+cores.
 
 The sample *symmetry_map.py* simulates its own scan, so nothing needs downloading: 9 x 9
 Silicon [001] CBED patterns, made with pyEMAPS' Bloch-wave method and counting noise, of a
