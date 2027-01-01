@@ -8,8 +8,8 @@
 # combination with the separately licensed backend, emaps.
 
 """
-Make the landing page's two GPU charts as inline SVGs that it includes with `.. raw:: html`, each
-with a table of its numbers. Their colours come from custom.css (.pe-gpu-chart), so they follow the
+Make the dynamic diffraction guide's two GPU charts (docs/source/user_guide/dynamic.rst) as inline
+SVGs that it includes with `.. raw:: html`, each with a table of its numbers. Their colours come from custom.css (.pe-gpu-chart), so they follow the
 light and dark themes; each bar's tooltip gives its times.
 
 - docs/source/_static/gpu_speedup.html: how much faster three large Bloch runs are on an NVIDIA
@@ -38,7 +38,7 @@ RUNS = [  # name, strong beams, laptop speed-up, laptop CPU s, laptop GPU s, des
 LAPTOP = 'Laptop: GTX 1650 vs 12 CPU threads'
 DESKTOP = 'Desktop: RTX 5070 Ti vs 24 CPU threads'
 
-W = 440                       # drawn at about its own width, in half the landing page
+W = 440                       # drawn at about its own width
 X0, X1, XMAX = 142, 400, 12.0
 Y0, PITCH, BAR, GAP = 62, 50, 14, 2
 H = Y0 + len(RUNS) * PITCH + 18

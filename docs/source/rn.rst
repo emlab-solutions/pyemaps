@@ -44,10 +44,14 @@ Orientations
 ~~~~~~~~~~~~
 
 - Orientations were turned 180 degrees about the beam, which is wrong for every
-  tilted grain. They're now right. The fit of each pattern to the database is also
-  up to a degree more accurate.
+  tilted grain. They're now right.
   :py:meth:`OrientationMap.load <pyemaps.orientmap.OrientationMap.load>` turns the
   orientations of a map saved by an earlier version.
+- Each point now gets the exact orientation of the database pattern it matched, which
+  was up to a degree off before. Typical errors aren't smaller, though, because the
+  matches tend to be tilted slightly too far. On simulated aluminium patterns they
+  are about 0.4 degrees within a degree of a zone axis, and 1 to 1.5 degrees at tilts
+  of 2 to 3 degrees: up to 0.3 degrees larger than before.
 - Patterns are also matched with the mirror images of the database's patterns.
   Half of a crystal's orientations need this: their patterns got a wrong
   orientation before, or none. The new

@@ -8,7 +8,7 @@
 # combination with the separately licensed backend, emaps.
 """
 Times Cepstral STEM images (StackImage.cepstralImage) on the CPU and on the NVIDIA GPU: the
-numbers of the landing page's chart (docs/scripts/gpu_speedup_chart.py).
+numbers of the GPU guide's chart (docs/scripts/gpu_speedup_chart.py).
 
     python cepstral_timing.py            # each case once on each device, a minute or two
     python cepstral_timing.py -n 3       # three times, in turn: the medians
