@@ -67,8 +67,14 @@ _SCAN_KEYS = __import__('itertools').count(1)
 # What emaps' loaded-pattern buffer holds: the source key (StackImage._scan_key) of the scan
 # StackImage._scan_for loaded whole last, or None. Anything else that loads, changes or frees
 # the buffer clears it: loadImage, generateBDF and generateMaskedImage (through loadImage),
-# and deleting any StackImage (which frees it).
+# and deleting the StackImage that uses the buffer (which frees it).
 _loaded_scan = None
+
+# The id() of the StackImage that uses emaps' 4D-STEM memory, or None. emaps has one set for the
+# process: the patterns loaded, the peak search's images and the diffraction pattern database.
+# Only this StackImage's deletion frees it. Python's garbage collector can delete an unused one
+# at any moment, such as in the middle of another one's orientation map (StackImage._use_emaps).
+_emaps_user = None
 
 # A scan pyEMAPS makes or reads is held in memory if it takes at most this share of the memory
 # that would be available without it; a larger one goes to a temporary file. emaps keeps its own
@@ -1359,15 +1365,24 @@ class StackImage():
         self._camera_constant = None
         self._key = next(_SCAN_KEYS)
 
+    def _use_emaps(self):
+        """Make emaps' 4D-STEM memory this image's, so that deleting another image doesn't free
+        it. Called before a pattern, a scan or a database is loaded for this image."""
+        global _emaps_user
+        _emaps_user = id(self)
+
     def __del__(self):
-        # At interpreter exit, the stem4d extension module can be torn down
-        # before this object, leaving freeStem4d as None. The process is ending
-        # then, so there is nothing left to free.
-        global _loaded_scan
-        _loaded_scan = None
-        free = getattr(stem4d, 'freeStem4d', None)
-        if callable(free):
-            free()
+        global _loaded_scan, _emaps_user
+        # free emaps' memory, unless another image is using it
+        if _emaps_user == id(self):
+            _emaps_user = None
+            _loaded_scan = None
+            # At interpreter exit, the stem4d extension module can be torn down
+            # before this object, leaving freeStem4d as None. The process is ending
+            # then, so there is nothing left to free.
+            free = getattr(stem4d, 'freeStem4d', None)
+            if callable(free):
+                free()
         # a memory-mapped scan's file: unmapped first, as Windows can't remove a mapped file
         path = getattr(self, '_stack_file', None)
         if path:
@@ -1585,6 +1600,7 @@ class StackImage():
             found. A license problem is also explained in a printed message.
         """
         global _loaded_scan
+        self._use_emaps()
         _loaded_scan = None
         img_format = self.nformat
         if img_format != E_NPY and img_format != E_SH and img_format != E_RAW:
@@ -2112,6 +2128,7 @@ class StackImage():
 
         # loading theoretical diffraction image database 
         # generated from pyemaps dpgen module
+        self._use_emaps()
         ret, mr, mc = StackImage.loadDPDB(dpdbfn, bShowDBMap=True)
         if ret != 0:
             raise XDPImageError("Error loading theoretical diffraction pattern datanase")
@@ -2627,6 +2644,7 @@ class StackImage():
         if soption == 0:
             raise XDPImageError('Both scaling factors out of range')
 
+        self._use_emaps()
         ret, _, _ = StackImage.loadDPDB(dpdbfn, bShowDBMap=False)
         if ret != 0:
             raise XDPImageError("Error loading theoretical diffraction pattern database")
@@ -2900,6 +2918,7 @@ class StackImage():
     def _score_scan(self, phases, npat, search, rmax, read_phase, score, progress):
         # mapPhases without the orientations: read each database's reflection spacings, then score
         # each pattern's peaks for every phase
+        self._use_emaps()
         for p, dpdbfn in enumerate(phases.values()):
             if StackImage.loadDPDB(dpdbfn, bShowDBMap=False)[0] != 0:
                 raise XDPImageError("Error loading theoretical diffraction pattern database")
@@ -3080,6 +3099,7 @@ class StackImage():
         global _loaded_scan
         _need_scan_routines(what)
         key = self._scan_key()
+        self._use_emaps()           # also when a copy of this image loaded the scan
         if key is None or key != _loaded_scan:
             try:
                 self.loadImage(rmode=EL_MORE)
