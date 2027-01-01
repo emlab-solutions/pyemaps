@@ -45,8 +45,9 @@ program (MIT license) that serves language models on your own computer. For answ
 
 * an **NVIDIA GPU with 8 GB of memory** or more, with a current NVIDIA driver;
 * **16 GB of memory** in the computer;
-* about **10 GB of free disk space**: 6.6 GB for the model, and about 3.4 GB for Ollama, most
-  of it GPU libraries;
+* about **11 GB of free disk space**: 6.6 GB for the model, and about 4 GB for Ollama, most of
+  it GPU libraries. Both go on the drive with your user folder, usually C:, unless you
+  :ref:`choose another <assistant-disk>`;
 * 64-bit Windows, as for pyEMAPS, and an internet connection once, to download Ollama and the
   model. After that, the assistant works offline.
 
@@ -83,8 +84,21 @@ Install
 
    It checks your computer and Ollama, asks before downloading the model (qwen3.5:9b, about
    6.6 GB), makes the assistant's copy of it, *qwen3-5-9b-16k*, which reads up to 16,384 tokens
-   of conversation at a time, and asks a first question to show that everything works. It
-   warns if part of the model runs on the CPU.
+   of conversation at a time, and asks a first question to show that everything works. The copy
+   shares the model's file, so it takes no more disk space. Setup warns if part of the model
+   runs on the CPU, but it doesn't check the free disk space.
+
+.. _assistant-disk:
+
+To keep Ollama and the model off the drive with your user folder:
+
+* for the model, set the environment variable ``OLLAMA_MODELS`` to a folder on another drive in
+  your Windows account's settings, then quit Ollama from its icon and start it again, before you
+  run ``pyemaps -a setup``;
+* for Ollama itself, run its installer from a command prompt with the folder, as in
+  ``OllamaSetup.exe /DIR="D:\Ollama"``.
+
+Both are Ollama's own settings; see its `Windows page <https://docs.ollama.com/windows>`_.
 
 Chat
 ----

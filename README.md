@@ -117,7 +117,8 @@ rest stay on the CPU. See
 runs on your computer and answers by running pyEMAPS: pyEMAPS does the calculations, and the
 model chooses them and explains their results. Every calculation is listed as it runs and saved
 as code in a notebook, so you can check any number. It needs [Ollama](https://ollama.com), an
-NVIDIA GPU with 8 GB of memory and 16 GB of RAM:
+NVIDIA GPU with 8 GB of memory, 16 GB of RAM and about 11 GB of free disk space for Ollama and
+the model:
 
 ```
 pip install "pyemaps[assistant]"
