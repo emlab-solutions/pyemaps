@@ -218,14 +218,14 @@ Limitations
 -----------
 
 * **It can be wrong.** pyEMAPS' tests ask 11 crystal and 16 4D-STEM questions, three times each.
-  On an RTX 5070 Ti, Qwen3.5 9B answered 30 or 31 of the 33 crystal questions and 46 or 47 of
-  the 48 4D-STEM questions correctly in its first runs, and all of them once the tools and
-  instructions were changed for those misses. The misses included an empty answer, a detector
-  too large for a bright field image, a "how do I" question answered by running the analysis,
-  another crystal's numbers given for one that isn't built in, and the (111) beam along [110]
-  reported as missing instead of by the {111} beams that are in that zone. Questions unlike the
-  tests can still go wrong in such ways. It can also add a wrong remark to a right number, such
-  as that a d-spacing was "calculated at 200 kV".
+  In the latest run, on an RTX 5070 Ti, Qwen3.5 9B answered all 33 crystal questions and 47 of
+  the 48 4D-STEM questions correctly. The miss: asked for the orientations in a scan that has no
+  spot patterns, it said so, then mapped another sample scan instead. Misses in earlier runs
+  included an empty answer, a detector too large for a bright field image, a "how do I" question
+  answered by running the analysis, and another crystal's numbers given for one that isn't built
+  in. Questions unlike the tests can go wrong in such ways too. It can also add a wrong remark to
+  a right number, such as that a d-spacing was "calculated at 200 kV". Check that an answer is
+  about the scan and the crystal you asked for.
 * **It sees numbers, not pictures.** It doesn't look at the pattern windows, your images or the
   plots; it can't tell you what a picture shows beyond the numbers its tools return.
 * **Only what its tools do.** Built-in crystals only, not CIF files; patterns and Bloch beams at

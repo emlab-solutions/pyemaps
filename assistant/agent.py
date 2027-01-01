@@ -24,8 +24,8 @@ import urllib.parse
 import urllib.request
 
 #: The model the assistant uses unless told otherwise: Qwen3.5 9B with a 16k context, which
-#: ``pyemaps -a setup`` makes. It answered 47 of 48 test questions on 4D-STEM and 31 of 33 on
-#: crystals in pyEMAPS' trial (2026-12-13).
+#: ``pyemaps -a setup`` makes. It answered 47 of 48 test questions on 4D-STEM and all 33 on
+#: crystals in pyEMAPS' trial (2027-01-01).
 DEFAULT_MODEL = 'qwen3-5-9b-16k'
 
 #: Where the chat API is, unless the environment variable PYEMAPS_ASSISTANT_URL names another
