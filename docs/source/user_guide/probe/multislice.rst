@@ -39,7 +39,7 @@ with ``pyemaps -l trial`` (see :doc:`../../free_and_licensed`). Without a licens
 A list of thicknesses gives the waves at each from one pass through the crystal. The crystal
 repeats along the zone axis (``crystal_repeats()['period']``), so the slices of one repeat,
 about *slice_thickness* = 2 Å each, serve for every repeat, and each thickness is rounded to a
-whole number of slices. emaps computes everything: each slice's potential, from its atoms,
+whole number of slices. pyEMAPS computes everything: each slice's potential, from its atoms,
 its transmission function, and the propagation between slices.
 
 **Sampling.** The slices are band-limited to 2/3 of the map's largest spatial frequency,
@@ -50,7 +50,7 @@ with 0.25 Å, 93%. A larger map makes finer angles in a CBED pattern or Ronchigr
 pixel there is ``1 / size``.
 
 The beam is along the zone axis, and there is no absorption or thermal diffuse scattering. For
-silicon [001], the beam intensities agree with emaps' Bloch-wave calculation, which includes
+silicon [001], the beam intensities agree with pyEMAPS' Bloch-wave calculation, which includes
 absorption, within 5% up to 200 Å.
 
 The sample *crystal_thickness.py* shows silicon [110] at three thicknesses: the HREM images,

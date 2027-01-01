@@ -151,7 +151,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
          :img-alt: Orientation map of a synthetic aluminium scan, in inverse pole figure colours
 
          An orientation map of a synthetic Aluminium 4D-STEM scan, compared with the true
-         orientations.
+         orientations. Experimental.
 
          Guide: :doc:`user_guide/stem4d/orientation`.
          Notebook: :doc:`al_orientmap.ipynb <notebooks/al_orientmap>`
@@ -161,7 +161,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
          :img-alt: Phase map of a synthetic scan of aluminium and copper grains
 
          A phase map of a synthetic 4D-STEM scan of aluminium and copper grains, compared with
-         the true phases.
+         the true phases. Experimental.
 
          Guide: :doc:`user_guide/stem4d/phase`.
          Notebook: :doc:`al_cu_phasemap.ipynb <notebooks/al_cu_phasemap>`

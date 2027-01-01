@@ -72,7 +72,7 @@ dead pixels or a beam stop. The components and the mean are NaN at the pixels le
 Large scans
 -----------
 
-The analysis runs in emaps with Intel MKL, in double precision, over the processor's cores; its
+The analysis runs with Intel MKL, in double precision, over the processor's cores; its
 results don't depend on the number of cores. With ``method='exact'``, it finds the eigenvectors
 of the matrix of the patterns' products with one another, for up to 2048 patterns. With
 ``method='randomized'``, for any number of patterns, it uses a randomized SVD (N. Halko,

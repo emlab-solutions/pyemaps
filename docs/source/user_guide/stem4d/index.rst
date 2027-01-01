@@ -4,9 +4,8 @@
 In 4D-STEM, a camera records the whole diffraction pattern at every position of a scanning
 electron probe. pyEMAPS indexes those patterns against simulated databases to find the crystal
 orientation and phase, makes images with virtual detectors, and groups, averages and transforms
-the patterns themselves. The 4D-STEM features are advanced features, computed in emaps: try
-them free with ``pyemaps -l trial`` (see :doc:`../../free_and_licensed`). Reading
-data files needs no license.
+the patterns themselves. The 4D-STEM features are advanced features: try them free with
+``pyemaps -l trial`` (see :doc:`../../free_and_licensed`). Reading data files needs no license.
 
 .. grid:: 1 2 3 3
    :gutter: 2
@@ -21,13 +20,13 @@ data files needs no license.
       :link: orientation
       :link-type: doc
 
-      Index every pattern of a scan and map the crystal orientation.
+      Index every pattern of a scan and map the crystal orientation. Experimental.
 
    .. grid-item-card:: Phase mapping of a 4D-STEM scan
       :link: phase
       :link-type: doc
 
-      Find which of several crystal phases each pattern belongs to.
+      Find which of several crystal phases each pattern belongs to. Experimental.
 
    .. grid-item-card:: Virtual detector imaging
       :link: imaging

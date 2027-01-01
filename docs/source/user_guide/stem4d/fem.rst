@@ -72,7 +72,7 @@ the scan: regions with more order of that ring's spacing are brighter.
    plt.imshow(vmap)
    plt.show()
 
-Every variance is computed in emaps, which reads each pattern once for all its rings.
+Each pattern is read once for all its rings.
 
 The sample *fem.py* makes this figure from *adftest900.im3*, the 4D-STEM test scan: the
 fluctuation spectrum, the map of its strongest ring, and, with

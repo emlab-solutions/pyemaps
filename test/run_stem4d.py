@@ -38,6 +38,15 @@ What it checks:
   within 1 degree of their orientation, al.img within 0.5 degrees of the baseline, and with
   the same result as indexImage (the baseline) when searched as it is, the blank one
   unindexed, and nothing printed for each pattern.
+- tilted patterns: synthetic Aluminium patterns 2 to 4 degrees off their zone axes come back within
+  1.5 degrees of their orientation, with no allowance for a turn, in both of the orientation region's
+  mirror halves; the spots drawn for a match and their indices agree with its orientation. The
+  zone axis patterns above can't test that: a turn of 180 degrees about the beam leaves them alike.
+  With emaps 2.16.0 or earlier, which matches one half only, the other half is skipped.
+- grouped: mapOrientation's group option finds the grains of a noisy synthetic scan, gives every
+  pattern of a grain the result of indexing the grain's average, and indexes a pattern unlike the
+  others on its own, exactly as without the option; the same from a file, from memory and in small
+  batches, and with the groups given as labels.
 - explained: the share of the found peaks' intensity a match indexes agrees with the engine's own
   peak list, on al.img and on two overlapping grains, and indexing the same peaks again leaves no
   marks from the first match. emaps 2.15.0 and earlier don't have it, so the check is skipped there.
@@ -54,6 +63,20 @@ What it checks:
   a phase, nothing printed for each pattern, and PhaseMap save and load agreeing. Without a
   license (LOCALAPPDATA and PROGRAMDATA at an empty folder), phaseMapBegin returns the
   no-license code.
+- only the phases: mapPhases with orientations=False gives, bit for bit, the full run's phases and
+  spacing scores at several settings, from one peak search per pattern and no indexing; it has no
+  orientations and says so when asked for them; decide, save and load work on it, and stopping it
+  keeps the patterns done.
+- measured center: every other function that takes a pattern center gives the same result, bit for
+  bit, without one as with the measured one given, prints it, and stops on patterns without a
+  direct beam and, where one center must fit the whole scan, on a beam that moves.
+- calibration: without cc and img_center, mapPhases, mapOrientation and indexImage use the file's camera
+  constant and the center measured on the scan, print both, and give the same map, bit for bit, as
+  with those values given, without loading the whole scan; they stop, saying why, on a scan without a calibration, one whose beam
+  moves (until centerPatterns has centered it), and al.img, with two spots as bright.
+- peak width: without sigma, the same three measure the diffraction spots, print it and give the
+  same map or index, bit for bit, as with that value given; without spots, they stop and say what
+  to give.
 - rmax and database reach: al.img indexes the same with rmax=None and with the automatic
   radius given explicitly (on an emaps without rmax, setting it says a newer emaps is needed);
   rmax must exceed rmin; no reach warning for al.img with its database, a warning when the
@@ -332,10 +355,11 @@ def zone_orientation(zone, angle, basis):
     return np.array([c * x + s * y, -s * x + c * y, b])
 
 
-def cubic_misorientation(U1, U2):
+def cubic_misorientation(U1, U2, turn=True):
     '''
-    Smallest rotation angle (degrees) between two orientations, over the cubic rotations and
-    a 180 degree turn about the beam (which a zero-order pattern can't tell apart).
+    Smallest rotation angle (degrees) between two orientations, over the cubic rotations and,
+    with *turn*, a 180 degree turn about the beam: it leaves a pattern with a zone axis along the
+    beam as it is. A tilted pattern does change, so test those with turn=False.
     '''
     import itertools
     import numpy as np
@@ -346,7 +370,7 @@ def cubic_misorientation(U1, U2):
             S[range(3), p] = sg
             if np.linalg.det(S) < 0:
                 continue
-            for E in (np.eye(3), np.diag([-1.0, -1.0, 1.0])):
+            for E in (np.eye(3), np.diag([-1.0, -1.0, 1.0]))[:2 if turn else 1]:
                 M = E @ U1 @ S @ U2.T
                 best = min(best, np.degrees(np.arccos(np.clip((np.trace(M) - 1) / 2, -1, 1))))
     return best
@@ -397,8 +421,11 @@ def case_orientmap(dbfn, tmp):
         print(f'MAP {zone}: misorientation {mis:.3f} deg, reliability {flat(m.rindex)[i]:.2f}, '
               f'{flat(m.nindexed)[i]} indexed')
         # [012]: a bright row of spots, so other orientations about it score a little higher; the
-        # right one is taken for the peaks it explains, with a reliability index of 0 (near_best)
-        ok = flat(m.rindex)[i] == 0 if zone == (0, 1, 2) and has_near_best else flat(m.reliable())[i]
+        # right one is taken for the peaks it explains, with a reliability index of 0 (near_best),
+        # and is reliable by its lead with an emaps that gives it
+        ok = flat(m.reliable())[i]
+        if zone == (0, 1, 2) and has_near_best:
+            ok = flat(m.rindex)[i] == 0 and (ok or not backend_has_lead())
         if mis > 1.0 or not ok:
             bad.append(f'{zone}: {mis:.2f} deg, reliability {flat(m.rindex)[i]:.2f}')
     print(f'MAPAL {base.dp[0, 0]} {base.rotation[0, 0]:.3f} {base.rindex[0, 0]:.4f} '
@@ -414,6 +441,267 @@ def case_orientmap(dbfn, tmp):
     else:
         print(f'RESULT PASS {len(MAP_ZONES)} synthetic orientations within 1 degree; '
               f'blank pattern not indexed')
+
+
+# Tilted patterns: zone axis, tilt in degrees and its direction in steps of 45 degrees. Each has
+# one answer: either half a turn about its zone axis is a symmetry of the crystal, or the reflections
+# of other zones tell the two apart. The first ones match their database pattern as it is, the
+# others its mirror image.
+TILTED = [((0, 0, 1), 2.0, 2), ((0, 0, 1), 4.0, 7), ((0, 1, 1), 2.0, 4), ((1, 1, 2), 2.0, 1),
+          ((0, 1, 2), 4.0, 1), ((1, 1, 4), 4.0, 2)]
+TILTED_MIRRORED = [((0, 0, 1), 3.0, 0), ((0, 0, 1), 4.0, 1), ((0, 1, 2), 4.0, 3), ((1, 1, 4), 4.0, 0)]
+
+
+def tilted_orientation(zone, tilt, step, basis):
+    '''*zone* along the beam, then turned *tilt* degrees about an axis across the beam.'''
+    import numpy as np
+    a, t = np.radians(45.0 * step + 20.0), np.radians(tilt)
+    x, y = np.cos(a), np.sin(a)
+    K = np.array([[0, 0, y], [0, 0, -x], [-y, x, 0]])
+    turn = np.eye(3) + np.sin(t) * K + (1 - np.cos(t)) * K @ K
+    return turn @ zone_orientation(zone, 37.0 * step + 10.0 * tilt, basis)
+
+
+def case_tilted(dbfn):
+    '''The orientations of tilted patterns, strictly, in both mirror halves of the region.'''
+    import numpy as np
+    from pyemaps import StackImage, write_im3, OM_INDEXED
+    from pyemaps.orientmap import direct_basis, reciprocal_basis
+    from pyemaps.stackimg import stem4d, ediom, MAX_IMAGESIZE
+
+    headless_plots()
+    StackImage.loadDPDB(dbfn)
+    _, gmx = stem4d.getDPDBMetric(9)
+    A = direct_basis(gmx)
+    B = reciprocal_basis(A)
+    mirrors = hasattr(stem4d, 'getIndexMirror')
+    kinds = TILTED + (TILTED_MIRRORED if mirrors else [])
+    truth = [tilted_orientation(*k, A) for k in kinds]
+    # also the other way round, to check the drawing of a match of each kind, the last one
+    runs, bad, drawn = (list(range(len(kinds))), list(range(len(kinds)))[::-1]), [], []
+    for order in runs:
+        scan = os.path.join(os.path.dirname(dbfn), f'tilted_{os.getpid()}.im3')
+        write_im3(scan, np.array([synth_pattern(truth[i], B) for i in order]))
+        try:
+            si = StackImage(scan)
+            m = si.mapOrientation(dbfn, scan_shape=(1, len(order)), progress=False, **INDEX_PARAMS)
+        finally:
+            os.remove(scan)
+        for j, i in enumerate(order):
+            mis = (cubic_misorientation(truth[i], m.orientation[0, j], turn=False)
+                   if m.status[0, j] == OM_INDEXED else 180.0)
+            # pyEMAPS 2.19.0's were 4 degrees off or more
+            if mis > 1.5 or not m.reliable()[0, j]:
+                bad.append(f'{kinds[i]}: {mis:.1f} degrees, reliability index {m.rindex[0, j]:.1f}')
+            if bool(m.mirror[0, j]) != (i >= len(TILTED)):
+                bad.append(f'{kinds[i]}: mirror image {bool(m.mirror[0, j])}')
+        # the matched pattern as drawn, 100 pixels per 1/Angstrom, x to the right and y down
+        img = np.zeros((MAX_IMAGESIZE, MAX_IMAGESIZE), np.float32)
+        n = ediom.DPGetCurrentImage(img)
+        _, disks = ediom.getDPListKDif(n + 1)
+        U = m.orientation[0, -1]
+        for d in disks[1:]:
+            p = MAX_IMAGESIZE / 2 + 100.0 * (U @ (np.array(d[3], float) @ B))[:2]
+            drawn.append(np.hypot(d[0] - p[0], d[1] - p[1]))
+        if n < 4 or (mirrors and max(drawn) > 5.0):
+            bad.append(f'{n} reflections drawn, up to {max(drawn):.1f} pixels from where the '
+                       f'orientation puts them')
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS {len(kinds)} orientations 2 to 4 degrees off a zone axis within 1.5 degrees, '
+          + (f'{len(TILTED_MIRRORED)} of them mirror images; {len(drawn)} reflections drawn where '
+             f'their orientation puts them' if mirrors else 'in the half this emaps matches'))
+
+
+def check_tilted(dbfn):
+    code, out, err = run_child('tilted', dbfn)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    return [('tilted patterns', ok, line[7:] if line else child_failure(code, err))]
+
+
+# A 4 x 9 scan of three grains, three columns each; one point is of another orientation.
+GROUP_GRAINS = [((0, 0, 1), 3.0, 2), ((1, 1, 1), 0.0, 1), ((0, 1, 1), 2.0, 4)]
+GROUP_ODD = (2, 4), ((1, 1, 2), 0.0, 3)
+
+
+def case_grouped(dbfn):
+    '''mapOrientation with similar patterns grouped first.'''
+    import numpy as np
+    from pyemaps import StackImage, write_im3, OM_INDEXED, OM_NOT_RUN, stackimg
+    from pyemaps.orientmap import direct_basis, reciprocal_basis
+    from pyemaps.stackimg import stem4d
+
+    headless_plots()
+    StackImage.loadDPDB(dbfn)
+    _, gmx = stem4d.getDPDBMetric(9)
+    A = direct_basis(gmx)
+    B = reciprocal_basis(A)
+    shape = (4, 9)
+    grain = np.tile(np.arange(9) // 3, (4, 1))
+    odd, kind = GROUP_ODD
+    grain[odd] = 3
+    clean = [synth_pattern(tilted_orientation(*k, A), B) for k in GROUP_GRAINS + [kind]]
+    truth = [tilted_orientation(*k, A) for k in GROUP_GRAINS + [kind]]
+    rng = np.random.default_rng(5)
+    pats = np.array([rng.poisson(clean[g] * 0.4 + 5.0) for g in grain.ravel()], np.float32)
+    how = dict(INDEX_PARAMS, peak_threshold=0.6, min_snr=3.0, progress=False)
+    fields = ('status', 'dp', 'rotation', 'correlation', 'map_peak', 'rindex', 'npeaks',
+              'nindexed', 'orientation', 'explained', 'lead', 'mirror')
+    bad = []
+
+    def same(m, n, where=slice(None), at=slice(None), names=fields):
+        return [f for f in names
+                if not np.array_equal(getattr(m, f)[where], getattr(n, f)[at],
+                                      equal_nan=f in ('orientation', 'explained'))]
+
+    scan = StackImage.from_array(pats, scan_shape=shape)
+    one = scan.mapOrientation(dbfn, **how)
+    # the direct beam's shoulder reaches the innermost spots here; compared with it, all the
+    # patterns are alike at this similarity
+    m = scan.mapOrientation(dbfn, group=0.4, **how)
+    if (one.group != -1).any():
+        bad.append('a map without group has groups')
+    for g in range(3):
+        w = grain == g
+        if len(np.unique(m.group[w])) != 1 or (m.group[~w] == m.group[w][0]).any() or m.group[w][0] < 0:
+            bad.append(f'grain {g} is not one group: {m.group.tolist()}')
+            continue
+        if any(len(np.unique(getattr(m, f)[w].reshape(w.sum(), -1), axis=0)) != 1 for f in fields):
+            bad.append(f'grain {g}: its patterns have different results')
+        mis = cubic_misorientation(truth[g], m.orientation[w][0])
+        if not (m.status[w] == OM_INDEXED).all() or mis > 1.5:
+            bad.append(f'grain {g}: {mis:.1f} degrees off')
+    if m.group[odd] != -1 or same(m, one, odd, odd):
+        bad.append(f'the odd pattern: group {m.group[odd]}, differs in {same(m, one, odd, odd)}')
+    if m.params.get('group') != 0.4 or 'group' in one.params:
+        bad.append('the parameters recorded')
+
+    # from a file, which emaps reads, and in batches of one average
+    fn = os.path.join(os.path.dirname(dbfn), f'grouped_{os.getpid()}.im3')
+    write_im3(fn, pats)
+    limit = stackimg._GROUP_BYTES
+    try:
+        f = StackImage(fn).mapOrientation(dbfn, scan_shape=shape, group=0.4, **how)
+        stackimg._GROUP_BYTES = 1
+        b = scan.mapOrientation(dbfn, group=0.4, **how)
+    finally:
+        stackimg._GROUP_BYTES = limit
+        os.remove(fn)
+    for name, n in (('from a file', f), ('in batches', b)):
+        if same(m, n, names=fields + ('group',)):
+            bad.append(f'{name}: differs in {same(m, n, names=fields + ("group",))}')
+
+    # groups given as labels, one left out: the results are those of the averages
+    labels = np.where(grain == 3, -5, grain * 10 + 7)
+    n = scan.mapOrientation(dbfn, group=labels, **how)
+    averages, values, _ = scan.averageByLabel(labels)
+    a = StackImage.from_array(averages).mapOrientation(dbfn, **how)
+    for g in range(3):
+        if same(n, a, grain == g, (0, [g] * 11 if g == 1 else [g] * 12)):
+            bad.append(f'labels: grain {g} differs from its average')
+    if n.status[odd] != OM_NOT_RUN or n.group[odd] != -1 or not np.isnan(n.orientation[odd]).all():
+        bad.append('labels: a negative label was indexed')
+    if not np.array_equal(n.group[grain < 3], labels[grain < 3]) or n.params['group'] != 'labels':
+        bad.append('labels: not kept')
+
+    for g in (0, 1, 1.5, -0.2, True, '0.5', labels[:2], labels + 0.5, np.full(36, -1),
+              np.full(36, np.nan)):
+        try:
+            scan.mapOrientation(dbfn, group=g, **how)
+            bad.append(f'group {np.asarray(g).ravel()[:3]} was accepted')
+        except ValueError:
+            pass
+    print(f'RESULT FAIL {bad}' if bad else
+          'RESULT PASS 3 grains of a noisy scan grouped and indexed as one each, 1 pattern on its own '
+          'as without groups; from a file, in batches and with given labels alike')
+
+
+def check_grouped(dbfn):
+    code, out, err = run_child('grouped', dbfn)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    return [('similar patterns grouped', ok, line[7:] if line else child_failure(code, err))]
+
+
+def case_cleanup(dbfn, tmp):
+    '''
+    Another image deleted halfway through a method changes nothing. emaps holds one scan and one
+    database for the process, and deleting any image freed them (up to pyEMAPS 2.19.0): the
+    patterns after that weren't indexed, without an error. Python's garbage collector can delete
+    an unused image at any moment; here it goes at the third pattern.
+    '''
+    import numpy as np
+    from pyemaps import StackImage, stackimg
+    from pyemaps.orientmap import direct_basis, reciprocal_basis
+    from pyemaps.stackimg import stem4d
+
+    headless_plots()
+    StackImage.loadDPDB(dbfn)
+    ret, gmx = stem4d.getDPDBMetric(9)
+    A = direct_basis(gmx)
+    B = reciprocal_basis(A)
+    pats = np.array([synth_pattern(zone_orientation(z, a, A), B) for z, a in MAP_ZONES] * 2)
+    scan = StackImage.from_array(pats, (2, 4))
+    shifts = np.tile([1.25, -0.5], (len(pats), 1))
+    held, state = {}, {}
+
+    def hook(real):
+        def wrapper(*args, **kwargs):
+            state['calls'] = state.get('calls', 0) + 1
+            if state['calls'] == state.get('at'):
+                held.clear()                        # the old image is deleted here
+            return real(*args, **kwargs)
+        return wrapper
+
+    def arrays(m, names):
+        return [np.asarray(getattr(m, n)) for n in names]
+
+    indexing = dict(progress=False, **INDEX_PARAMS)
+    scoring = {k: v for k, v in indexing.items() if k not in ('scaling_option', 'filter_threshold')}
+    calls = {
+        'mapOrientation': (3, lambda: arrays(scan.mapOrientation(dbfn, **indexing),
+                                             ('status', 'dp', 'rotation', 'rindex', 'nindexed'))),
+        'mapPhases': (3, lambda: arrays(scan.mapPhases({'a': dbfn, 'b': dbfn}, orientations=False,
+                                                       **scoring), ('phase', 'best', 'spacing'))),
+        'shiftPatterns': (1, lambda: [scan.shiftPatterns(shifts)._stack]),
+    }
+    search, buffer = StackImage._search_pattern, stackimg._scan_buffer
+    bad = []
+    try:
+        StackImage._search_pattern = hook(search)
+        stackimg._scan_buffer = hook(buffer)
+        for name, (at, call) in calls.items():
+            state.clear()
+            want = call()
+            old = StackImage.from_array(pats[:4] * 0.5, (2, 2))
+            old.averagePattern()                    # it has used emaps' memory
+            held['old'] = old
+            del old
+            state.update(calls=0, at=at)
+            try:
+                got = call()
+            except Exception as e:
+                bad.append(f'{name}: {type(e).__name__}: {e}')
+                continue
+            if held:
+                bad.append(f'{name}: the old image wasn\'t deleted')
+            if not all(np.array_equal(g, w, equal_nan=True) for g, w in zip(got, want)):
+                bad.append(f'{name}: the results changed')
+            if name == 'mapOrientation' and (want[0] != 0).any():
+                bad.append(f'{name}: statuses {want[0].ravel()}')
+    finally:
+        StackImage._search_pattern, stackimg._scan_buffer = search, buffer
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS {", ".join(calls)}: the same results when another image is deleted halfway')
+
+
+def check_cleanup(dbfn):
+    import tempfile
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('cleanup', dbfn, tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    return [('another image deleted halfway', ok, line[7:] if line else child_failure(code, err))]
 
 
 def case_peaksnr():
@@ -1961,7 +2249,6 @@ def case_rings(tmp, out_file=None):
         ('threshold inf', lambda: fit_rings(img, c0, [22], threshold=np.inf)),
         ('image 1-D', lambda: fit_rings(img[0], c0, [22])),
         ('image NaN', lambda: fit_rings(np.where(xx == 3, np.nan, img), c0, [22])),
-        ('profile without center', lambda: radial_profile(img)),
         ('profile fit not a RingFit', lambda: radial_profile(img, fit=(1, 2))),
         ('profile rmax negative', lambda: radial_profile(img, c0, rmax=-1)),
         ('profile mask wrong size', lambda: radial_profile(img, c0, mask=np.ones((5, 5)))),
@@ -2159,7 +2446,6 @@ def case_symmetry(tmp, out_file=None):
         ('image 1-D', lambda: pattern_symmetry(img[0], c0)),
         ('image NaN', lambda: pattern_symmetry(np.where(xx == 3, np.nan, img), c0)),
         ('search 0', lambda: symmetry_center(img, c0, search=0)),
-        ('maps without center', lambda: si.symmetryMaps()),
         ('maps centers wrong shape', lambda: si.symmetryMaps(centers=np.ones((4, 2)))),
         ('maps pattern out of range', lambda: si.symmetryMaps(c0, pattern=sr * sc)),
         ('centers search negative', lambda: si.symmetryCenters(c0, search=-1)),
@@ -2794,6 +3080,9 @@ def run_indexing():
     ref = lines.get('file')
     results += check_nonsquare(dbfn, ref)
     results += check_orientmap(dbfn, ref)
+    results += check_tilted(dbfn)
+    results += check_grouped(dbfn)
+    results += check_cleanup(dbfn)
     results += check_phasemap(dbfn)
     results += check_firstpass(dbfn)
     results += check_rmaxreach(dbfn)
@@ -3161,6 +3450,13 @@ def backend_has_near_best():
         return 'at most' not in str(e)
     return True
 
+
+def backend_has_lead():
+    '''Whether the installed emaps gives a match's lead in peaks (later than emaps 2.16.0).'''
+    from pyemaps.stackimg import stem4d
+    return hasattr(stem4d, 'getIndexLead')
+
+
 def case_nearbest(dbfn):
     '''
     near_best: noisy Aluminium [012] patterns, a bright row of spots and four faint ones beside
@@ -3169,6 +3465,8 @@ def case_nearbest(dbfn):
     a reliability index of 0. Where nothing else scores within 10%, as on al.img and [111], and
     where nothing explains more peaks, near_best changes nothing. Values outside 0 to 1 are
     refused.
+    With an emaps that gives it, the lead in peaks over any rival makes those [012] matches
+    reliable; it's -1 for a match with the best score.
     '''
     import numpy as np
     from importlib.metadata import version
@@ -3227,6 +3525,16 @@ def case_nearbest(dbfn):
         a, c = getattr(best, f)[0, n12:], getattr(near, f)[0, n12:]
         if not np.array_equal(a, c):
             bad.append(f'{f} changed for [111] or al.img: {a.tolist()} to {c.tolist()}')
+    led = near.lead[0, :n12]
+    if backend_has_lead():
+        if led.min() < 2 or not near.reliable()[0, :n12].all():
+            bad.append(f'[012]: leads of {led.tolist()} peaks, not all reliable')
+        if np.any(near.reliable(min_lead=None)[0, :n12]):
+            bad.append('[012]: reliable without the lead')
+    elif np.any(led != -1):
+        bad.append(f'a lead from an emaps without one: {led.tolist()}')
+    if np.any(best.lead != -1) or np.any(near.lead[0, n12:] != -1):
+        bad.append(f'a lead for the best score: {best.lead.tolist()}, {near.lead[0, n12:].tolist()}')
     print(f'RESULT FAIL {bad}' if bad else
           f'RESULT PASS {n12} noisy [012] patterns within {err(near).max():.1f} degrees, '
           f'{err(best).min():.0f} or more off by the best score alone; al.img and [111] unchanged')
@@ -3505,19 +3813,749 @@ def case_phasemap(dbfn, tmp):
               f'correctly; the blank one has no phase; save and load agree')
 
 
+def case_phasechance(dbfn, tmp):
+    '''
+    The spacing score by chance, and corrected for it. A corundum database has so many spacings
+    that Aluminium patterns score high on it too: the plain score leaves them undecided, and
+    the corrected one must not. The scores by chance are checked against numerical means, from
+    spots at known distances and the spacings worked out here.
+    '''
+    import warnings
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import numpy as np
+    from pyemaps import Crystal, EMC, StackImage
+    from pyemaps.stackimg import stem4d
+
+    if not hasattr(stem4d, 'getPhaseMapChance'):
+        print("RESULT SKIP this emaps has no score by chance")
+        return
+    crystal = Crystal.from_builtin('AluminiumOxide')
+    with redirect_stdout(StringIO()):
+        ret, oxide = crystal.generateDPDB(emc=EMC(zone=(0, 0, 1)), res=100,
+                                          vertices=[[0, 0, 1], [2, 1, 0], [1, 1, 0]])
+    if ret != 0:
+        print(f'RESULT FAIL dpgen AluminiumOxide returned {ret}')
+        return
+    cc, center = INDEX_PARAMS['cc'], INDEX_PARAMS['img_center']
+
+    # the spacings: FCC for Aluminium, R-3c for corundum
+    h = np.arange(-20, 21)
+    H = np.array(np.meshgrid(h, h, h, indexing='ij')).reshape(3, -1).T
+    H = H[np.any(H != 0, axis=1)]
+    odd = (H % 2).sum(1)
+    al = np.linalg.norm(H[(odd == 0) | (odd == 3)], axis=1) / 4.0493
+    h, k, l = H.T
+    ok = (-h + k + l) % 3 == 0
+    ok &= ~((h + k == 0) | (h == 0) | (k == 0)) | (l % 2 == 0)      # the c glide
+    a, c = float(crystal.cell.a), float(crystal.cell.c)
+    g = np.sqrt(4 / 3 * (h ** 2 + h * k + k ** 2) / a ** 2 + l ** 2 / c ** 2)[ok]
+    spacings = {'Al': np.unique(al.round(6)) * cc, 'oxide': np.unique(g.round(6)) * cc}
+
+    # patterns of six spots well apart: random distances, then Aluminium's own
+    rng = np.random.default_rng(3)
+    fcc = spacings['Al'][(spacings['Al'] > 12) & (spacings['Al'] < 60)]
+    radii = [rng.uniform(16, 60, 6) for _ in range(6)] + [rng.choice(fcc, 6) for _ in range(6)]
+    yy, xx = np.mgrid[0:200, 0:200].astype(float)
+    patterns = []
+    for r in radii:
+        t = np.arange(6) * np.pi / 3 + rng.uniform(0, 6)
+        x, y = center[0] + r * np.cos(t), center[1] + r * np.sin(t)
+        patterns.append(sum(1000 * np.exp(-((xx - p) ** 2 + (yy - q) ** 2) / 18)
+                            for p, q in zip(x, y)))
+    scan = StackImage.from_array(np.array(patterns, np.float32))
+
+    maps, warned = {}, {}
+    for kind, more in (('plain', {}), ('corrected', {}), ('wide', dict(spacing_window=8.0))):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter('always')
+            maps[kind] = scan.mapPhases({'Al': dbfn, 'oxide': oxide}, progress=False,
+                                        spacing_score='plain' if kind == 'plain' else 'corrected',
+                                        **dict(INDEX_PARAMS, peak_threshold=0.5), **more)
+        warned[kind] = [str(m.message) for m in w if 'by chance' in str(m.message)]
+    bad = []
+    for kind, window in (('plain', 4.0), ('wide', 8.0)):
+        pm = maps[kind]
+        if (pm.maps[0].npeaks != 6).any():
+            bad.append(f'peaks found: {pm.maps[0].npeaks.ravel()}, not 6 each')
+        shift = np.linspace(-window, window, 2001)
+        for p, name in enumerate(pm.names):
+            want = [np.exp(-np.abs((q + shift)[:, None] - spacings[name]).min(1) ** 2).mean()
+                    for r in radii for q in r]
+            want = np.reshape(want, (len(radii), 6)).mean(1)
+            off = np.abs(pm.chance.reshape(-1, 2)[:, p] - want).max()
+            print(f'CHANCE {name}, window {window:g}: {want.min():.3f} to {want.max():.3f}, '
+                  f'off by at most {off:.4f}')
+            if not off < 0.02:       # the peaks are found to about 0.1 pixel
+                bad.append(f'{name}, window {window:g}: chance off by {off:.3f}')
+    plain, corr = maps['plain'], maps['corrected']
+    for f in ('spacing', 'chance', 'corrected'):
+        if not np.array_equal(getattr(plain, f), getattr(corr, f)):
+            bad.append(f'{f} depends on spacing_score')
+    want = (plain.spacing - plain.chance) / (1 - plain.chance)
+    if not np.allclose(plain.corrected, want, atol=1e-4):
+        bad.append("corrected isn't (spacing - chance) / (1 - chance)")
+    mine = np.s_[0, 6:]          # Aluminium's patterns
+    if plain.decided()[mine].any():
+        bad.append('the plain score decides Aluminium patterns: the test shows nothing')
+    if not (corr.decided()[mine] & (corr.phase[mine] == 0)).all():
+        bad.append(f'corrected, Aluminium patterns: phases {corr.phase[mine]}, '
+                   f'decided {corr.decided()[mine]}')
+    if len(warned['plain']) != 1 or 'oxide' not in warned['plain'][0] or warned['corrected']:
+        bad.append(f'warnings: {warned}')
+    for kw in (dict(spacing_score='other'), dict(spacing_window=0)):
+        try:
+            scan.mapPhases({'Al': dbfn, 'oxide': oxide}, progress=False, **INDEX_PARAMS, **kw)
+        except Exception as e:
+            if type(e).__name__ != 'XDPImageError':
+                bad.append(f'{kw} raised {type(e).__name__}')
+        else:
+            bad.append(f'{kw} is accepted')
+    try:
+        os.remove(oxide)
+    except OSError:
+        pass
+    level = plain.chance_level()
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS by chance Al {level["Al"]:.2f}, corundum {level["oxide"]:.2f}, as worked out '
+          f'numerically; 6 Al patterns undecided by the plain score, all right by the corrected one')
+
+
+def al_cu_scan():
+    '''
+    A scan of 8 patterns for the phase map cases, and a new Copper database (None if dpgen fails):
+    Al and Cu patterns and two at a lattice constant in between, so that the settings matter; a
+    blank one, and one of noise.
+    '''
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import numpy as np
+    from pyemaps import Crystal, EMC, StackImage
+
+    with redirect_stdout(StringIO()):
+        ret, cudb = Crystal.from_builtin('Copper_FCC').generateDPDB(
+            emc=EMC(zone=(0, 0, 1)), res=200, xa=(2, 0, 0))
+    if ret != 0:
+        print(f'RESULT FAIL dpgen Copper_FCC returned {ret}')
+        return None, None
+    grains = [(4.0493, (1, 1, 1), 17.0), (3.6149, (1, 1, 2), 141.0), (3.83, (0, 1, 2), 302.0),
+              (3.6149, (1, 1, 1), 64.0), (4.0493, (1, 1, 2), 200.0), (3.75, (0, 1, 2), 12.0)]
+    patterns = [synth_pattern(zone_orientation(z, t, np.eye(3) * a), np.eye(3) / a)
+                for a, z, t in grains]
+    patterns += [np.zeros((200, 200), np.float32),
+                 np.random.default_rng(1).random((200, 200), np.float32) * 100]
+    return StackImage.from_array(np.array(patterns, np.float32)), cudb
+
+
+def case_phaseonly(dbfn, tmp):
+    '''
+    Phases without the orientations (orientations=False): the phases and spacing scores must be, bit
+    for bit, those of the full run, from one peak search per pattern and no indexing.
+    '''
+    import warnings
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import numpy as np
+    from pyemaps import PhaseMap, StackImage, stackimg, write_im3
+    from pyemaps.stackimg import stem4d
+
+    if not hasattr(stem4d, 'phaseMapBegin'):
+        print('RESULT SKIP this emaps has no phase mapping')
+        return
+    warnings.simplefilter('ignore')
+    scan, cudb = al_cu_scan()
+    if scan is None:
+        return
+    has_chance = hasattr(stem4d, 'getPhaseMapChance')
+
+    def run(**kw):
+        return scan.mapPhases({'Al': dbfn, 'Cu': cudb}, scan_shape=(2, 4),
+                              **{**INDEX_PARAMS, 'progress': False, **kw})
+
+    def without_indexing(**kw):
+        # the map, how many peak searches it took and how many times it indexed
+        search, index, count = stackimg._search_peaks, stackimg._index_peaks, [0, 0]
+
+        def counted(i, fn):
+            def call(*args, **kwargs):
+                count[i] += 1
+                return fn(*args, **kwargs)
+            return call
+        stackimg._search_peaks, stackimg._index_peaks = counted(0, search), counted(1, index)
+        try:
+            return run(orientations=False, **kw), count
+        finally:
+            stackimg._search_peaks, stackimg._index_peaks = search, index
+
+    def differ(a, b, sel=np.s_[:]):
+        return [f for f in ('phase', 'ambiguous', 'confidence', 'best', 'spacing', 'chance',
+                            'corrected')
+                if not np.array_equal(getattr(a, f)[sel], getattr(b, f)[sel],
+                                      equal_nan=f in ('chance', 'corrected'))]
+
+    settings = [{}, dict(min_confidence=0.6), dict(spacing_tol=2.5), dict(rmax=22.0)]
+    if has_chance:
+        settings += [dict(spacing_score='corrected'),
+                     dict(spacing_score='corrected', spacing_tol=0.5, spacing_window=2.0)]
+    bad, fulls, onlys = [], [], []
+    for kw in settings:
+        full = run(**kw)
+        only, (searches, indexed) = without_indexing(**kw)
+        fulls.append(full)
+        onlys.append(only)
+        off = differ(only, full)
+        if off:
+            bad.append(f'{kw}: {off} differ from the full run')
+        if (searches, indexed) != (8, 0):
+            bad.append(f'{kw}: {searches} peak searches and {indexed} indexings of 8 patterns')
+        if only.maps or not (np.isnan(only.explained).all() and np.isnan(only.predicted).all()):
+            bad.append(f'{kw}: it has orientations or their scores')
+        if np.isnan(full.explained).any() or len(full.maps) != 2:
+            bad.append(f'{kw}: the full run has no orientations')
+        # a setting that doesn't take part says nothing about the orientations either
+        want = {k: v for k, v in full.params.items() if k in only.params and k != 'orientations'}
+        got = {k: v for k, v in only.params.items() if k != 'orientations'}
+        if got != want or only.params['orientations'] or not full.params['orientations']:
+            bad.append(f'{kw}: params {only.params}')
+    for kw, full in zip(settings[1:], fulls[1:]):
+        if not differ(full, fulls[0]):
+            bad.append(f'{kw} changes nothing: the test shows nothing')
+    full, only = fulls[0], onlys[0]
+    if not full.decided().any() or full.decided().all():
+        bad.append(f'{np.count_nonzero(full.decided())} of 8 patterns decided: too easy')
+
+    # the same scan read from its file, pattern by pattern
+    path = os.path.join(tmp, 'only.im3')
+    write_im3(path, np.array(scan._stack, np.float32).reshape(8, 200, 200))
+    from_file = StackImage(path).mapPhases({'Al': dbfn, 'Cu': cudb}, scan_shape=(2, 4), progress=False,
+                                           orientations=False, **INDEX_PARAMS)
+    if differ(from_file, only):
+        bad.append('from a file: {} differ'.format(differ(from_file, only)))
+
+    # deciding it again, and saving and loading it
+    path = os.path.join(tmp, 'only.npz')
+    only.save(path)
+    loaded = PhaseMap.load(path)
+    if differ(loaded, only) or loaded.maps or loaded.scan_shape != (2, 4) \
+            or loaded.params != only.params:
+        bad.append('save and load differ')
+    if has_chance:
+        for how, pm in (('the map', only), ('a saved one', loaded)):
+            for kw, want in zip(settings, onlys):
+                if 'rmax' in kw:
+                    continue
+                got = pm.decide(**kw)
+                if differ(got, want) or got.params != want.params or got.maps \
+                        or not np.isnan(got.explained).all():
+                    bad.append(f'deciding {how} again with {kw} differs from a new run')
+
+    # what it can't give
+    ask = [('orientation', only.orientation, 'ValueError'),
+           ('ipf_colors', only.ipf_colors, 'ValueError'),
+           ('mapPhases with a weight',
+            lambda: run(orientations=False, orientation_weight=1.0), 'XDPImageError')]
+    ask += [(f'show {kind}', lambda kind=kind: only.show(kind, show=False), 'ValueError')
+            for kind in ('ipf', 'explained', 'predicted')]
+    if has_chance:
+        ask += [('decide with a weight', lambda: only.decide(orientation_weight=1.0),
+                 'XDPImageError')]
+    for what, fn, error in ask:
+        try:
+            fn()
+        except Exception as e:
+            if type(e).__name__ != error or 'orientations=False' not in str(e):
+                bad.append(f'{what} raised {type(e).__name__}: {e}')
+        else:
+            bad.append(f'{what} is accepted')
+
+    # Ctrl+C at the fifth pattern
+    load = scan.loadImage
+
+    def stop(rmode, stack):
+        if stack == 5:
+            raise KeyboardInterrupt
+        return load(rmode=rmode, stack=stack)
+    scan.loadImage, out = stop, StringIO()
+    try:
+        with redirect_stdout(out):
+            part = run(orientations=False, progress=True)
+    finally:
+        del scan.loadImage
+    if differ(part, only, np.s_[0]) or (part.phase[1] >= 0).any() \
+            or '4 of 8 patterns done' not in out.getvalue():
+        bad.append(f'stopped at pattern 5: phases {part.phase.tolist()}, printed {out.getvalue()!r}')
+    try:
+        os.remove(cudb)
+    except OSError:
+        pass
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS {len(settings)} groups of settings, each the same phases and spacing scores '
+          'bit for bit as the full run, from one peak search per pattern')
+
+
+def case_calibration(dbfn, tmp):
+    '''
+    mapPhases and mapOrientation without cc or img_center: the file's camera constant and the
+    center measured on the scan, printed, or an error that says what to give. The center must not
+    need the whole scan in memory: mapping reads it pattern by pattern.
+    '''
+    import warnings
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import numpy as np
+    from pyemaps import StackImage, stackimg, write_im3
+    from pyemaps.stackimg import EL_MORE, stem4d
+
+    if not hasattr(stem4d, 'phaseMapBegin'):
+        print('RESULT SKIP this emaps has no phase mapping')
+        return
+    warnings.simplefilter('ignore')
+    scan, cudb = al_cu_scan()
+    if scan is None:
+        return
+    # 10 rows off the top, so that the center's column and row differ
+    patterns = np.array(scan._stack, np.float32).reshape(8, 200, 200)[:6, 10:]
+    settings = {k: v for k, v in INDEX_PARAMS.items() if k not in ('cc', 'img_center')}
+    col, row = INDEX_PARAMS['img_center']
+    given = dict(cc=INDEX_PARAMS['cc'], img_center=(col, row - 10))
+
+    def phases(si, **kw):
+        return si.mapPhases({'Al': dbfn, 'Cu': cudb}, progress=False, **settings, **kw)
+
+    def orientations(si, **kw):
+        return si.mapOrientation(dbfn, progress=False, **settings, **kw)
+
+    def printed(fn, *args, **kw):
+        out = StringIO()
+        with redirect_stdout(out):
+            m = fn(*args, **kw)
+        return m, [l for l in out.getvalue().splitlines() if l.startswith('map')]
+
+    def arrays(m):
+        if hasattr(m, 'maps'):
+            return [m.phase, m.ambiguous, m.confidence, m.best, m.spacing, m.explained] \
+                + [a for one in m.maps for a in arrays(one)]
+        return [m.status, m.dp, m.rotation, m.correlation, m.map_peak, m.rindex, m.npeaks,
+                m.nindexed, m.orientation, m.explained]
+
+    def differ(a, b):
+        a, b = arrays(a), arrays(b)
+        return len(a) != len(b) or any(not np.array_equal(x, y, equal_nan=x.dtype.kind == 'f')
+                                       for x, y in zip(a, b))
+
+    bad = []
+    unknown = StackImage.from_array(patterns, scan_shape=(2, 3))
+    known = StackImage.from_array(patterns, scan_shape=(2, 3))
+    known._camera_constant = given['cc']                 # as from_file sets it
+    moving = StackImage.from_array(np.array([np.roll(p, 3 * i - 7, axis=1)
+                                             for i, p in enumerate(patterns)]), scan_shape=(2, 3))
+    moving._camera_constant = given['cc']
+    for name, run in (('mapPhases', phases), ('mapOrientation', orientations)):
+        want, lines = printed(run, known, **given)
+        if lines:
+            bad.append(f'{name} with both given printed {lines}')
+        # neither given, then one of them
+        got, lines = printed(run, known)
+        center = got.params['img_center']
+        off = np.hypot(*np.subtract(center, given['img_center']))
+        if got.params['cc'] != given['cc'] or not off < 0.1:
+            bad.append(f"{name} used cc {got.params['cc']} and the center {center}")
+        if len(lines) != 2 or f'{name}: camera constant 29.00 pixels per 1/' not in lines[0] \
+                or f'{name}: pattern center ({center[0]:.2f}, {center[1]:.2f})' not in lines[1]:
+            bad.append(f'{name} printed {lines}')
+        if differ(got, run(known, cc=given['cc'], img_center=center)):
+            bad.append(f'{name}: not the map with the same values given')
+        if not differ(got, run(known, cc=0.9 * given['cc'], img_center=center)):
+            bad.append(f'{name}: cc changes nothing, so the test shows nothing')
+        for kw, line in ((dict(cc=given['cc']), 'pattern center'),
+                         (dict(img_center=given['img_center']), 'camera constant')):
+            m, lines = printed(run, known, **kw)
+            if len(lines) != 1 or line not in lines[0]:
+                bad.append(f'{name} with {list(kw)} printed {lines}')
+            if differ(m, want if 'img_center' in kw else got):
+                bad.append(f'{name} with {list(kw)} gives another map')
+        # what it can't find
+        for what, si, kw, words in (
+                ('no calibration', unknown, {}, ('camera constant, cc', 'known crystal')),
+                ('a moving beam', moving, {}, ('moves across the scan', 'scan.centerPatterns(')),
+                ('two bright spots', StackImage(str(ALIMG)), dict(cc=given['cc']),
+                 ('bright spots at both', 'img_center=(column, row)'))):
+            try:
+                printed(run, si, **kw)
+            except Exception as e:
+                if type(e).__name__ != 'XDPImageError' or name not in str(e) \
+                        or any(w not in str(e) for w in words):
+                    bad.append(f'{name}, {what}: {type(e).__name__}: {e}')
+            else:
+                bad.append(f'{name}, {what}: accepted')
+        printed(run, moving, img_center=given['img_center'])        # given, it isn't checked
+
+    # a still beam that saturates the detector, with a diffraction spot next to it, as bright, in
+    # one pattern of five: one center fits all; and the same with the beam moved in those
+    rng = np.random.default_rng(0)
+    yy, xx = np.indices((120, 126)).astype(float)
+
+    def spot(x, y, height, width):
+        return height * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * width ** 2))
+    crowded = []
+    for k in range(40):
+        p = spot(62.3, 58.6, 3000, 3.2)
+        turn = rng.uniform(0, np.pi)
+        for j in range(6):
+            a, height = turn + j * np.pi / 3, rng.uniform(20, 300)
+            if k % 5 == 0 and j == 0:
+                height = 1500
+            p += spot(62.3 + 12 * np.cos(a), 58.6 + 12 * np.sin(a), height, 2.5)
+        crowded.append(rng.poisson(np.minimum(p, 600) + 5))
+    crowded = np.array(crowded, np.float32)
+    beam = StackImage.from_array(crowded)._measure_center('x')[0]
+    if not np.hypot(beam[0] - 62.3, beam[1] - 58.6) < 0.1:
+        bad.append(f'a bright spot next to the beam: center {beam}')
+    crowded[::5] = np.roll(crowded[::5], 4, axis=2)
+    try:
+        beam = StackImage.from_array(crowded)._measure_center('x')[0]
+        bad.append(f'a beam moved in one pattern of five: accepted, {beam}')
+    except Exception as e:
+        if 'moves across the scan' not in str(e):
+            bad.append(f'a beam moved in one pattern of five: {e}')
+
+    # indexImage: pattern 2's own center, also where the beam moves
+    headless_plots()
+
+    def index(si, **kw):
+        out, error = StringIO(), ''
+        with redirect_stdout(out):
+            try:
+                ret = si.indexImage(dbfn, **settings, **kw)
+                error = f'code {ret}' if ret else ''
+            except Exception as e:
+                error = f'{type(e).__name__}: {e}'
+        lines = out.getvalue().splitlines()
+        said = [l for l in lines if l.startswith('indexImage: ')]
+        return [l for l in lines if l not in said], said, error
+    for what, si, x in (('a still scan', known, 0), ('a moving beam', moving, -4)):
+        own = index(si, ssel=2)
+        beam = si._measure_center('x', stack=2)[0]
+        same = index(si, ssel=2, cc=given['cc'], img_center=beam)
+        if own[2] or same[2] or same[1] or own[0] != same[0] or len(own[1]) != 2 \
+                or not own[1][1].endswith('measured on the direct beam in pattern 2') \
+                or not any('Miller' in l for l in own[0]):
+            bad.append(f'indexImage, {what}: printed {own[1]}, {own[2]}, {same[2]}, '
+                       f'{len(own[0])} and {len(same[0])} lines')
+        if not np.hypot(beam[0] - given['img_center'][0] - x, beam[1] - given['img_center'][1]) < 0.1:
+            bad.append(f'indexImage, {what}: center {beam}')
+    for what, si, kw, words in (
+            ('no calibration', unknown, {}, ('indexImage needs the camera constant, cc',)),
+            ('two bright spots', StackImage(str(ALIMG)), dict(cc=given['cc']),
+             ("can't find the direct beam in the pattern", 'img_center=(column, row)')),
+            ('no such pattern', known, dict(ssel=7), ('no pattern 7',))):
+        error = index(si, **kw)[2]
+        if 'XDPImageError' not in error or any(w not in error for w in words):
+            bad.append(f'indexImage, {what}: {error or "accepted"}')
+
+    # the same scan read from its file, and from a few of its patterns
+    path = os.path.join(tmp, 'calibration.im3')
+    write_im3(path, patterns)
+    limits = stackimg._CENTER_PATTERNS, stackimg._CENTER_BYTES
+    for what, si in (('memory', StackImage.from_array(patterns)), ('a file', StackImage(path))):
+        modes, load = [], si.loadImage
+
+        def counted(rmode, stack=1, load=load, modes=modes):
+            modes.append(rmode)
+            return load(rmode=rmode, stack=stack)
+        si.loadImage = counted
+        for limit, count in ((limits, 6), ((4, limits[1]), 4), ((1000, 4 * 190 * 200 * 3), 3)):
+            stackimg._CENTER_PATTERNS, stackimg._CENTER_BYTES = limit
+            try:
+                (*_, got), lines = printed(si._calibration, 'map', given['cc'], 3.0, None, 10)
+            finally:
+                stackimg._CENTER_PATTERNS, stackimg._CENTER_BYTES = limits
+            said = "the scan's average" if count == 6 else f'the average of {count} of the 6'
+            if not np.hypot(*np.subtract(got, given['img_center'])) < 0.1 or said not in lines[0] \
+                    or (count == 6 and got != center):
+                bad.append(f'from {what}, {count} patterns: {got}, printed {lines}')
+        if EL_MORE in modes or not modes:
+            bad.append(f'from {what}: the whole scan was loaded for its center')
+        del si.loadImage
+
+    # centered as the message says, it works, and the phases are those of the still scan
+    centered, _ = moving.centerPatterns((99.9, 89.9), radius=16)
+    m, _ = printed(phases, centered)
+    want, _ = printed(phases, known)
+    if not np.array_equal(m.phase, want.phase) or not (want.phase >= 0).any():
+        bad.append(f'centered: phases {m.phase.tolist()}, not {want.phase.tolist()}')
+    for what, si, cc in (('centerPatterns', centered, given['cc']),
+                         ('averageNeighbors', known.averageNeighbors(), given['cc']),
+                         ('from_array', unknown, None)):
+        if si.camera_constant != cc:
+            bad.append(f'{what}: camera constant {si.camera_constant}, not {cc}')
+    try:
+        os.remove(cudb)
+    except OSError:
+        pass
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS the center within {off:.3f} pixels, the same maps bit for bit as with both '
+          'given, and an error without a calibration, with a moving beam and with two bright spots')
+
+
+def case_peakwidth(dbfn, tmp):
+    '''
+    mapPhases, mapOrientation and indexImage without sigma: the width measured on the diffraction
+    spots, printed, or an error that says what to give, without loading the whole scan.
+    '''
+    import re
+    import warnings
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import numpy as np
+    from pyemaps import StackImage, stackimg, write_im3
+    from pyemaps.stackimg import EL_MORE, stem4d
+
+    if not hasattr(stem4d, 'phaseMapBegin'):
+        print('RESULT SKIP this emaps has no phase mapping')
+        return
+    warnings.simplefilter('ignore')
+    headless_plots()
+    scan, cudb = al_cu_scan()
+    if scan is None:
+        return
+    patterns = np.array(scan._stack, np.float32).reshape(8, 200, 200)[:6, 10:]
+    col, row = INDEX_PARAMS['img_center']
+    settings = {k: v for k, v in INDEX_PARAMS.items() if k != 'sigma'}
+    settings['img_center'] = (col, row - 10)
+    known = StackImage.from_array(patterns, scan_shape=(2, 3))
+    said = re.compile(r'(\w+): sigma ([\d.]+) pixels, for the diffraction spots, ([\d.]+) pixels wide '
+                      r'at half their height, measured on (\d+) spots in (.*)')
+
+    def printed(fn, *args, **kw):
+        out = StringIO()
+        with redirect_stdout(out):
+            m = fn(*args, **kw)
+        lines = out.getvalue().splitlines()
+        return m, [said.fullmatch(l) for l in lines if 'sigma' in l], lines
+
+    def differ(a, b):
+        def arrays(m):
+            if hasattr(m, 'maps'):
+                return [m.phase, m.confidence, m.spacing] + [a for one in m.maps for a in arrays(one)]
+            return [m.status, m.dp, m.rotation, m.correlation, m.rindex, m.npeaks, m.orientation]
+        return any(not np.array_equal(x, y, equal_nan=x.dtype.kind == 'f')
+                   for x, y in zip(arrays(a), arrays(b)))
+
+    bad, sigma = [], None
+    empty = np.random.default_rng(3).poisson(50, (6, 190, 200)).astype(np.float32)
+    for name, first in (('mapPhases', {'Al': dbfn, 'Cu': cudb}), ('mapOrientation', dbfn)):
+        def run(si, **kw):
+            return getattr(si, name)(first, progress=False, **dict(settings, **kw))
+        got, lines, _ = printed(run, known)
+        sigma = got.params['sigma']
+        # the spots' standard deviation is 3 pixels: 7.1 wide at half their height
+        if len(lines) != 1 or not lines[0] or lines[0][1] != name or float(lines[0][2]) != sigma \
+                or not 6.0 < float(lines[0][3]) < 7.5 or lines[0][5] != 'the 6 patterns' \
+                or not 3.5 <= sigma <= 4.0:
+            bad.append(f'{name}: sigma {sigma}, printed {[l and l[0] for l in lines]}')
+        want, lines, _ = printed(run, known, sigma=sigma)
+        if lines or differ(got, want):
+            bad.append(f'{name}: not the map with sigma {sigma} given, or that printed {lines}')
+        if not differ(got, run(known, sigma=2.0)):
+            bad.append(f'{name}: sigma changes nothing, so the test shows nothing')
+        if name == 'mapPhases' and np.any(got.phase != run(known, sigma=3.0).phase):
+            bad.append(f'phases {got.phase.tolist()}')
+        for what, si, kw, error, words in (
+                ('no spots', StackImage.from_array(empty), {}, 'XDPImageError',
+                 (name, 'width of the diffraction spots in the 6 patterns', 'Give sigma')),
+                ('a center outside', StackImage.from_array(empty), dict(img_center=(500, 20)),
+                 'ValueError', ('Point of interest',))):
+            try:
+                printed(run, si, **kw)
+            except Exception as e:
+                if type(e).__name__ != error or any(w not in str(e) for w in words):
+                    bad.append(f'{name}, {what}: {type(e).__name__}: {e}')
+            else:
+                bad.append(f'{name}, {what}: accepted')
+
+    # indexImage: al.img, whose spots are about 6 pixels wide, and one pattern of a scan
+    for what, si, kw, where, value in (
+            ('al.img', StackImage(str(ALIMG)), dict(img_center=INDEX_PARAMS['img_center']),
+             'the pattern', 3.5),
+            ('pattern 2', known, dict(ssel=2), 'pattern 2', None)):
+        kw = dict(settings, **kw)
+        ret, lines, text = printed(si.indexImage, dbfn, **kw)
+        if ret or len(lines) != 1 or not lines[0] or lines[0][5] != where \
+                or value not in (None, float(lines[0][2])):
+            bad.append(f'indexImage, {what}: code {ret}, printed {[l and l[0] for l in lines]}')
+            continue
+        same, none, again = printed(si.indexImage, dbfn, sigma=float(lines[0][2]), **kw)
+        if same or none or [l for l in text if 'sigma' not in l] != again \
+                or not any('Miller' in l for l in again):
+            bad.append(f'indexImage, {what}: not the index with that sigma given')
+
+    # from a file as from memory, from some of the patterns, never loading the whole scan
+    path = os.path.join(tmp, 'peakwidth.im3')
+    write_im3(path, patterns)
+    limits = stackimg._WIDTH_PATTERNS, stackimg._WIDTH_BYTES
+    for what, si in (('memory', StackImage.from_array(patterns)), ('a file', StackImage(path))):
+        modes, load = [], si.loadImage
+
+        def counted(rmode, stack=1, load=load, modes=modes):
+            modes.append(rmode)
+            return load(rmode=rmode, stack=stack)
+        si.loadImage = counted
+        for limit, count in ((limits, 6), ((4, limits[1]), 4), ((200, 4 * 190 * 200 * 3), 3)):
+            stackimg._WIDTH_PATTERNS, stackimg._WIDTH_BYTES = limit
+            try:
+                got, lines, _ = printed(si._measure_sigma, 'map', settings['img_center'], 10)
+            finally:
+                stackimg._WIDTH_PATTERNS, stackimg._WIDTH_BYTES = limits
+            if lines[0][5] != ('the 6 patterns' if count == 6 else f'{count} of the 6 patterns') \
+                    or not abs(got - sigma) <= (0.5 if count < 6 else 0):
+                bad.append(f'from {what}, {count} patterns: {lines[0][0]}, not {sigma}')
+        if EL_MORE in modes or not modes:
+            bad.append(f'from {what}: the whole scan was loaded for the width')
+        del si.loadImage
+    try:
+        os.remove(cudb)
+    except OSError:
+        pass
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS sigma {sigma:g} for spots with a standard deviation of 3 pixels and 3.5 for '
+          'al.img, the same maps and index bit for bit as with it given, and an error without spots')
+
+
+def case_phasedecide(dbfn, tmp):
+    '''
+    Deciding a finished phase map again (PhaseMap.decide): with each group of settings it must be,
+    bit for bit, the map mapPhases makes with them, also from a saved map and after deciding it
+    once already, and the map it starts from mustn't change.
+    '''
+    import warnings
+
+    import numpy as np
+    from pyemaps import PhaseMap
+    from pyemaps.stackimg import stem4d
+
+    if not hasattr(stem4d, 'phaseMapRescore'):
+        print("RESULT SKIP this emaps can't decide a phase map again")
+        return
+    warnings.simplefilter('ignore')
+    scan, cudb = al_cu_scan()
+    if scan is None:
+        return
+    dbs = {'Al': dbfn, 'Cu': cudb}
+
+    def run(**kw):
+        return scan.mapPhases(dbs, scan_shape=(2, 4), progress=False, **INDEX_PARAMS, **kw)
+
+    arrays = ('phase', 'ambiguous', 'confidence', 'best', 'spacing', 'explained', 'predicted',
+              'chance', 'corrected')
+
+    def differ(a, b):
+        return [f for f in arrays
+                if not np.array_equal(getattr(a, f), getattr(b, f), equal_nan=f == 'chance')]
+
+    settings = [{}, dict(spacing_score='corrected'), dict(min_confidence=0.6),
+                dict(spacing_tol=2.5), dict(spacing_window=9.0),
+                dict(orientation_weight=1.0, min_rindex=0.0),
+                dict(spacing_score='corrected', spacing_tol=0.5, spacing_window=2.0,
+                     min_confidence=0.05, orientation_weight=0.5, min_rindex=20.0)]
+    first = run()
+    path = os.path.join(tmp, 'decide.npz')
+    first.save(path)
+    loaded = PhaseMap.load(path)
+    before = {f: getattr(first, f).copy() for f in arrays}
+    bad, seen = [], []
+    last = first.decide(**settings[-1])
+    for kw in settings:
+        want = run(**kw)
+        seen.append(want.best)
+        # from the last map every setting has to be put back
+        back = dict({k: first.params[k] for k in settings[-1]}, **kw)
+        for how, got in (('the map', first.decide(**kw)), ('a saved one', loaded.decide(**kw)),
+                         ('one decided before', last.decide(**back))):
+            off = differ(got, want)
+            if off:
+                bad.append(f'{kw} from {how}: {off} differ from a new run')
+            if got.params != want.params:
+                bad.append(f'{kw} from {how}: params {got.params}, not {want.params}')
+            if any(a is not b for a, b in zip(got.maps, last.maps)) and how != 'a saved one':
+                bad.append(f"{kw} from {how}: other orientation maps")
+    for i, kw in enumerate(settings[1:], 1):
+        if kw != dict(min_confidence=0.6) and kw != dict(spacing_window=9.0) \
+                and np.array_equal(seen[i], seen[0]):
+            bad.append(f'{kw} changes nothing: the test shows nothing')
+    if any(not np.array_equal(before[f], getattr(first, f), equal_nan=f == 'chance')
+           for f in arrays) or first.params['spacing_tol'] != 1.0:
+        bad.append('decide changed the map it started from')
+    npeaks = first._evidence['counts']
+    if npeaks[6] != 0 or (npeaks[:6] < 4).any() or npeaks.sum() != first._evidence['peaks'].size:
+        bad.append(f'peaks kept: {npeaks}')
+
+    # what must be refused
+    first_ev, first._evidence = first._evidence, None
+    first.save(path)
+    old = PhaseMap.load(path)
+    first._evidence = first_ev
+    for what, fn in (('a map without peaks', old.decide),
+                     ('another score', lambda: first.decide(spacing_score='other')),
+                     ('no tolerance', lambda: first.decide(spacing_tol=0)),
+                     ('no window', lambda: first.decide(spacing_window=-1))):
+        try:
+            fn()
+        except Exception as e:
+            if type(e).__name__ != 'XDPImageError':
+                bad.append(f'{what} raised {type(e).__name__}: {e}')
+        else:
+            bad.append(f'{what} is accepted')
+    first.save(path)                # for the case without a license
+    try:
+        os.remove(cudb)
+    except OSError:
+        pass
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS {len(settings)} groups of settings, each the same bit for bit as a new run, '
+          'also from a saved map and one decided before')
+
+
+def case_phasedecidelicense(path):
+    '''Without a license, deciding a saved phase map again refuses.'''
+    from pyemaps import PhaseMap
+    pm = PhaseMap.load(path)
+    try:
+        pm.decide(min_confidence=0.1)
+    except Exception as e:
+        ok = type(e).__name__ == 'XDPImageError' and 'license' in str(e).lower()
+        print(f'RESULT {"PASS" if ok else "FAIL"} without a license: {type(e).__name__}')
+    else:
+        print('RESULT FAIL decide works without a license')
+
+
 def case_phaselicense():
     '''Without a license (LOCALAPPDATA and PROGRAMDATA empty), phase mapping refuses.'''
+    import numpy as np
+    from pyemaps import StackImage
     from pyemaps.stackimg import stem4d
     if not hasattr(stem4d, 'phaseMapBegin'):
         print('RESULT SKIP this emaps has no phase mapping')
         return
     code = stem4d.phaseMapBegin(4, 2)
-    print(f'RESULT {"PASS" if code == stem4d.LICENSE_NONEXISTENT else "FAIL"} '
-          f'phaseMapBegin without a license returned {code}')
+    said = 'nothing'
+    try:
+        StackImage.from_array(np.ones((4, 200, 200), np.float32)).mapPhases(
+            {'a': 'a.bin', 'b': 'b.bin'}, cc=29.0, img_center=(100, 100), orientations=False)
+    except Exception as e:
+        said = f'{type(e).__name__}: {e}'
+    ok = code == stem4d.LICENSE_NONEXISTENT and 'XDPImageError' in said and 'license' in said.lower()
+    print(f'RESULT {"PASS" if ok else "FAIL"} phaseMapBegin without a license returned {code}, '
+          f'and mapPhases without orientations said {said}')
 
 
 def check_phasemap(dbfn):
-    '''The phase map case, and phase mapping without a license.'''
+    '''The phase map cases, and phase mapping without a license.'''
     import tempfile
     results = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -3531,6 +4569,45 @@ def check_phasemap(dbfn):
              if l.startswith('*****') or 'Number of peaks found' in l or 'No diffraction peaks' in l]
     results.append(('phase map: quiet', not noisy,
                     'no per-pattern output' if not noisy else f'{len(noisy)} lines printed: {noisy[0]}'))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('phasechance', dbfn, tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    if line is None or not line.startswith('RESULT SKIP'):
+        ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+        results.append(('phase map: spacing score by chance', ok,
+                        line[7:] if line else child_failure(code, err)))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('phaseonly', dbfn, tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('phase map: only the phases', ok, line[7:] if line else child_failure(code, err)))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('calibration', dbfn, tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('phase map: calibration', ok, line[7:] if line else child_failure(code, err)))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('peakwidth', dbfn, tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('phase map: peak width', ok, line[7:] if line else child_failure(code, err)))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('phasedecide', dbfn, tmp)
+        line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+        if line is None or not line.startswith('RESULT SKIP'):
+            ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+            results.append(('phase map: deciding again', ok,
+                            line[7:] if line else child_failure(code, err)))
+            empty = os.path.join(tmp, 'nolicense')
+            os.makedirs(empty)
+            env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
+            p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
+                                'phasedecidelicense', os.path.join(tmp, 'decide.npz')],
+                               capture_output=True, text=True, cwd=HERE, env=env)
+            line = next((l for l in p.stdout.splitlines() if l.startswith('RESULT')), None)
+            results.append(('phase map: deciding again without a license',
+                            line is not None and line.startswith('RESULT PASS'),
+                            line[7:] if line else child_failure(p.returncode, p.stderr)))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
         env = dict(os.environ, LOCALAPPDATA=empty, PROGRAMDATA=empty)
         p = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--case',
@@ -3681,10 +4758,134 @@ def check_cepstralimage():
     return results
 
 
+def case_nocenter():
+    '''The functions that take a pattern center, without one: measured on the direct beam.'''
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import numpy as np
+    from pyemaps import (StackImage, fit_rings, pattern_symmetry, polar_transform, radial_profile,
+                         symmetry_center)
+
+    rows, cols, true = 128, 140, (66.3, 61.8)
+    yy, xx = np.indices((rows, cols)).astype(float)
+    r = np.hypot(xx - true[0], yy - true[1])
+    ring = 15 * np.exp(-(r - 40) ** 2 / 8)
+    rng = np.random.default_rng(3)
+    noise = rng.normal(0, 1, (12, rows, cols))
+    still = (10 + ring * (1 + rng.random((12, 1, 1))) + 200 * np.exp(-r ** 2 / 18) + noise)
+    still = still.astype(np.float32)
+    moving = np.array([np.roll(p, i - 6, axis=1) for i, p in enumerate(still)])
+    blocked = (10 + ring + noise).astype(np.float32)
+
+    def flat(x):
+        # what a function returned, as one list of arrays
+        if isinstance(x, StackImage):
+            return [np.array(x._stack)]
+        if hasattr(x, 'terms'):
+            return [np.array(x.center), np.array(x.radii), np.array(x.terms)]
+        if isinstance(x, (tuple, list)) and any(np.ndim(v) or isinstance(v, StackImage) for v in x):
+            return [a for v in x for a in flat(v)]
+        return [np.array(x, dtype=float)]
+
+    rings = [(40, 8)]
+    scans = {
+        'generateBDF': lambda s, c: s.generateBDF(center=c, rads=(30.0, 50.0)),
+        'polarTransform': lambda s, c: s.polarTransform(c),
+        'fluctuationSpectra': lambda s, c: s.fluctuationSpectra(c, rmin=10),
+        'fluctuationSpectrum': lambda s, c: s.fluctuationSpectrum(c, rmin=10),
+        'fluctuationImage': lambda s, c: s.fluctuationImage(c, 36, 44),
+        'fitRings': lambda s, c: s.fitRings(c, rings),
+        'radialProfiles': lambda s, c: s.radialProfiles(c),
+        'symmetryMaps': lambda s, c: s.symmetryMaps(c),
+        'symmetryCenters': lambda s, c: s.symmetryCenters(c),
+        'findBeamCenters': lambda s, c: s.findBeamCenters(c, 16),
+        'centerPatterns': lambda s, c: s.centerPatterns(c, 16)}
+    for_moving = ('symmetryCenters', 'findBeamCenters', 'centerPatterns')
+    images = {
+        'polar_transform': lambda a, c: polar_transform(a, c),
+        'fit_rings': lambda a, c: fit_rings(a, c, rings),
+        'radial_profile': lambda a, c: radial_profile(a, c),
+        'pattern_symmetry': lambda a, c: pattern_symmetry(a, c),
+        'symmetry_center': lambda a, c: symmetry_center(a, c)}
+
+    def call(name, fn, data, c):
+        # its results, the center it printed and the error it gave
+        out, got, error = StringIO(), None, ''
+        with redirect_stdout(out):
+            try:
+                got = fn(data, c)
+            except Exception as e:
+                error = f'{type(e).__name__}: {e}'
+        lines = out.getvalue().splitlines()
+        if name == 'generateBDF' and got[0] != 0:       # it prints its errors
+            got, error = None, f'code {got[0]}: {lines[-1]}'
+        return got, [l for l in lines if l.startswith(f'{name}: pattern center (')], error
+
+    bad = []
+    for data, fns, where in ((StackImage.from_array(still, scan_shape=(3, 4)), scans,
+                              "the scan's average pattern"), (still[0], images, 'the pattern')):
+        for name, fn in fns.items():
+            got, lines, error = call(name, fn, data, None)
+            if error or len(lines) != 1 or not lines[0].endswith(f'direct beam in {where}'):
+                bad.append(f'{name} printed {lines}, {error}')
+                continue
+            col, row = (float(v) for v in lines[0].split('(')[1].split(')')[0].split(','))
+            if np.hypot(col - true[0], row - true[1]) > 0.1:
+                bad.append(f'{name} found ({col}, {row}), not {true}')
+            c = data._measure_center('x')[0] if fns is scans else None
+            if c is None:
+                from pyemaps.stackimg import _find_beam
+                c = _find_beam(data)[:2]
+            want, lines, error = call(name, fn, data, c)
+            if error or lines or len(flat(got)) != len(flat(want)) \
+                    or not all(np.array_equal(x, y, equal_nan=True)
+                               for x, y in zip(flat(got), flat(want))):
+                bad.append(f'{name}: not the result with {c} given; printed {lines}, {error}')
+            off, _, error = call(name, fn, data, (c[0] + 3, c[1]))
+            if name not in ('fitRings', 'fit_rings', 'symmetry_center', 'symmetryCenters',
+                            'findBeamCenters') and all(np.array_equal(x, y, equal_nan=True) for x, y
+                                                       in zip(flat(got), flat(off))):
+                bad.append(f'{name}: the center changes nothing, so the test shows nothing')
+            _, _, error = call(name, fn, blocked[0] if fns is images else
+                               StackImage.from_array(blocked, scan_shape=(3, 4)), None)
+            if f"{name} can't find the direct beam in {where}" not in error \
+                    or 'center=(column, row)' not in error:
+                bad.append(f'{name} without a beam: {error}')
+    for name, fn in scans.items():
+        got, lines, error = call(name, fn, StackImage.from_array(moving, scan_shape=(3, 4)), None)
+        if name in for_moving:
+            if error or len(lines) != 1:
+                bad.append(f'{name}, moving beam: printed {lines}, {error}')
+        elif 'moves across the scan' not in error or 'or give center=(column, row)' not in error:
+            bad.append(f'{name}, moving beam: {error or "accepted"}')
+
+    # a fit or the patterns' own centers take its place, and a detector needs its radii
+    scan = StackImage.from_array(still, scan_shape=(3, 4))
+    with redirect_stdout(StringIO()):
+        fit, beams = scan.fitRings(true, rings), scan.findBeamCenters(true, 16)
+    for name, fn in (('radialProfiles', lambda s, c: s.radialProfiles(fit=fit)),
+                     ('symmetryMaps', lambda s, c: s.symmetryMaps(centers=beams)),
+                     ('symmetryCenters', lambda s, c: s.symmetryCenters(centers=beams))):
+        got, lines, error = call(name, fn, scan, None)
+        if error or lines:
+            bad.append(f'{name} with its own centers printed {lines}, {error}')
+    got, lines, error = call('generateBDF', lambda s, c: s.generateBDF(), scan, None)
+    if 'code -3' not in error or 'rads=(inner, outer)' not in error or lines:
+        bad.append(f'generateBDF without rads: {error}, printed {lines}')
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS {len(scans) + len(images)} functions measure the center when none is given, '
+          'with the same results bit for bit as with it given, and refuse patterns without a beam')
+
+
 def check_centering():
     import tempfile
     import numpy as np
     results = []
+    code, out, err = run_child('nocenter')
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    results.append(('measured center', ok, line[7:] if line else child_failure(code, err)))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         code, out, err = run_child('centering', tmp)
     line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
@@ -4015,8 +5216,26 @@ if __name__ == '__main__':
             case_firstpass(*rest)
         elif kind == 'orientmap':
             case_orientmap(*rest)
+        elif kind == 'tilted':
+            case_tilted(*rest)
+        elif kind == 'grouped':
+            case_grouped(*rest)
+        elif kind == 'cleanup':
+            case_cleanup(*rest)
         elif kind == 'phasemap':
             case_phasemap(*rest)
+        elif kind == 'phasechance':
+            case_phasechance(*rest)
+        elif kind == 'phaseonly':
+            case_phaseonly(*rest)
+        elif kind == 'calibration':
+            case_calibration(*rest)
+        elif kind == 'peakwidth':
+            case_peakwidth(*rest)
+        elif kind == 'phasedecide':
+            case_phasedecide(*rest)
+        elif kind == 'phasedecidelicense':
+            case_phasedecidelicense(*rest)
         elif kind == 'phaselicense':
             case_phaselicense()
         elif kind == 'peaksnr':
@@ -4051,6 +5270,8 @@ if __name__ == '__main__':
             case_cepstralgpu(*rest)
         elif kind == 'cepstralimagelicense':
             case_cepstralimagelicense(*rest)
+        elif kind == 'nocenter':
+            case_nocenter()
         elif kind == 'centering':
             case_centering(*rest)
         elif kind == 'centeringlicense':

@@ -25,7 +25,9 @@ The stem4d checks (run_stem4d.py) need an activated license, so they aren't run 
 The image reading checks (run_expimage.py) need no license and no other package.
 The probe checks (run_probe.py) need no license; they're skipped with an emaps that has no
 probe module. The Bloch memory and long-run checks (run_bloch_resources.py) fake the free
-memory, so they behave the same on any runner.
+memory, so they behave the same on any runner. The assistant checks (run_assistant.py) need no
+model; without a license their 4D-STEM checks are skipped, and without the assistant extra the
+prompt's.
 '''
 import os
 import re
@@ -55,12 +57,16 @@ SUITES = [
     ('horizontal axis', 'regression/run_horizontal_axis.py', r'(?m)^OK$', 1),
     ('whole numbers', 'regression/run_whole_numbers.py', r'(?m)^OK$', 1),
     ('controls values', 'regression/run_controls_values.py', r'(?m)^OK$', 1),
+    ('scan cleanup', 'regression/run_scan_cleanup.py', r'(?m)^OK$', 1),
     # OK (skipped=1) with an emaps that doesn't yet say when a run is over the beam limit
     ('size limits', 'regression/run_size_limits.py', r'(?m)^OK( \(skipped=1\))?$', 1),
     ('bloch resources', 'run_bloch_resources.py', r'Bloch resource checks SUCCEEDED', 1),
     ('license messages', 'run_license_messages.py', r'License message checks SUCCEEDED', 1),
+    ('copy', 'run_copy.py', r'Copy checks SUCCEEDED', 1),
     # SKIPPED with an emaps that has no probe module (before emaps' first release with it)
     ('probe', 'run_probe.py', r'Probe checks (SUCCEEDED|SKIPPED)', 1),
+    # no model needed; the 4D-STEM checks are skipped without a license
+    ('assistant', 'run_assistant.py', r'Assistant checks SUCCEEDED', 1),
 ]
 FAILURE = re.compile(r'FAILED|There are failures|does not compare with baseline|'
                      r'Failed to load|test failed|Traceback', re.IGNORECASE)

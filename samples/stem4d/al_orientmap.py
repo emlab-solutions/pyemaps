@@ -125,7 +125,9 @@ def make_scan(rng):
 
 def misorientation(U1, U2):
     """Smallest angle, in degrees, between two Aluminium orientations, over the cubic
-    symmetry and a 180 degree turn about the beam (which a spot pattern can't tell apart)."""
+    symmetry and a 180 degree turn about the beam. Every grain here has a zone axis along the
+    beam, and such a pattern looks the same after that turn, so no indexing can tell the two
+    apart. For a tilted grain, the turn to allow is the one about its zone axis."""
     best = 180.0
     for p in itertools.permutations(range(3)):
         for sign in itertools.product([1, -1], repeat=3):

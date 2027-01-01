@@ -113,6 +113,26 @@ Your scripts stay the same: with `device='auto'`, the default, large runs go to 
 rest stay on the CPU. See
 [Dynamic diffraction on an NVIDIA GPU](https://emlab-solutions.github.io/pyemaps/getting_started.html#install-gpu).
 
+**The pyEMAPS assistant (experimental)** is a chat in the terminal with a language model that
+runs on your computer and answers by running pyEMAPS: pyEMAPS does the calculations, and the
+model chooses them and explains their results. Every calculation is listed as it runs and saved
+as code in a notebook, so you can check any number. It needs [Ollama](https://ollama.com), an
+NVIDIA GPU with 8 GB of memory, 16 GB of RAM and about 11 GB of free disk space for Ollama and
+the model. `pyemaps -a setup` checks the GPU and the memory first, and stops if the computer has
+less; the rest of pyEMAPS works without them:
+
+```
+pip install --upgrade "pyemaps[assistant]"
+pyemaps -a setup
+pyemaps -a
+```
+
+You can add it to a pyEMAPS you already have; `--upgrade` gets version 2.20.0 or later, which has
+the assistant.
+
+See [Assistant](https://emlab-solutions.github.io/pyemaps/user_guide/assistant.html) for what it
+can and can't do.
+
 ## Quick start
 
 Load Silicon from the built-in crystal library, generate its kinematical diffraction pattern with

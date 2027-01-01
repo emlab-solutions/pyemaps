@@ -25,7 +25,8 @@ First, generate a DP database for the crystal, here Aluminium:
    aluminium = Crystal.from_builtin('Aluminium')
    ret, db_file = aluminium.generateDPDB(emc=EMC(zone=(0, 0, 1)), res=200, xa=(2, 0, 0))
 
-*ret* is 0 on success, and *db_file* is the database file name. An optional *vertices* argument,
+*ret* is 0 on success, and *db_file* is the database file name. The database is for 200 kV; for
+another voltage, give it, as in ``EMC(zone=(0, 0, 1), vt=300)`` (see :ref:`scan-settings`). An optional *vertices* argument,
 an array of 3 or 4 zone axis indexes, encloses the orientation area within which the
 diffraction patterns are generated. For details, see
 :py:obj:`generateDPDB <pyemaps.crystals.Crystal.generateDPDB>`.
@@ -65,12 +66,18 @@ pattern that best matches the image. For all the parameters, see
 :py:obj:`StackImage.indexImage <pyemaps.stackimg.StackImage.indexImage>`. The *al_ediom.py*
 sample runs this whole example.
 
+Without *cc*, *indexImage* takes the camera constant from the file's calibration. Without *img_center*
+it measures the direct beam's position, and without *sigma* the width of the diffraction spots. It prints
+what it finds. *al.img* needs the first two given: it has no calibration, and two of its spots are
+equally bright. See :ref:`scan-calibration`.
+
 *sigma* sets the width of a peak. pyEMAPS draws peaks as Gaussians whose full width at half
 maximum is *sigma*, both for the starting kernel of the peak search and for the database
 patterns, but the value that works is about half the width you measure across your peaks at
 half their height. The peaks in *al.img* are about 6 pixels wide at half height, and *sigma* 3.0
 indexes it best. From 2.7 to 8.0 it finds the same orientation, with fewer peaks indexed and a
-lower reliability index at the larger values, and 2.5 finds too few peaks to index at all.
+lower reliability index at the larger values, and 2.5 finds too few peaks to index at all. So the
+value *indexImage* measures itself, 3.5 here, is a little more than half the width.
 
 The spots nearest the center sit on the steep shoulder of the direct beam, where the peak search
 would miss them. So before the search, *indexImage* takes the beam's round background, estimated
@@ -80,8 +87,9 @@ to leave out the beam itself: keep it smaller than the distance of the innermost
 later.
 
 *indexImage* takes the orientation whose database pattern matches best. When others score within
-10% of it, it takes the one of them that explains the most peaks, and reports a reliability index
-of 0 if that isn't the best-scoring one; see *near_best* in
+10% of it, it takes the one of them that explains the most peaks. If that isn't the best-scoring
+one, it reports a reliability index of 0 and, with an emaps later than 2.16.0, how many more peaks
+the orientation explains than any rival: with 2 or more it's usually right. See *near_best* in
 :py:obj:`StackImage.indexImage <pyemaps.stackimg.StackImage.indexImage>`.
 
 .. note::

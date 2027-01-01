@@ -19,7 +19,6 @@ from . import (E_INT, EM_INT,
                DEF_FILTER_THRESHOLD, DEF_SEARCH_THRESHOLD,
                
                DEF_RMIN, DEF_BOXSIZE,
-               DEF_CC, DEF_SIGMA, DEF_ICENTER, 
                DEF_XSCALE, DEF_TSCALE,
                
                E_SH,
@@ -68,13 +67,22 @@ _SCAN_KEYS = __import__('itertools').count(1)
 # What emaps' loaded-pattern buffer holds: the source key (StackImage._scan_key) of the scan
 # StackImage._scan_for loaded whole last, or None. Anything else that loads, changes or frees
 # the buffer clears it: loadImage, generateBDF and generateMaskedImage (through loadImage),
-# and deleting any StackImage (which frees it).
+# and deleting the StackImage that uses the buffer (which frees it).
 _loaded_scan = None
+
+# The id() of the StackImage that uses emaps' 4D-STEM memory, or None. emaps has one set for the
+# process: the patterns loaded, the peak search's images and the diffraction pattern database.
+# Only this StackImage's deletion frees it. Python's garbage collector can delete an unused one
+# at any moment, such as in the middle of another one's orientation map (StackImage._use_emaps).
+_emaps_user = None
 
 # A scan pyEMAPS makes or reads is held in memory if it takes at most this share of the memory
 # that would be available without it; a larger one goes to a temporary file. emaps keeps its own
 # copy of the scan while it is loaded, so a scan in memory takes about twice its size.
 SCAN_MEMORY_SHARE = 0.25
+
+# mapOrientation averages similar patterns this many bytes of averages at a time.
+_GROUP_BYTES = 256 * 1024 ** 2
 
 # The most values one emaps call returns, as its output's length is a 32-bit int: larger results
 # come in parts of at most _SCAN_PART_VALUES values, 256 MB of floats, and so do the scans emaps
@@ -89,6 +97,16 @@ _CEPSTRA_PER_CALL = 4096
 _CEPSTRA_PER_GPU_CALL = 65536
 _CEPSTRA_TIMED = 128
 _GPU_SECONDS = 2.0
+# Without img_center, one center is measured for the whole scan, unless in a tenth of its patterns
+# the beam is further than this from it, in pixels: 2 pixels off already gives wrong phases.
+_BEAM_DRIFT = 1.5
+# It's measured on at most this many patterns, taking at most this many bytes: mapping reads a scan
+# pattern by pattern, so one too large for the memory must not have to be loaded for its center.
+_CENTER_PATTERNS = 1000
+_CENTER_BYTES = 128 * 1024 ** 2
+# The same for sigma, the width of the diffraction peaks: about 1 second's work.
+_WIDTH_PATTERNS = 200
+_WIDTH_BYTES = 16 * 1024 ** 2
 
 
 def _available_memory():
@@ -248,12 +266,89 @@ def _check_license_code(ret, feature):
         raise XDPImageError(license_message(feature, state))
 
 
+def _warn_chance(pm, min_confidence):
+    '''Warn if a phase of the PhaseMap *pm* scores so high by chance that no other can lead it.'''
+    import warnings
+    high = {k: v for k, v in pm.chance_level().items() if v > 1.0 - min_confidence}
+    if high:
+        what = ' and '.join(f'{k} {v:.2f}' for k, v in high.items())
+        warnings.warn(f'by chance alone, the spacing score is already {what} of 1, because of the '
+                      f'many reflection spacings, so another phase can hardly lead by '
+                      f"min_confidence ({min_confidence:g}). Try spacing_score='corrected'",
+                      PyemapsWarning, stacklevel=3)
+
+
+def _check_spacing(spacing_score, spacing_tol, spacing_window):
+    '''Check the spacing score's settings, for mapPhases and PhaseMap.decide.'''
+    if not spacing_tol > 0:
+        raise XDPImageError('spacing_tol must be positive')
+    if spacing_score not in ('plain', 'corrected'):
+        raise XDPImageError("spacing_score must be 'plain' or 'corrected', "
+                            f'not {spacing_score!r}')
+    if not spacing_window > 0:
+        raise XDPImageError('spacing_window must be positive')
+
+
+def _decide_phases(npat, nphase, min_confidence, min_rindex, orientation_weight):
+    '''
+    Decide the phase map scored in emaps and read it. Returns the
+    :py:class:`~pyemaps.phasemap.PhaseMap` arrays by name, and what decides a phase besides them:
+    each phase's reliability index and whether its indexing succeeded.
+    '''
+    _check_phase_map(stem4d.phaseMapDecide(float(min_confidence), float(min_rindex),
+                                           float(orientation_weight)), 'decide')
+    per = 4 + 7 * nphase
+    ret, out = stem4d.getPhaseMapResults(npat * per)
+    _check_phase_map(ret, 'read the results')
+    out = np.asarray(out).reshape(npat, per)
+    scores = out[:, 4:].reshape(npat, nphase, 7)
+    arrays = dict(phase=out[:, 0], ambiguous=out[:, 1] > 0.5, confidence=out[:, 2],
+                  best=out[:, 3], spacing=scores[..., 0], explained=scores[..., 1],
+                  predicted=scores[..., 2])
+    if hasattr(stem4d, 'getPhaseMapChance'):            # later than emaps 2.16.0
+        ret, chance = stem4d.getPhaseMapChance(npat * 2 * nphase)
+        _check_phase_map(ret, 'read the scores by chance')
+        chance = np.asarray(chance).reshape(npat, nphase, 2)
+        arrays.update(chance=chance[..., 0], corrected=chance[..., 1])
+    return arrays, scores[..., 3], scores[..., 4] > 0.5
+
+
+def _no_indexing(arrays):
+    '''Take the scores the indexing gives out of the PhaseMap *arrays*: there was none.'''
+    for k in ('explained', 'predicted'):
+        arrays[k] = np.full_like(arrays[k], np.nan)
+
+
 def _check_phase_map(ret, what):
     # a phase-map routine's return: 0, a license code, or -1
     if ret == 0:
         return
     _check_license_code(ret, 'Phase mapping')
     raise XDPImageError(f'Phase map: could not {what}')
+
+
+def _run_patterns(order, one, label, progress):
+    '''
+    Call one(k) for each pattern k of *order*, quietly, printing with *progress* how many are done
+    and about how long is left. Ctrl+C stops it and keeps what is done.
+    '''
+    import time
+    total, done = len(order), 0
+    step = max(1, total // 20)
+    start = time.perf_counter()
+    stem4d.setVerbose(0)
+    try:
+        for k in order:
+            one(k)
+            done += 1
+            if progress and (done % step == 0 or done == total):
+                left = (time.perf_counter() - start) / done * (total - done)
+                print(f'{label}: {done} of {total} patterns, '
+                      f'about {left / 60:.1f} min left', flush=True)
+    except KeyboardInterrupt:
+        print(f'{label} stopped: {done} of {total} patterns done', flush=True)
+    finally:
+        stem4d.setVerbose(1)
 
 
 def _check_rmax(rmax, rmin):
@@ -272,11 +367,36 @@ def _check_near_best(near_best):
         raise ValueError(f'near_best must be 0 or more and below 1, not {near_best}')
 
 
+def _check_group(group):
+    '''
+    mapOrientation's *group*: a similarity as a float, or labels as a flat int64 array. Raises
+    ValueError for anything else.
+    '''
+    a = np.asarray(group)
+    if a.dtype == bool or not np.issubdtype(a.dtype, np.number) or np.iscomplexobj(a):
+        a = None
+    elif a.ndim == 0:
+        if 0 < a < 1:
+            return float(a)
+        a = None
+    elif not (np.all(np.abs(a) < 2 ** 31) and np.all(a == np.round(a))):
+        a = None
+    if a is None:
+        raise ValueError('group must be None, a similarity between 0 and 1, or one integer '
+                         'label per pattern')
+    return a.ravel().astype(np.int64)
+
+
 def _index_peaks(rmin, soption, filter_threshold, rmax, near_best=0.1):
     '''
     Run the backend indexing. *rmax* needs an emaps that has it; with None (the automatic outer
-    radius), indexing runs as in every emaps. An emaps without *near_best* takes the best score.
+    radius), indexing runs as in every emaps. An emaps without *near_best* takes the best score,
+    and one without *getIndexMirror* (2.16.0 or earlier) can't match the mirror images of the
+    database's patterns.
     '''
+    if hasattr(stem4d, 'getIndexMirror'):
+        return ediom.indexXPeaks(rmin, soption, filter_threshold, 1, 0, 0, 0, -1, 1,
+                                 float(rmax or 0), float(near_best), 1)
     if near_best:
         try:
             return ediom.indexXPeaks(rmin, soption, filter_threshold, 1, 0, 0, 0, -1, 1,
@@ -290,6 +410,77 @@ def _index_peaks(rmin, soption, filter_threshold, rmax, near_best=0.1):
         return ediom.indexXPeaks(rmin, soption, filter_threshold, 1, 0, 0, 0, -1, 1, float(rmax))
     except TypeError as e:
         raise XDPImageError('rmax needs a newer emaps: pip install --upgrade emaps') from e
+
+
+def _find_beam(mean):
+    '''
+    The direct beam in a scan's *mean* pattern: its ``(column, row)`` and radius, in pixels. It
+    must be the one bright spot, in the pattern's middle half, and its centroid must hardly
+    depend on how much of the spot is taken; otherwise raises ValueError, which says why.
+    '''
+    a = np.asarray(mean, dtype=np.float64)
+    rows, cols = a.shape
+    p = np.pad(a, 1, mode='edge')               # 3 x 3 means, so that a hot pixel isn't a spot
+    s = sum(p[i:i + rows, j:j + cols] for i in range(3) for j in range(3)) / 9.0
+    row, col = np.unravel_index(np.argmax(s), s.shape)
+    background = np.median(a)
+    height = s[row, col] - background
+    if not height > 0:
+        raise ValueError('the average pattern is flat')
+    yy, xx = np.indices(a.shape)
+
+    def spot(fraction):
+        # the pixels above this fraction of the height that are joined to the brightest one
+        above = s - background - fraction * height
+        inside = above >= 0
+        found = np.zeros_like(inside)
+        found[row, col] = True
+        size = 0
+        while size != np.count_nonzero(found):
+            size = np.count_nonzero(found)
+            grown = found.copy()
+            grown[1:] |= found[:-1]
+            grown[:-1] |= found[1:]
+            grown[:, 1:] |= found[:, :-1]
+            grown[:, :-1] |= found[:, 1:]
+            found = grown & inside
+        weight = np.where(found, above, 0.0) + 1e-9 * height * found
+        total = weight.sum()
+        return (weight * xx).sum() / total, (weight * yy).sum() / total, np.sqrt(size / np.pi)
+
+    centers = np.array([spot(f) for f in (0.25, 0.5, 0.75)])
+    radius = centers[0, 2]
+    c, r = centers[1, :2]
+    if s[int(round(r)), int(round(c))] - background < 0.5 * height:
+        # a ring, whose middle isn't the beam's position when a beam stop hides part of it
+        raise ValueError(f'the brightest part, around ({c:.0f}, {r:.0f}), is a ring or an arc')
+    if abs(c - (cols - 1) / 2) > cols / 4 or abs(r - (rows - 1) / 2) > rows / 4:
+        raise ValueError(f'the brightest spot, at ({c:.1f}, {r:.1f}), is far from the middle')
+    far = np.hypot(xx - c, yy - r) > 2 * radius + 3
+    if np.any(far) and s[far].max() - background > 0.5 * height:
+        y, x = np.unravel_index(np.argmax(np.where(far, s, -np.inf)), s.shape)
+        raise ValueError(f'there are bright spots at both ({c:.1f}, {r:.1f}) and ({x}, {y})')
+    if max(np.hypot(*(centers[i, :2] - centers[j, :2])) for i, j in ((0, 1), (0, 2), (1, 2))) > 1:
+        raise ValueError(f'the brightest spot, near ({c:.0f}, {r:.0f}), is smeared or uneven, '
+                         'perhaps because the beam moves across the scan (see centerPatterns)')
+    return float(c), float(r), float(radius)
+
+
+def _image_center(what, image, center):
+    '''
+    The pattern center for *what*: *center* or, where it's None, the direct beam's in the pattern
+    *image*, which is printed.
+    '''
+    if center is not None:
+        return center
+    try:
+        col, row, _ = _find_beam(image)
+    except ValueError as e:
+        raise XDPImageError(f"{what} can't find the direct beam in the pattern: {e}. Give the "
+                            'pattern center, center=(column, row), in pixels') from e
+    print(f'{what}: pattern center ({col:.2f}, {row:.2f}), measured on the direct beam in the '
+          'pattern', flush=True)
+    return col, row
 
 
 def _outer_radius(img_center, dim, rmax):
@@ -443,7 +634,7 @@ def _polar_center(center):
     return ccol, crow
 
 
-def polar_transform(image, center, dtheta=1.0):
+def polar_transform(image, center=None, dtheta=1.0):
     """
     The polar transform of one diffraction pattern: its intensity at radius *r* pixels from
     *center* and angle *θ*, interpolated bilinearly. Row *r* of the result is the circle of
@@ -457,8 +648,9 @@ def polar_transform(image, center, dtheta=1.0):
 
     :param image: the pattern, ``(rows, columns)``.
     :type image: numpy.ndarray
-    :param center: the center, ``(column, row)`` in pixels, inside the pattern.
-    :type center: tuple of float
+    :param center: the center, ``(column, row)`` in pixels, inside the pattern; by default
+        measured on the direct beam and printed (see :ref:`scan-calibration`).
+    :type center: tuple of float, optional
     :param dtheta: the angle step, degrees: ``360 / dtheta`` angles.
     :type dtheta: float, optional
     :return: the transform, ``(radii, angles)``.
@@ -470,6 +662,7 @@ def polar_transform(image, center, dtheta=1.0):
     a = np.asarray(image)
     if a.ndim != 2 or min(a.shape) < 2:
         raise ValueError(f'image must be a 2-D pattern, not an array of shape {a.shape}')
+    center = _image_center('polar_transform', a, center)
     ccol, crow = _polar_center(center)
     ret, nr, nt = stem4d.polarShape(a.shape[1], a.shape[0], ccol, crow, float(dtheta))
     if ret != 0:
@@ -579,8 +772,9 @@ def fit_rings(image, center, rings, threshold=None):
 
     :param image: the pattern, ``(rows, columns)``.
     :type image: numpy.ndarray
-    :param center: the center to start from, ``(column, row)`` in pixels.
-    :type center: tuple of float
+    :param center: the center to start from, ``(column, row)`` in pixels; ``None`` to measure it
+        on the direct beam and print it (see :ref:`scan-calibration`).
+    :type center: tuple of float or None
     :param rings: 1 to 16 rings: each a radius in pixels, or ``(radius, width)``, the window
         reaching *width* pixels either side of the radius (5 by default). The window must hold
         the ring wherever it is, given how far *center* and the distortion are off, and should
@@ -597,6 +791,7 @@ def fit_rings(image, center, rings, threshold=None):
     """
     _need_routine('ringFit', 'fit_rings')
     a = _image_2d(image)
+    center = _image_center('fit_rings', a, center)
     ccol, crow = _inside(center, a.shape)
     spec = []
     try:
@@ -625,8 +820,6 @@ def fit_rings(image, center, rings, threshold=None):
 
 def _profile_args(center, fit, shape, rmax, mask):
     """The radial profile's center, distortion terms, mask and number of radii."""
-    if center is None and fit is None:
-        raise ValueError('Give a center, or a fit from fit_rings')
     if fit is not None and not isinstance(fit, RingFit):
         raise ValueError('fit must be a RingFit, from fit_rings or StackImage.fitRings')
     ccol, crow = _inside(fit.center if center is None else center, shape)
@@ -654,7 +847,8 @@ def radial_profile(image, center=None, fit=None, rmax=None, mask=None):
 
     :param image: the pattern, ``(rows, columns)``.
     :type image: numpy.ndarray
-    :param center: the center, ``(column, row)`` in pixels; by default the fit's.
+    :param center: the center, ``(column, row)`` in pixels; by default the fit's or, without a
+        *fit*, measured on the direct beam and printed (see :ref:`scan-calibration`).
     :type center: tuple of float, optional
     :param fit: the distortion to correct; by default none.
     :type fit: RingFit, optional
@@ -671,6 +865,8 @@ def radial_profile(image, center=None, fit=None, rmax=None, mask=None):
     """
     _need_routine('radialProfile', 'radial_profile')
     a = _image_2d(image)
+    if fit is None:
+        center = _image_center('radial_profile', a, center)
     ccol, crow, dist, m, nbin = _profile_args(center, fit, a.shape, rmax, mask)
     ret, out = stem4d.radialProfile(a, ccol, crow, dist, m, nbin, nbin)
     _check_scan_call(ret, 'The radial profile')
@@ -731,7 +927,7 @@ def _search_distance(search):
     return s
 
 
-def pattern_symmetry(image, center, operations=(2,), rmin=0.0, rmax=None, mask=None):
+def pattern_symmetry(image, center=None, operations=(2,), rmin=0.0, rmax=None, mask=None):
     """
     How symmetric a diffraction pattern is about a center under each of a list of rotations
     and mirrors: the correlation coefficient between the pattern's pixels and the pattern at
@@ -757,8 +953,9 @@ def pattern_symmetry(image, center, operations=(2,), rmin=0.0, rmax=None, mask=N
 
     :param image: the pattern, ``(rows, columns)``.
     :type image: numpy.ndarray
-    :param center: the center of the operations, ``(column, row)`` in pixels.
-    :type center: tuple of float
+    :param center: the center of the operations, ``(column, row)`` in pixels; by default measured
+        on the direct beam and printed (see :ref:`scan-calibration`).
+    :type center: tuple of float, optional
     :param operations: 1 to 360 operations, each an n-fold rotation, such as ``2`` or ``4``
         (a rotation by 360/n degrees), a rotation by any angle in degrees, such as ``'r90'``,
         or a mirror across the line through the center at an angle, such as ``'m45'``. Angles
@@ -781,6 +978,7 @@ def pattern_symmetry(image, center, operations=(2,), rmin=0.0, rmax=None, mask=N
     """
     _need_routine('patternSymmetry', 'pattern_symmetry')
     a = _image_2d(image)
+    center = _image_center('pattern_symmetry', a, center)
     ops, labels = _symmetry_ops(operations)
     ccol, crow, rmin, rmax, m = _symmetry_args(center, a.shape, rmin, rmax, mask)
     ret, out = stem4d.patternSymmetry(a, ccol, crow, ops, rmin, rmax, m, len(labels))
@@ -788,7 +986,7 @@ def pattern_symmetry(image, center, operations=(2,), rmin=0.0, rmax=None, mask=N
     return out
 
 
-def symmetry_center(image, center, operations=(2,), rmin=0.0, rmax=None, mask=None,
+def symmetry_center(image, center=None, operations=(2,), rmin=0.0, rmax=None, mask=None,
                     search=5.0):
     """
     The center about which a diffraction pattern is most symmetric under the operations, the
@@ -801,8 +999,9 @@ def symmetry_center(image, center, operations=(2,), rmin=0.0, rmax=None, mask=No
     :param image: the pattern, ``(rows, columns)``.
     :type image: numpy.ndarray
     :param center: the center to start from, ``(column, row)`` in pixels, within a few pixels
-        of the true one.
-    :type center: tuple of float
+        of the true one; by default measured on the direct beam and printed
+        (see :ref:`scan-calibration`).
+    :type center: tuple of float, optional
     :param operations: as for :py:func:`pattern_symmetry`.
     :type operations: list, optional
     :param rmin: as for :py:func:`pattern_symmetry`, about each center tried.
@@ -822,6 +1021,7 @@ def symmetry_center(image, center, operations=(2,), rmin=0.0, rmax=None, mask=No
     """
     _need_routine('symmetryCenter', 'symmetry_center')
     a = _image_2d(image)
+    center = _image_center('symmetry_center', a, center)
     ops, labels = _symmetry_ops(operations)
     s = _search_distance(search)
     if rmax is None:
@@ -990,6 +1190,7 @@ class StackImage():
         self._npdata = None                     # numpy input image (E_NPY)
         self._source = None                     # file read by from_file
         self._scan_shape = None                 # its scan shape
+        self._camera_constant = None            # its calibration
         setattr(self, 'nformat', nformat)       # image file type
         setattr(self, 'fname', imgfn)           # image file name
         setattr(self, 'noffset', noffset)       # image header offset to image data
@@ -1077,6 +1278,21 @@ class StackImage():
         """
         return self._scan_shape
 
+    @property
+    def camera_constant(self):
+        """
+        The camera constant that the calibration in the file gives, in pixels per 1/Å, after
+        *binning*; ``None`` if the file has none, or for other images.
+        :py:meth:`indexImage`, :py:meth:`mapOrientation` and :py:meth:`mapPhases` use it when
+        they aren't given *cc*.
+
+        It's as good as the microscope's calibration, which can be several percent off: check it
+        on a pattern of a known crystal, where it's a spot's distance from the center, in pixels,
+        times its lattice spacing, in Å. The scans :py:meth:`shiftPatterns`,
+        :py:meth:`centerPatterns` and :py:meth:`averageNeighbors` return keep it.
+        """
+        return self._camera_constant
+
     @fname.setter
     def fname(self, fn):
         if self._nformat != E_NPY:
@@ -1085,6 +1301,7 @@ class StackImage():
         
         self._fname = fn
         self._stack = None
+        self._camera_constant = None            # the last file's
         self._key = next(_SCAN_KEYS)
 
     @nformat.setter
@@ -1097,6 +1314,7 @@ class StackImage():
 
         self._nformat = fmt
         self._stack = None
+        self._camera_constant = None
         self._key = next(_SCAN_KEYS)
 
     @ndtype.setter
@@ -1144,17 +1362,27 @@ class StackImage():
         self._npdata = idata
         self._data = idata
         self._stack = None
+        self._camera_constant = None
         self._key = next(_SCAN_KEYS)
 
+    def _use_emaps(self):
+        """Make emaps' 4D-STEM memory this image's, so that deleting another image doesn't free
+        it. Called before a pattern, a scan or a database is loaded for this image."""
+        global _emaps_user
+        _emaps_user = id(self)
+
     def __del__(self):
-        # At interpreter exit, the stem4d extension module can be torn down
-        # before this object, leaving freeStem4d as None. The process is ending
-        # then, so there is nothing left to free.
-        global _loaded_scan
-        _loaded_scan = None
-        free = getattr(stem4d, 'freeStem4d', None)
-        if callable(free):
-            free()
+        global _loaded_scan, _emaps_user
+        # free emaps' memory, unless another image is using it
+        if _emaps_user == id(self):
+            _emaps_user = None
+            _loaded_scan = None
+            # At interpreter exit, the stem4d extension module can be torn down
+            # before this object, leaving freeStem4d as None. The process is ending
+            # then, so there is nothing left to free.
+            free = getattr(stem4d, 'freeStem4d', None)
+            if callable(free):
+                free()
         # a memory-mapped scan's file: unmapped first, as Windows can't remove a mapped file
         path = getattr(self, '_stack_file', None)
         if path:
@@ -1224,6 +1452,7 @@ class StackImage():
         a file's images and their kinds.
         """
         from .expimage import read_image
+        from .readerbase import camera_constant
 
         try:
             img = read_image(path, reader=reader, binning=binning, scan_roi=scan_roi,
@@ -1241,6 +1470,7 @@ class StackImage():
             si = cls._make_scan(np.ascontiguousarray(a), None, in_memory)
         si._source = img.source
         si._scan_shape = img.scan_shape
+        si._camera_constant = camera_constant(img.axes, img.metadata.get('high_voltage_kV'))
         return si
 
     @classmethod
@@ -1370,6 +1600,7 @@ class StackImage():
             found. A license problem is also explained in a printed message.
         """
         global _loaded_scan
+        self._use_emaps()
         _loaded_scan = None
         img_format = self.nformat
         if img_format != E_NPY and img_format != E_SH and img_format != E_RAW:
@@ -1693,9 +1924,9 @@ class StackImage():
         
     def indexImage(self, 
                    dpdbfn,                    
-                   cc                      = DEF_CC,
-                   sigma                   = DEF_SIGMA,
-                   img_center              = DEF_ICENTER,
+                   cc                      = None,
+                   sigma                   = None,
+                   img_center              = None,
                    rmin                    = DEF_RMIN,
                    search_box              = DEF_BOXSIZE,
                    scaling_option          = (DEF_XSCALE, DEF_TSCALE),
@@ -1718,16 +1949,21 @@ class StackImage():
 
         :param dpdbfn: path of the diffraction pattern database file.
         :type dpdbfn: str
-        :param cc: camera constant, in pixels per 1/Å.
+        :param cc: camera constant, in pixels per 1/Å. By default, the one the file's calibration
+            gives (:py:attr:`camera_constant`), which is printed; an image without one needs *cc*.
         :type cc: float, optional
         :param sigma: width of the diffraction peaks, in pixels. pyEMAPS draws a peak as a
             Gaussian whose full width at half maximum is *sigma*: the starting kernel of the
             peak search, and the peaks of the database patterns. Set it to about half the
             measured full width at half maximum of the peaks: for *al.img*, whose peaks are
             about 6 pixels wide at half height, 3.0. Smaller values can find too few peaks (for
-            *al.img*, 2.5 fails), and much larger ones index fewer.
+            *al.img*, 2.5 fails), and much larger ones index fewer. By default, the width of the
+            pattern's diffraction spots is measured, and the value used is printed: a little more
+            than half that width, and at least 2.
         :type sigma: float, optional
-        :param img_center: center of the diffraction pattern ``(column, row)``, in pixels.
+        :param img_center: center of the diffraction pattern ``(column, row)``, in pixels. By
+            default, the direct beam's position in the pattern, which is measured and printed. Give
+            it where the direct beam is blocked, or isn't the brightest spot, as in *al.img*.
         :type img_center: tuple of float, optional
         :param rmin: radius around the center, in pixels, excluded from the search. It removes the
             central beam and the diffuse intensity around it.
@@ -1776,15 +2012,18 @@ class StackImage():
             best one, take the one that explains the most of the peaks found. Where a few bright
             spots in a row dominate a pattern, every orientation about that row scores alike,
             and the faint spots beside the row tell which one is right. The reliability index is
-            0 when the orientation taken isn't the best-scoring one. 0 takes the best score, as
+            0 when the orientation taken isn't the best-scoring one; the results then also give
+            how many more peaks it explains than any rival orientation, and with 2 or more it's
+            usually right (with an emaps later than 2.16.0). 0 takes the best score, as
             pyEMAPS 2.18 and earlier did. Needs emaps 2.16.0 or later; an earlier one takes the
             best score.
         :type near_best: float, optional
         :return: 0 on success. -1, or the backend's error code, if the peak search or the indexing
             fails; fewer than four peaks found counts as a failure.
         :rtype: int
-        :raise ~pyemaps.errors.XDPImageError: if *scaling_option* is out of range, or the database or
-            the image can't be loaded.
+        :raise ~pyemaps.errors.XDPImageError: if *scaling_option* is out of range, the database or
+            the image can't be loaded, *cc* isn't given and the file has no calibration, or
+            *img_center* or *sigma* isn't given and can't be measured.
         :raise ValueError: if *img_center* is outside the image, *rmax* isn't larger than
             *rmin*, or *near_best* isn't from 0 to below 1.
 
@@ -1852,20 +2091,26 @@ class StackImage():
 
                -----------------Indexed Diffraction Pattern Details------------------
                DP #   Miller Index     Distance            DP Loc          Intensity
-                   1     2    -2     0   19.421818  116.341850  110.293404    8.41361
-                   2    -2     2     0   20.926079   82.248833   88.715218  100.00000
-                   3     3     1    -1   22.339184   96.865669  122.047981   25.63213
-                   4    -1    -3     1   23.392046  119.436974   87.019676    5.15907
-                   5    -3    -1     1   23.658480  102.365440   76.386932   13.92610
-                   6     1     3    -1   23.841986   79.722748  112.583527   98.38065
-                   7     5    -1    -1   36.640697  113.244843  134.052109    1.59715
-                   8    -1     5    -1   36.825787   63.141747  101.729530   34.25256
-                   9    -5     1     1   36.859581   85.958885   65.806946    3.65962
-                  10    -4     4     0   39.294785   67.003128   78.462944   18.77426
-                  11     4     4    -2   42.750118   76.780891  135.863617    2.02177
+                   1    -2     2     0   19.421818  116.341850  110.293404    8.41361
+                   2     2    -2     0   20.926079   82.248833   88.715218  100.00000
+                   3    -3    -1     1   22.339184   96.865669  122.047981   25.63213
+                   4     1     3    -1   23.392046  119.436974   87.019676    5.15907
+                   5     3     1    -1   23.658480  102.365440   76.386932   13.92610
+                   6    -1    -3     1   23.841986   79.722748  112.583527   98.38065
+                   7    -5     1     1   36.640697  113.244843  134.052109    1.59715
+                   8     1    -5     1   36.825787   63.141747  101.729530   34.25256
+                   9     5    -1    -1   36.859581   85.958885   65.806946    3.65962
+                  10     4    -4     0   39.294785   67.003128   78.462944   18.77426
+                  11    -4    -4     2   42.750118   76.780891  135.863617    2.02177
 
         A reliability index above 5.0 means the indexing succeeded. If it doesn't, try adjusting
         *peak_threshold*.
+
+        The beam direction and the Miller indices are for electrons travelling into the image as
+        displayed, x to the right and y down. The pattern is also matched with the mirror images
+        of the database's patterns, which half of a crystal's orientations need (see
+        :py:meth:`mapOrientation`); the output then says so. With emaps 2.16.0 or earlier, which
+        doesn't try them, the indices have the opposite signs.
         """
         
         if scaling_option[0] < 0 or scaling_option[0] > 5:
@@ -1878,8 +2123,12 @@ class StackImage():
         if soption == 0:
              raise XDPImageError('Both scaling factors out of range')
 
+        cc, sigma, img_center = self._calibration('indexImage', cc, sigma, img_center, rmin,
+                                                  stack=ssel)
+
         # loading theoretical diffraction image database 
         # generated from pyemaps dpgen module
+        self._use_emaps()
         ret, mr, mc = StackImage.loadDPDB(dpdbfn, bShowDBMap=True)
         if ret != 0:
             raise XDPImageError("Error loading theoretical diffraction pattern datanase")
@@ -1952,9 +2201,9 @@ class StackImage():
 
     def mapOrientation(self,
                        dpdbfn,
-                       cc                      = DEF_CC,
-                       sigma                   = DEF_SIGMA,
-                       img_center              = DEF_ICENTER,
+                       cc                      = None,
+                       sigma                   = None,
+                       img_center              = None,
                        rmin                    = DEF_RMIN,
                        search_box              = DEF_BOXSIZE,
                        scaling_option          = (DEF_XSCALE, DEF_TSCALE),
@@ -1965,7 +2214,8 @@ class StackImage():
                        min_snr                 = 0.0,
                        rmax                    = None,
                        remove_beam             = True,
-                       near_best               = 0.1
+                       near_best               = 0.1,
+                       group                   = None
                        ):
         """
         Index every pattern of a scan against a diffraction pattern database, giving the
@@ -1973,9 +2223,10 @@ class StackImage():
 
         .. note::
 
-           Orientation mapping has been tested on simulated scans, but not yet validated against
-           an independent orientation map of a real scan. Its results depend on the peak search
-           settings, so check a map against patterns you can index by hand.
+           **Experimental.** Orientation mapping hasn't yet been validated against an
+           independent orientation map of real data, and its results depend on the peak search
+           settings. Check a map against patterns you can index by hand. Its parameters,
+           defaults and results may change in later releases.
 
         Each pattern is indexed as :py:meth:`~pyemaps.stackimg.StackImage.indexImage` indexes
         one, with the same parameters, but nothing is displayed or printed for each pattern.
@@ -1983,12 +2234,17 @@ class StackImage():
         :param dpdbfn: path of the diffraction pattern database file, made by
             :py:meth:`~pyemaps.crystals.Crystal.generateDPDB`.
         :type dpdbfn: str
-        :param cc: camera constant, in pixels per 1/Å.
+        :param cc: camera constant, in pixels per 1/Å. By default, the one the file's calibration
+            gives (:py:attr:`camera_constant`), which is printed; a scan without one needs *cc*.
         :type cc: float, optional
         :param sigma: width of the diffraction peaks, in pixels: about half their measured
-            full width at half maximum, as in *indexImage*.
+            full width at half maximum, as in *indexImage*. By default, it's measured on the
+            diffraction spots of the scan, in up to 200 of its patterns, and printed.
         :type sigma: float, optional
-        :param img_center: center of the diffraction patterns ``(column, row)``, in pixels.
+        :param img_center: center of the diffraction patterns ``(column, row)``, in pixels. By
+            default, the direct beam's position, measured in the scan's average pattern (of up
+            to 1000 of its patterns) and printed. Give it where the direct beam is blocked, or
+            isn't the brightest spot.
         :type img_center: tuple of float, optional
         :param rmin: radius around the center, in pixels, excluded from the search.
         :type rmin: float, optional
@@ -2028,16 +2284,26 @@ class StackImage():
         :type remove_beam: bool, optional
         :param near_best: of the orientations scoring within this fraction of the best one, take
             the one that explains the most peaks, as in *indexImage*; its reliability index is 0
-            when another scores higher. 0 takes the best score. Needs emaps 2.16.0 or later; an
-            earlier one takes the best score.
+            when another scores higher, and its *lead* in the map tells whether it's reliable. 0
+            takes the best score. Needs emaps 2.16.0 or later; an earlier one takes the best
+            score.
         :type near_best: float, optional
+        :param group: group similar patterns first, index the average of each group, and give
+            every pattern of the group its result; see below. A number between 0 and 1 is the
+            correlation a pattern needs to join a group, as in :py:meth:`findSimilar`; start with
+            0.5. An array is the groups themselves, one integer label per pattern, such as those
+            *findSimilar* returns or regions marked by hand; patterns with a negative label
+            aren't indexed. The default, None, indexes every pattern on its own.
+        :type group: float or numpy.ndarray, optional
         :return: the orientation map.
         :rtype: :py:class:`~pyemaps.orientmap.OrientationMap`
         :raise ~pyemaps.errors.XDPImageError: if *scaling_option* or *scan_shape* is invalid,
-            the database or the image can't be loaded, or the installed emaps is too old for
-            orientation mapping.
-        :raise ValueError: if *img_center* is outside the image, or *near_best* isn't from 0 to
-            below 1.
+            the database or the image can't be loaded, the installed emaps is too old for
+            orientation mapping, *cc* isn't given and the file has no calibration, or *img_center*
+            or *sigma* isn't given and can't be measured, because too few spots stand out or the beam
+            moves across the scan (see :py:meth:`centerPatterns`).
+        :raise ValueError: if *img_center* is outside the image, *near_best* isn't from 0 to
+            below 1, or *group* isn't valid.
 
         Indexing takes about 0.03 seconds per pattern, so a 64 x 64 scan takes about 2 minutes.
         Try the parameters on a few patterns with
@@ -2045,11 +2311,33 @@ class StackImage():
         scan with *scan_roi* in :py:meth:`from_file`. Pressing Ctrl+C stops the run and
         returns the patterns done so far; the rest have the status ``OM_NOT_RUN``.
 
+        The database covers one region of beam directions, such as the triangle [001], [011],
+        [111] of a cubic crystal. Half of the directions equivalent to those by the crystal's
+        symmetry have patterns that are mirror images of the database's, so each pattern is
+        matched with the mirror images too. This needs an emaps later than 2.16.0. With an earlier
+        one, a pattern from that half gets a wrong orientation or, near a zone axis, its twin: the
+        same orientation turned 180 degrees about that axis, which fits the pattern as well.
+        :py:class:`~pyemaps.orientmap.OrientationMap` tells more about twins.
+
+        With *group*, a scan of large grains takes seconds instead of minutes: only one pattern
+        per group is indexed, plus the patterns no group took, each on its own. The averages are
+        less noisy than single patterns, so faint spots help too. In return, the patterns of a
+        group all get the same orientation: small changes inside a grain, such as bending, are
+        lost, and so is a small grain that joins a larger one's group. A lower similarity makes
+        fewer, larger groups, and noisier patterns need a lower one. ``omap.show('group')`` shows
+        the groups. Check it: the average of a group that mixes grains can still index with a high
+        reliability index, so raise the similarity if grains are joined. The patterns are compared
+        by their spots alone, between *rmin* and *rmax* (by default, out to the nearest edge): the
+        mean of each ring around *img_center* is taken out first, as the background is alike in
+        every grain. The scan is read into memory, with a copy in memory or a temporary file.
+        Scans of small, overlapping or weakly scattering grains gain little: few of their patterns
+        are alike, and the rest are indexed one by one.
+
         A pattern with too few peaks, or one that fails to index, has the status
         ``OM_FEW_PEAKS`` or ``OM_FAILED`` in the map. Judge the indexed ones by their
         reliability index (above 5.0, the best orientation stands out from the others), as for
-        *indexImage*, and by the peaks indexed and the share of the peaks' intensity they hold
-        (``explained``, with emaps 2.16.0 or later): see
+        *indexImage*, or by their *lead* where that index is 0, and by the peaks indexed and the
+        share of the peaks' intensity they hold (``explained``, with emaps 2.16.0 or later): see
         :py:meth:`OrientationMap.reliable <pyemaps.orientmap.OrientationMap.reliable>`.
 
         The best scaling depends on the data, so try more than one on a few patterns, and check
@@ -2069,38 +2357,133 @@ class StackImage():
         where the default left about one in five unindexed, and agreed with an independent
         indexing of the same patterns about four times as often.
         """
-        return self._map_scan(dpdbfn, cc, sigma, img_center, rmin, search_box,
-                              scaling_option, filter_threshold, peak_threshold, scan_shape,
-                              progress, min_snr, rmax, remove_beam, near_best)
+        cc, sigma, img_center = self._calibration('mapOrientation', cc, sigma, img_center, rmin)
+        how = dict(cc=cc, sigma=sigma, img_center=img_center, rmin=rmin, search_box=search_box,
+                   scaling_option=scaling_option, filter_threshold=filter_threshold,
+                   peak_threshold=peak_threshold, progress=progress, min_snr=min_snr, rmax=rmax,
+                   remove_beam=remove_beam, near_best=near_best)
+        if group is None:
+            return self._map_scan(dpdbfn, scan_shape=scan_shape, **how)
+        return self._map_groups(dpdbfn, _check_group(group), scan_shape, how)
 
-    def _map_scan(self, dpdbfn, cc, sigma, img_center, rmin, search_box, scaling_option,
-                  filter_threshold, peak_threshold, scan_shape, progress, min_snr, rmax,
-                  remove_beam, near_best, on_loaded=None, on_pattern=None, label='Orientation map'):
-        # mapOrientation's work, with two hooks: on_loaded() once the database is loaded, and
-        # on_pattern(k, status, searched) after pattern k, searched telling whether its peak
-        # search ran
-        import time
-        from .orientmap import (OrientationMap, _DatabaseGeometry, OM_INDEXED,
-                                OM_FEW_PEAKS, OM_FAILED, OM_NOT_RUN)
+    def _check_center(self, img_center):
+        if img_center[0] < 0 or img_center[0] > self.dim[0] or \
+           img_center[1] < 0 or img_center[1] > self.dim[1]:
+            raise ValueError('Point of interest on Experimental image invalid')
 
-        if not hasattr(stem4d, 'getIndexResult'):
-            raise XDPImageError('Orientation mapping needs a newer emaps: '
-                                'pip install --upgrade emaps')
+    def _calibration(self, what, cc, sigma, img_center, rmin, stack=None):
+        '''
+        The camera constant, peak width and pattern center for *what*: the ones given or, where
+        they're None, the file's camera constant, and the width and center measured from the scan, or
+        from pattern *stack* only, which are printed.
+        '''
+        if cc is None:
+            cc = self.camera_constant
+            if cc is None:
+                raise XDPImageError(
+                    f'{what} needs the camera constant, cc, in pixels per 1/Å: the image has no '
+                    "calibration from its file. Measure it on a pattern of a known crystal: a spot's "
+                    'distance from the center, in pixels, times its lattice spacing, in Å')
+            print(f"{what}: camera constant {cc:.2f} pixels per 1/Å, from the file's calibration; "
+                  'check it on a known crystal, or give cc', flush=True)
+        img_center = self._pattern_center(what, img_center, name='img_center', stack=stack)
+        if sigma is None:
+            sigma = self._measure_sigma(what, img_center, rmin, stack)
+        return cc, sigma, img_center
 
-        for s in scaling_option:
-            if s < 0 or s > 5:
-                raise XDPImageError('Scaling factors must be 0 to 5')
-        soption = scaling_option[0] * 10 + scaling_option[1]
-        if soption == 0:
-            raise XDPImageError('Both scaling factors out of range')
+    def _measure_sigma(self, what, center, rmin, stack=None):
+        # the peak search's sigma for the diffraction spots of pattern *stack*, or of the scan
+        # (some of its patterns, in a large one), which is printed
+        from .peakwidth import spot_width, search_sigma, TooFewSpots
 
-        ret, _, _ = StackImage.loadDPDB(dpdbfn, bShowDBMap=False)
-        if ret != 0:
-            raise XDPImageError("Error loading theoretical diffraction pattern database")
-        geometry = _DatabaseGeometry(stem4d)
-        if on_loaded is not None:
-            on_loaded()
+        scan, npat = self._center_patterns(stack, _WIDTH_PATTERNS, _WIDTH_BYTES)
+        self._check_center(center)
+        patterns = scan._stack
+        where = ('the pattern' if npat == 1 else f'pattern {stack}' if stack is not None else
+                 f'the {npat} patterns' if len(patterns) == npat else
+                 f'{len(patterns)} of the {npat} patterns')
+        try:
+            half, count = spot_width(patterns, center, rmin)
+        except TooFewSpots as e:
+            raise XDPImageError(
+                f"{what} can't measure the width of the diffraction spots in {where}: {e}. Give "
+                "sigma, a little more than half the spots' full width at half maximum, in pixels, "
+                'and at least 2') from e
+        sigma = search_sigma(half)
+        print(f'{what}: sigma {sigma:.1f} pixels, for the diffraction spots, {2 * half:.1f} pixels '
+              f'wide at half their height, measured on {count} spots in {where}', flush=True)
+        return sigma
 
+    def _pattern_center(self, what, center, name='center', stack=None, moving=False):
+        '''
+        The pattern center for *what*: *center*, its parameter *name*, or, where it's None, the one
+        measured from the scan, or from pattern *stack* only, which is printed. A beam that moves
+        across the scan is an error unless *moving*.
+        '''
+        if center is not None:
+            return center
+        center, where = self._measure_center(what, name, stack, moving)
+        print(f'{what}: pattern center ({center[0]:.2f}, {center[1]:.2f}), measured on the direct '
+              f'beam in {where}', flush=True)
+        return center
+
+    def _center_patterns(self, stack=None, count=None, size=None):
+        # the patterns to measure the center on, as a scan of their own, and how many the scan has:
+        # pattern *stack* (from 1), or all of them or, in a large scan, some drawn at random, the
+        # same ones every time: *count* of them, or fewer to stay within *size* bytes
+        npat, _ = self._load_scan(None)
+        cols, rows = self._dim[:2]
+        most = min(count or _CENTER_PATTERNS,
+                   max(1, (size or _CENTER_BYTES) // (4 * rows * cols)))
+        which = np.arange(npat)
+        if stack is not None:
+            if not 1 <= stack <= npat:
+                raise XDPImageError(f'There is no pattern {stack}: the image has {npat}')
+            which = np.array([stack - 1])
+        elif npat > most:
+            which = np.sort(np.random.default_rng(0).choice(npat, most, replace=False))
+        out = np.empty((which.size, rows, cols), dtype=np.float32)
+        for i, k in enumerate(which):
+            if self._stack is not None:
+                out[i] = self._stack[k]
+            elif self.nformat == E_NPY:
+                out[i] = self._npdata
+            else:
+                self.loadImage(rmode=EL_ONE, stack=int(k) + 1)
+                out[i] = np.asarray(self._data, dtype=np.float32).reshape(rows, cols)
+        return StackImage._make_scan(out, None, in_memory=True), npat
+
+    def _measure_center(self, what, name='center', stack=None, moving=False):
+        # the direct beam's (column, row) in pattern *stack*, or in the scan's average pattern if
+        # one center fits all (or *moving*), and what it was measured in
+        scan, npat = self._center_patterns(stack)
+        count, _, shape = scan._scan_for(what)
+        where = ('the pattern' if npat == 1 else f'pattern {stack}' if stack is not None else
+                 "the scan's average pattern" if count == npat else
+                 f'the average of {count} of the {npat} patterns')
+        try:
+            col, row, radius = _find_beam(scan.averagePattern())
+        except ValueError as e:
+            raise XDPImageError(f"{what} can't find the direct beam in {where}: {e}. Give the "
+                                f'pattern center, {name}=(column, row), in pixels') from e
+        edge = min(col, row, shape[1] - 1 - col, shape[0] - 1 - row)
+        if count > 1 and not moving:
+            # just around the beam: a wider circle can take in a diffraction spot, which outshines
+            # the beam in some patterns, or is as bright where the detector saturates
+            beams = scan.findBeamCenters((col, row), min(radius + 1, edge), rmax=radius + 1)
+            off = np.hypot(beams[:, 0] - col, beams[:, 1] - row)
+            off = off[np.isfinite(off)]
+            if off.size and np.percentile(off, 90) > _BEAM_DRIFT:
+                raise XDPImageError(
+                    f'{what} needs one pattern center, but the direct beam moves across the scan: '
+                    f'in one pattern of ten it is {np.percentile(off, 90):.1f} pixels or more from '
+                    f'its mean position. Center the patterns first, scan, _ = scan.centerPatterns('
+                    f'({col:.1f}, {row:.1f}), radius={min(2 * radius + 3, edge):.0f}), or give '
+                    f'{name}=(column, row)')
+        return (col, row), where
+
+    def _load_scan(self, scan_shape):
+        # load the first pattern: the number of patterns, and scan_shape or the scan's own
         try:
             self.loadImage(rmode=EL_ONE, stack=1)
         except Exception as e:
@@ -2116,37 +2499,176 @@ class StackImage():
         scan_shape = tuple(int(n) for n in scan_shape)
         if len(scan_shape) != 2 or scan_shape[0] * scan_shape[1] != npat:
             raise XDPImageError(f'scan_shape {scan_shape} does not hold the {npat} patterns')
+        return npat, scan_shape
 
-        if img_center[0] < 0 or img_center[0] > self.dim[0] or \
-           img_center[1] < 0 or img_center[1] > self.dim[1]:
-            raise ValueError('Point of interest on Experimental image invalid')
+    def _search_pattern(self, k, cc, sigma, img_center, rmin, search_box, peak_threshold, min_snr,
+                        remove_beam):
+        # load pattern k (the first one is loaded, by _load_scan) and search its peaks: how many
+        # it has, or below 0 if the search failed
+        if k > 0:
+            self.loadImage(rmode=EL_ONE, stack=k + 1)
+        edc = stem4d.cvar.edc
+        edc.cc = cc
+        edc.sigma = sigma
+        edc.set_center(img_center[0], img_center[1])
+        # a new kernel for every pattern: the search refines it from the pattern
+        ret, kc, kr = stem4d.prepareSearch(img_center[0], img_center[1], rmin)
+        if ret != 0 or kc <= 0 or kr <= 0:
+            return -1
+        return _search_peaks(search_box, peak_threshold, min_snr, remove_beam)
+
+    def _map_groups(self, dpdbfn, group, scan_shape, how):
+        # mapOrientation with *group*, from _check_group. how: _map_scan's other parameters
+        from .orientmap import OrientationMap, OM_NOT_RUN, _blank_fields
+
+        npat, scan_shape, shape = self._scan_for('Grouping similar patterns', scan_shape)
+        center, rmin, rmax = how['img_center'], how['rmin'], how['rmax']
+        self._check_center(center)
+        _check_rmax(rmax, rmin)
+        _check_near_best(how['near_best'])
+        if isinstance(group, float) and npat < 2:
+            labels = np.zeros(npat, dtype=np.int64)
+        elif isinstance(group, float):
+            # by their spots alone: the direct beam's shoulder and the diffuse background are alike
+            # in every pattern, and would join patterns of different grains
+            yy, xx = np.indices(shape)
+            r = np.hypot(xx - center[0], yy - center[1])
+            edge = min(center[0], center[1], shape[1] - 1 - center[0], shape[0] - 1 - center[1])
+            spots = self._without_rings(center, scan_shape)
+            # every pattern can start a group: a grain without a seed would be indexed one by one
+            labels, _ = spots.findSimilar(threshold=group, scan_shape=scan_shape, fraction=1.0,
+                                          mask=(r > rmin) & (r <= (rmax or edge)))
+            labels = labels.ravel().astype(np.int64)
+            del spots
+        else:
+            labels = group
+            if labels.size != npat:
+                raise ValueError(f'group has {labels.size} labels for {npat} patterns')
+            if labels.max() < 0:
+                raise ValueError('group has no label of 0 or more')
+
+        given = np.flatnonzero(labels >= 0)
+        values, of, counts = np.unique(labels[given], return_inverse=True, return_counts=True)
+        alone = given[counts[of] == 1]              # a group of one: the pattern itself
+        together = np.flatnonzero(counts > 1)       # places in values
+        if how['progress']:
+            print(f'Orientation map: {len(together)} groups hold {counts[together].sum()} of '
+                  f'{npat} patterns, and {len(alone)} are indexed on their own', flush=True)
+
+        fields = _blank_fields(npat)
+        last, stopped = None, False
+
+        def take(m, to, at):
+            # the results of patterns *at* of map *m* for patterns *to* of this scan
+            nonlocal last, stopped
+            for k in fields:
+                if k != 'group':
+                    v = getattr(m, k)
+                    fields[k][to] = v.reshape((-1,) + v.shape[2:])[at]
+            last, stopped = m, bool(np.any(m.status.ravel()[at] == OM_NOT_RUN))
+
+        # the averages, a batch at a time so that they take little memory
+        batch = max(1, _GROUP_BYTES // (4 * shape[0] * shape[1]))
+        for i in range(0, len(together), batch):
+            part = together[i:i + batch]
+            place = np.full(len(values), -1)
+            place[part] = np.arange(len(part))
+            to = given[place[of] >= 0]
+            at = place[of][place[of] >= 0]
+            lab = np.full(npat, -1, dtype=np.int64)
+            lab[to] = at
+            averages, _, _ = self.averageByLabel(lab, scan_shape=scan_shape)
+            # from_array takes at least two patterns
+            stack = StackImage.from_array(averages if len(part) > 1 else averages.repeat(2, axis=0))
+            fields['group'][to] = labels[to]
+            take(stack._map_scan(dpdbfn, scan_shape=None, only=np.arange(len(part)),
+                                 check_reach=last is None, label='Orientation map, groups',
+                                 **how), to, at)
+            if stopped:
+                break
+        if len(alone) and not stopped:
+            take(self._map_scan(dpdbfn, scan_shape=scan_shape, only=alone,
+                                check_reach=last is None,
+                                label='Orientation map, other patterns', **how), alone, alone)
+        params = dict(last.params, group=group if isinstance(group, float) else 'labels')
+        return OrientationMap(scan_shape, basis=last.basis, corners=last.corners,
+                              database=dpdbfn, params=params, **fields)
+
+    def _without_rings(self, center, scan_shape):
+        # A copy of the scan, in memory or a temporary file, with the mean of each ring 1 pixel wide
+        # around *center* taken out of each pattern: only what isn't round is left, such as spots
+        what = 'Grouping similar patterns'
+        npat, scan_shape, shape = self._scan_for(what, scan_shape)
+        if self._stack is None:
+            _need_routine('stackShiftPatterns', what)
+        yy, xx = np.indices(shape)
+        ring = np.floor(np.hypot(xx - center[0], yy - center[1]) + 0.5).astype(int).ravel()
+        ring = np.unique(ring, return_inverse=True)[1].ravel()       # none empty
+        order = np.argsort(ring, kind='stable')
+        size = np.bincount(ring)
+        start = np.cumsum(size) - size
+        npix = shape[0] * shape[1]
+        still = np.zeros(2 * npat, dtype=np.float32)
+        out = _scan_buffer((npat, *shape), np.float32)
+        for first, count in _parts(npat, npix, _SCAN_PART_VALUES):
+            if self._stack is not None:
+                part = self._stack[first:first + count]
+            else:
+                # emaps holds the scan: shifted by nothing, its patterns come as they are
+                ret, part = stem4d.stackShiftPatterns(still, 0, first, count, count * npix)
+                _check_scan_call(ret, what)
+            part = np.asarray(part, dtype=np.float32).reshape(count, npix)
+            mean = np.add.reduceat(part[:, order], start, axis=1, dtype=np.float64) / size
+            out[first:first + count] = (part - mean[:, ring]).reshape(count, *shape)
+        return StackImage._from_stack(out, scan_shape)
+
+    def _map_scan(self, dpdbfn, cc, sigma, img_center, rmin, search_box, scaling_option,
+                  filter_threshold, peak_threshold, scan_shape, progress, min_snr, rmax,
+                  remove_beam, near_best, on_loaded=None, on_pattern=None,
+                  label='Orientation map', only=None, check_reach=True):
+        # mapOrientation's work, with two hooks: on_loaded() once the database is loaded, and
+        # on_pattern(k, status, searched) after pattern k, searched telling whether its peak
+        # search ran. only: the patterns to index, in increasing order; by default all of them.
+        # check_reach: warn if the database doesn't reach far enough.
+        from .orientmap import (OrientationMap, _DatabaseGeometry, _blank_fields, OM_INDEXED,
+                                OM_FEW_PEAKS, OM_FAILED)
+
+        if not hasattr(stem4d, 'getIndexResult'):
+            raise XDPImageError('Orientation mapping needs a newer emaps: '
+                                'pip install --upgrade emaps')
+
+        for s in scaling_option:
+            if s < 0 or s > 5:
+                raise XDPImageError('Scaling factors must be 0 to 5')
+        soption = scaling_option[0] * 10 + scaling_option[1]
+        if soption == 0:
+            raise XDPImageError('Both scaling factors out of range')
+
+        self._use_emaps()
+        ret, _, _ = StackImage.loadDPDB(dpdbfn, bShowDBMap=False)
+        if ret != 0:
+            raise XDPImageError("Error loading theoretical diffraction pattern database")
+        geometry = _DatabaseGeometry(stem4d)
+        if on_loaded is not None:
+            on_loaded()
+
+        npat, scan_shape = self._load_scan(scan_shape)
+        self._check_center(img_center)
         _check_rmax(rmax, rmin)
         _check_near_best(near_best)
-        _check_reach(dpdbfn, cc, img_center, self.dim, rmax)
+        if check_reach:
+            _check_reach(dpdbfn, cc, img_center, self.dim, rmax)
 
-        status = np.full(npat, OM_NOT_RUN, dtype=np.int8)
-        dp = np.full(npat, -1, dtype=np.int32)
-        fields = {k: np.zeros(npat, dtype=np.float32)
-                  for k in ('rotation', 'correlation', 'map_peak', 'rindex')}
-        npeaks = np.zeros(npat, dtype=np.int32)
-        nindexed = np.zeros(npat, dtype=np.int32)
-        orientation = np.full((npat, 3, 3), np.nan)
-        explained = np.full(npat, np.nan, dtype=np.float32)
+        fields = _blank_fields(npat)
+        status, dp, npeaks, nindexed, orientation, explained, lead, mirror = (
+            fields[k] for k in ('status', 'dp', 'npeaks', 'nindexed', 'orientation', 'explained',
+                                'lead', 'mirror'))
         searched = np.zeros(npat, dtype=bool)
-
-        edc = stem4d.cvar.edc
+        order = range(npat) if only is None else [int(k) for k in only]
 
         def index_one(k):
-            if k > 0:
-                self.loadImage(rmode=EL_ONE, stack=k + 1)
-            edc.cc = cc
-            edc.sigma = sigma
-            edc.set_center(img_center[0], img_center[1])
-            # a new kernel for every pattern: the search refines it from the pattern
-            ret, kc, kr = stem4d.prepareSearch(img_center[0], img_center[1], rmin)
-            if ret != 0 or kc <= 0 or kr <= 0:
-                return OM_FAILED
-            n = _search_peaks(search_box, peak_threshold, min_snr, remove_beam)
+            n = self._search_pattern(k, cc, sigma, img_center, rmin, search_box, peak_threshold,
+                                     min_snr, remove_beam)
             searched[k] = n >= 0
             npeaks[k] = max(n, 0)
             if n <= 3:
@@ -2161,44 +2683,37 @@ class StackImage():
                 ret, share = stem4d.getIndexExplained()
                 if ret == 0:
                     explained[k] = share
-            orientation[k] = geometry.orientation(dp[k], fields['rotation'][k])
+            if hasattr(stem4d, 'getIndexLead'):             # later than emaps 2.16.0
+                ret, ahead = stem4d.getIndexLead()
+                if ret == 0:
+                    lead[k] = ahead
+            if hasattr(stem4d, 'getIndexMirror'):           # later than emaps 2.16.0
+                ret, flipped = stem4d.getIndexMirror()
+                if ret == 0:
+                    mirror[k] = flipped
+            orientation[k] = geometry.orientation(dp[k], fields['rotation'][k], mirror[k])
             return OM_INDEXED
 
-        step = max(1, npat // 20)
-        start = time.perf_counter()
-        stem4d.setVerbose(0)
-        try:
-            for k in range(npat):
-                status[k] = index_one(k)
-                if on_pattern is not None:
-                    on_pattern(k, status[k], searched[k])
-                if progress and ((k + 1) % step == 0 or k + 1 == npat):
-                    done = k + 1
-                    left = (time.perf_counter() - start) / done * (npat - done)
-                    print(f'{label}: {done} of {npat} patterns, '
-                          f'about {left / 60:.1f} min left', flush=True)
-        except KeyboardInterrupt:
-            print(f'{label} stopped: {np.count_nonzero(status != OM_NOT_RUN)} of '
-                  f'{npat} patterns done', flush=True)
-        finally:
-            stem4d.setVerbose(1)
+        def one(k):
+            status[k] = index_one(k)
+            if on_pattern is not None:
+                on_pattern(k, status[k], searched[k])
+
+        _run_patterns(order, one, label, progress)
 
         params = dict(cc=cc, sigma=sigma, img_center=tuple(img_center), rmin=rmin,
                       search_box=search_box, scaling_option=tuple(scaling_option),
                       filter_threshold=filter_threshold, peak_threshold=peak_threshold,
                       min_snr=min_snr, rmax=rmax, remove_beam=remove_beam,
                       near_best=near_best)
-        return OrientationMap(scan_shape, status, dp, fields['rotation'],
-                              fields['correlation'], fields['map_peak'], fields['rindex'],
-                              npeaks, nindexed, orientation, geometry.basis,
-                              geometry.corners, database=dpdbfn, params=params,
-                              explained=explained)
+        return OrientationMap(scan_shape, basis=geometry.basis, corners=geometry.corners,
+                              database=dpdbfn, params=params, **fields)
 
     def mapPhases(self,
                   phases,
-                  cc                      = DEF_CC,
-                  sigma                   = DEF_SIGMA,
-                  img_center              = DEF_ICENTER,
+                  cc                      = None,
+                  sigma                   = None,
+                  img_center              = None,
                   rmin                    = DEF_RMIN,
                   search_box              = DEF_BOXSIZE,
                   scaling_option          = (DEF_XSCALE, DEF_TSCALE),
@@ -2213,11 +2728,15 @@ class StackImage():
                   min_rindex              = 5.0,
                   orientation_weight      = 0.0,
                   remove_beam             = True,
-                  near_best               = 0.1
+                  near_best               = 0.1,
+                  spacing_score           = 'plain',
+                  spacing_window          = 4.0,
+                  orientations            = True
                   ):
         """
         Map which of several crystal phases each pattern of a scan belongs to, with one
-        diffraction pattern database per phase. This is a licensed feature.
+        diffraction pattern database per phase. This is a licensed feature, and it is
+        experimental, as :py:meth:`mapOrientation` is.
 
         Every pattern is indexed against each phase's database, as :py:meth:`mapOrientation`
         indexes it against one, so it takes as long as one orientation map per phase. emaps then
@@ -2235,12 +2754,32 @@ class StackImage():
         The best-scoring phase is the pattern's phase; where it leads the second best by less
         than *min_confidence*, the pattern is ambiguous.
 
+        **Only the phases, much faster.** Nearly all the time goes into the indexing, which by
+        default (*orientation_weight* 0) doesn't change the phases. ``orientations=False`` leaves it
+        out: each pattern's peaks are searched once and scored for every phase. The phases and
+        their spacing scores are the same, bit for bit, but the map has no orientations and no
+        scores that come from them. For the orientations of one phase, use
+        :py:meth:`mapOrientation` with its database.
+
         On synthetic scans the spacing score alone decided best: at the default
         *min_confidence*, 78 to 98% of the patterns were decided, all of them correctly, while
         adding the indexing's score at full weight brought some errors back. So
         *orientation_weight* is 0 by default, and the indexing's scores are only reported. Raise
         it for phases whose reflection spacings coincide, which the spacing score can't tell
         apart.
+
+        A phase with many reflection spacings, such as one with a large cell or a low symmetry,
+        scores high on any pattern, because every peak is close to one of them, and the other
+        phases' patterns come out ambiguous or wrong. ``spacing_score='corrected'`` takes out what
+        each phase would score by chance. The map gives that chance for each phase either way
+        (:py:meth:`PhaseMap.chance_level <pyemaps.phasemap.PhaseMap.chance_level>`), and a warning
+        says when the plain score can't tell the others from a phase. No choice is best for every
+        sample: check it where the phase is known.
+
+        Of the parameters below, *spacing_tol* and those after it only change how the phases are
+        decided. The map keeps what they need, so try other values on the finished map, with
+        :py:meth:`PhaseMap.decide <pyemaps.phasemap.PhaseMap.decide>`: it takes seconds, not a new
+        run.
 
         :param phases: the phases and their databases, ``{name: database file}``, 2 to 10 of
             them, each database made by :py:meth:`~pyemaps.crystals.Crystal.generateDPDB` for
@@ -2259,19 +2798,36 @@ class StackImage():
         :param orientation_weight: the weight of the indexing's score against the spacing
             score; 0 decides by the spacing score alone.
         :type orientation_weight: float, optional
+        :param spacing_score: the spacing score the phases are compared by: ``'plain'``, as it is,
+            or ``'corrected'`` for chance. The corrected one needs an emaps newer than 2.16.0.
+        :type spacing_score: str, optional
+        :param spacing_window: how far, in pixels, the peaks are moved either way for the score by
+            chance: a few times *spacing_tol*.
+        :type spacing_window: float, optional
+        :param orientations: ``False`` to map the phases without indexing the patterns, which is
+            much faster. *orientation_weight* must then be 0, and *scaling_option*,
+            *filter_threshold*, *near_best* and *min_rindex*, which only the indexing uses, have no
+            effect.
+        :type orientations: bool, optional
 
-        The other parameters are those of :py:meth:`mapOrientation`, the same for every phase.
+        The other parameters are those of :py:meth:`mapOrientation`, the same for every phase. The
+        camera constant *cc* and the center *img_center* matter most here, because the spacings
+        decide the phase: a few percent or 2 pixels off is enough for wrong phases. Without them,
+        they're taken from the file's calibration and measured on the scan, as the peak width *sigma*
+        is, or, if they can't be, *mapPhases* stops and says so.
 
-        :return: the phase map, with each phase's orientation map.
+        :return: the phase map, with each phase's orientation map unless *orientations* is False.
         :rtype: :py:class:`~pyemaps.phasemap.PhaseMap`
         :raise ~pyemaps.errors.XDPImageError: if the image or a database can't be loaded, the
-            settings are invalid, or there's no valid license.
+            settings are invalid, *cc*, *img_center* or *sigma* isn't given and can't be found, or
+            there's no valid license.
 
         .. note::
 
-            Phase mapping has been tested on synthetic two-phase scans of kinematic spot
-            patterns (aluminium with copper, and aluminium with silicon), not yet on measured
-            data. The spacing score depends on an accurate camera constant and pattern centre.
+            Phase mapping is experimental. It has been tested on synthetic two-phase scans of
+            kinematic spot patterns (aluminium with copper, and aluminium with silicon), not yet
+            on measured data. The spacing score, plain or corrected, depends on an accurate
+            camera constant and pattern centre.
         """
         from .phasemap import PhaseMap
         from .orientmap import OM_INDEXED
@@ -2281,61 +2837,104 @@ class StackImage():
                                 'pip install --upgrade emaps')
         if not isinstance(phases, dict) or not 2 <= len(phases) <= 10:
             raise XDPImageError('phases must be a dictionary of 2 to 10 {name: database file}')
-        if not spacing_tol > 0:
-            raise XDPImageError('spacing_tol must be positive')
+        _check_spacing(spacing_score, spacing_tol, spacing_window)
+        if orientation_weight and not orientations:
+            raise XDPImageError('orientation_weight needs the orientations: with '
+                                'orientations=False it must be 0')
+        has_chance = hasattr(stem4d, 'getPhaseMapChance')
+        if spacing_score == 'corrected' and not has_chance:
+            raise XDPImageError("spacing_score='corrected' needs a newer emaps: "
+                                'pip install --upgrade emaps')
         names = list(phases)
+        cc, sigma, img_center = self._calibration('mapPhases', cc, sigma, img_center, rmin)
+        npat, scan_shape = self._load_scan(scan_shape)
+        search = dict(cc=cc, sigma=sigma, img_center=img_center, rmin=rmin, search_box=search_box,
+                      peak_threshold=peak_threshold, min_snr=min_snr, remove_beam=remove_beam)
+        self._check_center(img_center)
+        _check_rmax(rmax, rmin)
+        # the radius the indexing uses bounds the scored peaks
+        r_out = _outer_radius(img_center, self.dim, rmax)
 
-        try:
-            self.loadImage(rmode=EL_ONE, stack=1)
-        except Exception as e:
-            raise XDPImageError(f"Error loading image for stem4d analysis: {e}") from e
-        npat = self._dim[2] if self.nformat != E_NPY else 1
+        def read_phase(p):
+            _check_phase_map(stem4d.phaseMapPhase(p), f'read the {names[p]} database')
+
+        def score(k, p, indexed):
+            _check_phase_map(stem4d.phaseMapScore(int(k), p, int(indexed), float(rmin),
+                                                  float(r_out), float(spacing_tol)),
+                             'score the pattern')
 
         ret = stem4d.phaseMapBegin(npat, len(names))
         _check_phase_map(ret, 'start the phase map')
         try:
+            if has_chance:
+                _check_phase_map(stem4d.phaseMapSpacing(int(spacing_score == 'corrected'),
+                                                        float(spacing_window)),
+                                 'set the spacing score')
             maps = []
-            for p, name in enumerate(names):
-                # the radius the indexing uses (see indexXPeaks) bounds the scored peaks
-                def on_loaded(p=p, name=name):
-                    _check_phase_map(stem4d.phaseMapPhase(p), f'read the {name} database')
+            if orientations:
+                for p, name in enumerate(names):
+                    def on_pattern(k, status, searched, p=p):
+                        if searched:
+                            score(k, p, status == OM_INDEXED)
 
-                def on_pattern(k, status, searched, p=p):
-                    if not searched:
-                        return
-                    redge = min(img_center[0], self.dim[0] - img_center[0],
-                                img_center[1], self.dim[1] - img_center[1])
-                    r_out = min(rmax, redge) if rmax else 2.0 * redge / 3.0
-                    _check_phase_map(stem4d.phaseMapScore(int(k), p, int(status == OM_INDEXED),
-                                                          float(rmin), float(r_out),
-                                                          float(spacing_tol)),
-                                     'score the pattern')
-
-                maps.append(self._map_scan(phases[name], cc, sigma, img_center, rmin,
-                                           search_box, scaling_option, filter_threshold,
-                                           peak_threshold, scan_shape, progress, min_snr, rmax,
-                                           remove_beam, near_best,
-                                           on_loaded=on_loaded, on_pattern=on_pattern,
-                                           label=f'Phase map, {name}'))
-            _check_phase_map(stem4d.phaseMapDecide(float(min_confidence), float(min_rindex),
-                                                   float(orientation_weight)), 'decide')
-            per = 4 + 7 * len(names)
-            ret, out = stem4d.getPhaseMapResults(npat * per)
-            _check_phase_map(ret, 'read the results')
+                    maps.append(self._map_scan(phases[name], scan_shape=scan_shape, rmax=rmax,
+                                               scaling_option=scaling_option,
+                                               filter_threshold=filter_threshold,
+                                               near_best=near_best, progress=progress,
+                                               on_loaded=lambda p=p: read_phase(p),
+                                               on_pattern=on_pattern,
+                                               label=f'Phase map, {name}', **search))
+            else:
+                self._score_scan(phases, npat, search, rmax, read_phase, score, progress)
+            arrays, rindex, indexed = _decide_phases(npat, len(names), min_confidence,
+                                                     min_rindex, orientation_weight)
+            evidence = None
+            if hasattr(stem4d, 'phaseMapRescore'):      # later than emaps 2.16.0
+                evidence = dict(rindex=rindex, indexed=indexed, spacings=[])
+                ret, evidence['peaks'], evidence['counts'] = stem4d.getPhaseMapPeaks(
+                    stem4d.phaseMapPeakCount(), npat)
+                _check_phase_map(ret, 'read the peaks')
+                for p, name in enumerate(names):
+                    ret, g = stem4d.getPhaseMapRadii(p, stem4d.phaseMapRadiusCount(p))
+                    _check_phase_map(ret, f'read the reflection spacings of {name}')
+                    evidence['spacings'].append(g)
         finally:
             stem4d.phaseMapEnd()
 
-        out = np.asarray(out).reshape(npat, per)
-        scores = out[:, 4:].reshape(npat, len(names), 7)
-        params = dict(maps[0].params, spacing_tol=spacing_tol, min_confidence=min_confidence,
+        if not orientations:
+            _no_indexing(arrays)
+        params = dict(maps[0].params if maps else dict(search, img_center=tuple(img_center),
+                                                       rmax=rmax),
+                      spacing_tol=spacing_tol, min_confidence=min_confidence,
                       min_rindex=min_rindex, orientation_weight=orientation_weight,
-                      databases={n: phases[n] for n in names})
-        return PhaseMap(names, maps, out[:, 0], out[:, 1] > 0.5, out[:, 2], out[:, 3],
-                        scores[..., 0], scores[..., 1], scores[..., 2], params=params)
+                      spacing_score=spacing_score, spacing_window=spacing_window,
+                      orientations=bool(orientations), databases={n: phases[n] for n in names})
+        pm = PhaseMap(names, maps, params=params, evidence=evidence, scan_shape=scan_shape,
+                      **arrays)
+        if spacing_score == 'plain' and not orientation_weight:
+            _warn_chance(pm, min_confidence)
+        return pm
+
+    def _score_scan(self, phases, npat, search, rmax, read_phase, score, progress):
+        # mapPhases without the orientations: read each database's reflection spacings, then score
+        # each pattern's peaks for every phase
+        self._use_emaps()
+        for p, dpdbfn in enumerate(phases.values()):
+            if StackImage.loadDPDB(dpdbfn, bShowDBMap=False)[0] != 0:
+                raise XDPImageError("Error loading theoretical diffraction pattern database")
+            read_phase(p)
+            _check_reach(dpdbfn, search['cc'], search['img_center'], self.dim, rmax)
+
+        def one(k):
+            if self._search_pattern(k, **search) >= 0:
+                for p in range(len(phases)):
+                    score(k, p, False)
+
+        _run_patterns(range(npat), one, 'Phase map', progress)
 
     def generateBDF(self,
-                    center=(0.0, 0.0), 
-                    rads = (0.0, 0.0),
+                    center=None,
+                    rads = None,
                     scol = 0.0,
                     bShow=False,
                     title=None):
@@ -2346,13 +2945,15 @@ class StackImage():
         ``adf.py``.
 
         :param center: center of the detector ``(column, row)``, in pixels of the diffraction
-            patterns.
+            patterns; by default measured on the direct beam
+            and printed (see :ref:`scan-calibration`).
         :type center: tuple of float, optional
-        :param rads: inner and outer radius of the detector, in pixels; they must differ. An inner
+        :param rads: inner and outer radius of the detector, in pixels; they must differ, and have
+            no default. An inner
             radius of 0 gives a bright field image if the detector covers the central beam, or a
             dark field image if it doesn't. A positive inner radius gives an annular bright or dark
             field image.
-        :type rads: tuple of float, optional
+        :type rads: tuple of float
         :param scol: number of scan positions per row: the width of the output image. The number of
             stacks must be a multiple of it. For a 2-D scan read by
             :py:meth:`~pyemaps.stackimg.StackImage.from_file`, it defaults to the scan's width.
@@ -2378,17 +2979,27 @@ class StackImage():
             print(f'The size of the output image along column direction must be numeral and positive')
             return -1, None
         
-        if not isinstance(center, tuple) or len(center) !=2 or \
-           not all(isinstance(x, (int, float)) for x in center):
+        if center is not None and (not isinstance(center, tuple) or len(center) !=2 or \
+           not all(isinstance(x, (int, float)) for x in center)):
             print(f'Invalid annular dark or bright field detector center')
             return -2, None
         
+        if rads is None:
+            print("generateBDF needs the detector's radii, rads=(inner, outer), in pixels")
+            return -3, None
+
         if not isinstance(rads, tuple) or len(rads) !=2 or \
            not all(isinstance(x, (int, float)) for x in rads) or \
            rads[0] == rads[1]:
             print(f'Invalid annular dark or bright field detector inner and outer radius, it must be a pair of numerals')
             return -3, None
-               
+
+        try:
+            center = self._pattern_center('generateBDF', center)
+        except XDPImageError as e:
+            print(e)
+            return -2, None
+
         try:
             self.loadImage(rmode = EL_MORE) 
         except Exception as e:
@@ -2488,6 +3099,7 @@ class StackImage():
         global _loaded_scan
         _need_scan_routines(what)
         key = self._scan_key()
+        self._use_emaps()           # also when a copy of this image loaded the scan
         if key is None or key != _loaded_scan:
             try:
                 self.loadImage(rmode=EL_MORE)
@@ -2692,7 +3304,7 @@ class StackImage():
         _check_scan_call(ret, 'Classifying the patterns')
         return labels.reshape(scan_shape), corr.reshape(scan_shape)
 
-    def polarTransform(self, center, dtheta=1.0, pattern=None):
+    def polarTransform(self, center=None, dtheta=1.0, pattern=None):
         """
         The polar transform of the scan's patterns about *center*, as
         :py:func:`~pyemaps.stackimg.polar_transform` makes it for one pattern: rows are radii
@@ -2702,8 +3314,9 @@ class StackImage():
         Every pattern's transform together can be large: patterns x radii x angles floats.
         Pass *pattern* for one.
 
-        :param center: the patterns' center, ``(column, row)`` in pixels.
-        :type center: tuple of float
+        :param center: the patterns' center, ``(column, row)`` in pixels; by default measured on
+            the direct beam and printed (see :ref:`scan-calibration`).
+        :type center: tuple of float, optional
         :param dtheta: the angle step, degrees.
         :type dtheta: float, optional
         :param pattern: one pattern's index, from 0, or ``None`` for all of them.
@@ -2714,6 +3327,7 @@ class StackImage():
         :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, or without a valid
             license.
         """
+        center = self._pattern_center('polarTransform', center)
         npat, _, shape = self._scan_for('polarTransform')
         ccol, crow = _polar_center(center)
         ret, nr, nt = stem4d.polarShape(shape[1], shape[0], ccol, crow, float(dtheta))
@@ -3008,8 +3622,9 @@ class StackImage():
         pixels in the circle away from the beam, such as the edge of a diffracted disk.
 
         :param center: the circle's center, ``(column, row)`` in pixels: where the beam is on
-            average, for example in :py:meth:`averagePattern`.
-        :type center: tuple of float
+            average, for example in :py:meth:`averagePattern`. ``None`` measures it there, and
+            prints it (see :ref:`scan-calibration`).
+        :type center: tuple of float or None
         :param radius: the circle's radius, in pixels: large enough to hold the beam wherever it
             drifts to, and small enough to leave out the diffracted disks. The circle must lie
             inside the patterns.
@@ -3032,6 +3647,7 @@ class StackImage():
             without a valid license.
         """
         _need_routine('stackBeamCenters', 'findBeamCenters')
+        center = self._pattern_center('findBeamCenters', center, moving=True)
         npat, _, shape = self._scan_for('findBeamCenters')
         ccol, crow = _polar_center(center)
         radius = float(radius)
@@ -3156,7 +3772,9 @@ class StackImage():
                                                   count * npix)
             _check_scan_call(ret, 'Shifting the patterns')
             out[first:first + count] = part.reshape(count, *shape)
-        return StackImage._from_stack(out, self._known_scan_shape(npat))
+        shifted = StackImage._from_stack(out, self._known_scan_shape(npat))
+        shifted._camera_constant = self._camera_constant
+        return shifted
 
     def centerPatterns(self, center, radius, threshold=None, fraction=0.5, rmax=None,
                        subpixel=True):
@@ -3170,7 +3788,7 @@ class StackImage():
 
         :param center: the circle's center, ``(column, row)`` in pixels, as in
             :py:meth:`findBeamCenters`, and where every beam is moved to.
-        :type center: tuple of float
+        :type center: tuple of float or None
         :param radius: the circle's radius, in pixels, as in :py:meth:`findBeamCenters`.
         :type radius: float
         :param threshold: as in :py:meth:`findBeamCenters`.
@@ -3188,6 +3806,7 @@ class StackImage():
         :raise ~pyemaps.errors.XDPImageError: if the scan can't be loaded, emaps is too old, or
             without a valid license.
         """
+        center = self._pattern_center('centerPatterns', center, moving=True)
         centers = self.findBeamCenters(center, radius, threshold=threshold, fraction=fraction,
                                        rmax=rmax)
         missing = int(np.count_nonzero(np.isnan(centers[:, 0])))
@@ -3235,7 +3854,9 @@ class StackImage():
                                                     count * npix)
             _check_scan_call(ret, 'Averaging the neighbors')
             out[first:first + count] = part.reshape(count, *shape)
-        return StackImage._from_stack(out, scan_shape)
+        averaged = StackImage._from_stack(out, scan_shape)
+        averaged._camera_constant = self._camera_constant
+        return averaged
 
     def _fluctuation(self, what, center, rmin, nk, width, angle, band, mask, page, count,
                      shape):
@@ -3279,7 +3900,7 @@ class StackImage():
                              f'last ring must start at or after the first')
         return width, rmin, rmax - rmin + 1
 
-    def fluctuationSpectra(self, center, width=1, rmin=0, rmax=None, angle=0.0, band=0.0,
+    def fluctuationSpectra(self, center=None, width=1, rmin=0, rmax=None, angle=0.0, band=0.0,
                            mask=None, pattern=None):
         r"""
         The fluctuation spectrum of each pattern, for fluctuation electron microscopy (FEM):
@@ -3295,8 +3916,9 @@ class StackImage():
         :py:meth:`fluctuationSpectrum` averages the spectra over the scan, or part of it, and
         :py:meth:`fluctuationImage` maps one ring's variance.
 
-        :param center: the patterns' center, ``(column, row)`` in pixels.
-        :type center: tuple of float
+        :param center: the patterns' center, ``(column, row)`` in pixels; by default measured on
+            the direct beam and printed (see :ref:`scan-calibration`).
+        :type center: tuple of float, optional
         :param width: each ring's width, in whole pixels.
         :type width: int, optional
         :param rmin: the first ring's inner radius, in pixels.
@@ -3324,6 +3946,7 @@ class StackImage():
             without a valid license.
         """
         _need_routine('stackFluctuation', 'fluctuationSpectra')
+        center = self._pattern_center('fluctuationSpectra', center)
         npat, _, shape = self._scan_for('fluctuationSpectra')
         width, rmin, nk = self._rings(center, shape, width, rmin, rmax)
         if pattern is not None and not 0 <= int(pattern) < npat:
@@ -3335,7 +3958,7 @@ class StackImage():
         radii = np.arange(rmin, rmin + nk)
         return (radii, var, mean) if pattern is None else (radii, var[0], mean[0])
 
-    def fluctuationSpectrum(self, center, width=1, rmin=0, rmax=None, angle=0.0, band=0.0,
+    def fluctuationSpectrum(self, center=None, width=1, rmin=0, rmax=None, angle=0.0, band=0.0,
                             mask=None, scan_mask=None):
         """
         The fluctuation spectrum of the scan: :py:meth:`fluctuationSpectra`'s variances and
@@ -3355,6 +3978,7 @@ class StackImage():
             without a valid license.
         """
         _need_routine('stackFluctuation', 'fluctuationSpectrum')
+        center = self._pattern_center('fluctuationSpectrum', center)
         npat, _, shape = self._scan_for('fluctuationSpectrum')
         if scan_mask is None:
             pick = np.ones(npat, dtype=bool)
@@ -3383,8 +4007,9 @@ class StackImage():
         :py:meth:`fluctuationSpectra` defines it. Regions with more medium-range order of the
         spacing the ring picks are brighter. This is a licensed feature, computed in emaps.
 
-        :param center: the patterns' center, ``(column, row)`` in pixels.
-        :type center: tuple of float
+        :param center: the patterns' center, ``(column, row)`` in pixels; ``None`` to measure it on
+            the direct beam and print it (see :ref:`scan-calibration`).
+        :type center: tuple of float or None
         :param inner: the ring's inner radius, in whole pixels.
         :type inner: int
         :param outer: the ring's outer radius, in whole pixels, more than *inner*.
@@ -3406,6 +4031,7 @@ class StackImage():
             without a valid license.
         """
         _need_routine('stackFluctuation', 'fluctuationImage')
+        center = self._pattern_center('fluctuationImage', center)
         npat, scan_shape, shape = self._scan_for('fluctuationImage', scan_shape)
         inner, outer = int(inner), int(outer)
         if not 0 <= inner < outer:
@@ -3504,8 +4130,9 @@ class StackImage():
         :py:meth:`radialProfiles` corrects the distortion. This is a licensed feature,
         computed in emaps.
 
-        :param center: the center to start from, ``(column, row)`` in pixels.
-        :type center: tuple of float
+        :param center: the center to start from, ``(column, row)`` in pixels; ``None`` to measure
+            it on the direct beam and print it (see :ref:`scan-calibration`).
+        :type center: tuple of float or None
         :param rings: 1 to 16 rings: each a radius in pixels, or ``(radius, width)``, the window
             reaching *width* pixels either side of the radius (5 by default).
         :type rings: list
@@ -3518,6 +4145,7 @@ class StackImage():
             without a valid license.
         """
         _need_routine('ringFit', 'fitRings')
+        center = self._pattern_center('fitRings', center)
         return fit_rings(self.averagePattern(), center, rings, threshold)
 
     def radialProfiles(self, center=None, fit=None, rmax=None, mask=None, pattern=None):
@@ -3528,7 +4156,9 @@ class StackImage():
         the rings of a polycrystalline or amorphous material change. This is a licensed
         feature, computed in emaps.
 
-        :param center: the patterns' center, ``(column, row)`` in pixels; by default the fit's.
+        :param center: the patterns' center, ``(column, row)`` in pixels; by default the fit's
+            or, without a *fit*, measured on the direct beam and printed
+            (see :ref:`scan-calibration`).
         :type center: tuple of float, optional
         :param fit: the distortion to correct, from :py:meth:`fitRings` or
             :py:func:`fit_rings`; by default none.
@@ -3549,6 +4179,8 @@ class StackImage():
             without a valid license.
         """
         _need_routine('stackRadialProfile', 'radialProfiles')
+        if fit is None:
+            center = self._pattern_center('radialProfiles', center)
         npat, _, shape = self._scan_for('radialProfiles')
         ccol, crow, dist, m, nbin = _profile_args(center, fit, shape, rmax, mask)
         if pattern is not None and not 0 <= int(pattern) < npat:
@@ -3604,8 +4236,6 @@ class StackImage():
     def _symmetry_centers(self, centers, center, npat, count, pattern, shape):
         """The per-pattern centers as emaps takes them, and a center for the default rmax."""
         if centers is None:
-            if center is None:
-                raise ValueError('Give a center, or centers for each pattern')
             return np.zeros(0, dtype=np.float32), center
         c = np.asarray(centers, dtype=np.float64)
         if c.ndim == 1 and c.size == 2:
@@ -3633,7 +4263,8 @@ class StackImage():
         computed in emaps.
 
         :param center: the patterns' center, ``(column, row)`` in pixels; with *centers*, used
-            only for the default *rmax*.
+            only for the default *rmax*. By default measured on the direct beam and printed, unless
+            *centers* are given (see :ref:`scan-calibration`).
         :type center: tuple of float, optional
         :param operations: as for :py:func:`pattern_symmetry`: n-fold rotations such as ``2``
             or ``4``, rotations by an angle such as ``'r90'``, or mirror lines such as
@@ -3664,6 +4295,8 @@ class StackImage():
             without a valid license.
         """
         _need_routine('stackSymmetry', 'symmetryMaps')
+        if centers is None:
+            center = self._pattern_center('symmetryMaps', center)
         npat, scan_shape, shape = self._scan_for('symmetryMaps', scan_shape)
         ops, labels = _symmetry_ops(operations)
         if pattern is not None and not 0 <= int(pattern) < npat:
@@ -3690,7 +4323,8 @@ class StackImage():
         licensed feature, computed in emaps.
 
         :param center: the center to start from, ``(column, row)`` in pixels; with *centers*,
-            used only for the default *rmax*.
+            used only for the default *rmax*. By default measured on the direct beam and printed,
+            unless *centers* are given (see :ref:`scan-calibration`).
         :type center: tuple of float, optional
         :param operations: as for :py:func:`pattern_symmetry`.
         :type operations: list, optional
@@ -3717,6 +4351,8 @@ class StackImage():
             without a valid license.
         """
         _need_routine('stackSymmetryCenter', 'symmetryCenters')
+        if centers is None:
+            center = self._pattern_center('symmetryCenters', center, moving=True)
         npat, _, shape = self._scan_for('symmetryCenters')
         ops, labels = _symmetry_ops(operations)
         s = _search_distance(search)
