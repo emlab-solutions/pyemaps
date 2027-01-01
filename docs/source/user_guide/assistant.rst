@@ -1,12 +1,19 @@
 Assistant (experimental)
 ========================
 
-``pyemaps -a`` starts a chat in the terminal with a language model that runs on your computer.
-Ask it about crystals and electron diffraction, or about your 4D-STEM scans, and it answers by
-running real pyEMAPS calculations. For a "how do I ..." question about a 4D-STEM feature, it
-shows the steps and the pyEMAPS code to do it, tested code from pyEMAPS rather than code the
-model writes. When the chat ends, it is saved as a Jupyter notebook whose code runs without the
-assistant.
+``pyemaps -a`` starts a chat in the terminal with a **local language model**, one that runs on
+your own computer. Ask it about crystals and electron diffraction, or about your 4D-STEM scans,
+and it answers by running real pyEMAPS calculations. For a "how do I ..." question about a
+4D-STEM feature, it shows the steps and the pyEMAPS code to do it, tested code from pyEMAPS
+rather than code the model writes. When the chat ends, it is saved as a Jupyter notebook whose
+code runs without the assistant.
+
+.. admonition:: A local model: nothing you ask leaves your computer
+   :class: important
+
+   The language model runs on your computer, not in the cloud, and so does pyEMAPS. Your
+   questions, the answers, your files and your results **stay on your computer**. The internet
+   is needed only to set things up, such as to download the model. See `Privacy`_.
 
 .. important::
 
@@ -204,15 +211,29 @@ symmetry, grain and phase maps and Cepstral STEM.
 Privacy
 -------
 
-The model runs on your computer, and the assistant sends questions, file paths and results to
-no other computer. It talks only to a model server on this computer (``127.0.0.1`` or
-``localhost``); the environment variable ``PYEMAPS_ASSISTANT_URL`` can name another one there,
-such as ``http://127.0.0.1:1234/v1`` for LM Studio, and pyEMAPS refuses an address elsewhere.
-It also refuses Ollama's cloud models (names ending in ``-cloud``), which Ollama passes on to its
-own servers.
+The assistant is built on a local language model: the model runs on your computer, and so does
+pyEMAPS. Your questions, the model's answers, your files and their names, and the results aren't
+sent to any other computer. The chat's history and the notebooks are saved on yours.
 
-The model never sees your images, only the numbers the tools return: a scan's size, the beam's
-position, a ring's radius, and so on.
+pyEMAPS makes sure of this:
+
+* It talks only to a model server on this computer (``127.0.0.1`` or ``localhost``), directly,
+  even if your network uses a proxy. The environment variable ``PYEMAPS_ASSISTANT_URL`` can name
+  another server on this computer, such as ``http://127.0.0.1:1234/v1`` for LM Studio; pyEMAPS
+  refuses an address elsewhere.
+* It refuses Ollama's cloud models (names ending in ``-cloud``), which Ollama passes on to its
+  own servers.
+
+Even on your computer, the model never sees your images, only the numbers the tools return: a
+scan's size, the beam's position, a ring's radius, and so on.
+
+The internet is used only for these, and none of them sends your questions, files or results:
+
+* downloading Ollama and the model, once, and Ollama's updates, which it downloads by itself;
+* downloading the sample scan *adftest900*, if you want it;
+* starting the free trial or activating a license (``pyemaps -l``), for the 4D-STEM tools.
+
+Once these are done, the assistant works without an internet connection.
 
 Limitations
 -----------
