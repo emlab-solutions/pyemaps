@@ -22,6 +22,7 @@ real model are checked by hand (user_guide/assistant.rst gives the trial's resul
 
 Exits 1 if any check fails.
 '''
+import builtins
 import contextlib
 import io
 import json
@@ -384,6 +385,59 @@ def c_computer():
     real = ollama.hardware()
     assert real['ram'] > 0, real
     return ollama.describe(real)
+
+
+def c_disk():
+    '''Setup's check of the free disk space, with made-up amounts and a stand-in download.'''
+    gone = os.path.join(tempfile.gettempdir(), 'pyemaps_no_such_folder', 'models')
+    assert ollama.free_bytes(gone) == ollama.free_bytes(tempfile.gettempdir()) > 0
+    patched = {n: getattr(ollama, n) for n in ('free_bytes', 'hardware', 'models',
+                                               'ollama_version', 'pull')}
+    saved_input, saved_folder = builtins.input, os.environ.get('OLLAMA_MODELS')
+    free, answers, pulled = [0], [], []
+
+    def ask(question):
+        print(question)
+        if not answers:
+            raise EOFError          # nothing to read, as with piped input
+        return answers.pop(0)
+
+    def setup(gb, *typed):
+        '''What setup prints with *gb* free, and whether it starts the download.'''
+        free[0] = None if gb is None else gb * 1e9
+        answers[:], pulled[:] = typed, []
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert ollama.setup() == 1          # the stand-in download fails
+        return out.getvalue(), pulled == ['qwen3.5:9b']
+
+    try:
+        os.environ['OLLAMA_MODELS'] = gone
+        assert ollama.models_folder() == gone
+        ollama.free_bytes = lambda folder: free[0]
+        ollama.hardware = lambda: {'cpu': 'CPU', 'ram': 64 * ollama.GB, 'gpu': 'GPU',
+                                   'gpu_memory': 16 * ollama.GB}
+        ollama.models, ollama.ollama_version = lambda: [], lambda: '0.40.22'
+        ollama.pull = lambda name: pulled.append(name)
+        builtins.input = ask
+        for gb in (100, 7.7, None):             # enough, or unknown: Enter downloads
+            out, went = setup(gb, '')
+            assert went and 'now? [Y/n]' in out and 'GB free' not in out, (gb, out)
+        assert not setup(100, 'n')[1], 'downloaded after a no'
+        for gb in (7.5, 3.0):                   # 6.6 GB and 1 to spare don't fit
+            out, went = setup(gb, '')
+            assert not went and f'has {gb} GB free' in out and '[y/N]' in out, (gb, out)
+            assert not setup(gb)[1], 'downloaded without an answer'
+            assert setup(gb, 'y')[1], 'not downloaded after a yes'
+    finally:
+        builtins.input = saved_input
+        for n, f in patched.items():
+            setattr(ollama, n, f)
+        os.environ.pop('OLLAMA_MODELS', None)
+        if saved_folder is not None:
+            os.environ['OLLAMA_MODELS'] = saved_folder
+    now = ollama.free_bytes(ollama.models_folder())
+    return f'asks before a download that does not fit; {now / 1e9:.0f} GB free here'
 
 
 def c_ui():
@@ -781,6 +835,7 @@ def main():
                      ('only a model server on this computer', c_local_only),
                      ('saved notebook', c_notebook),
                      ('computer check', c_computer),
+                     ('free disk space', c_disk),
                      ('prompt and answers', c_ui),
                      ('command line', c_command_line),
                      ('4D-STEM without a license', c_stem_no_license),

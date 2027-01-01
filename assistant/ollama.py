@@ -8,16 +8,18 @@
 # combination with the separately licensed backend, emaps.
 
 '''
-What the assistant needs from this computer and from Ollama: the checks of its memory and GPU,
-whether the model server runs and has the model, and ``pyemaps -a setup``, which downloads the
-model and makes the assistant's copy of it.
+What the assistant needs from this computer and from Ollama: the checks of its memory, GPU and
+free disk space, whether the model server runs and has the model, and ``pyemaps -a setup``,
+which downloads the model and makes the assistant's copy of it.
 
 Below the minimum (:py:data:`~pyemaps.assistant.MIN_GPU_GB`,
 :py:data:`~pyemaps.assistant.MIN_RAM_GB`) the assistant still runs, after a warning: answers
 then take minutes rather than seconds.
 '''
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -37,6 +39,9 @@ MODELS = {
     'qwen3-8b-16k': ('qwen3:8b', 5.2),
 }
 CONTEXT = 16384
+
+#: GB to leave free on the drive after the model's download.
+SPARE_GB = 1
 
 INSTALL_OLLAMA = ('Install Ollama from https://ollama.com/download (free, MIT license), start '
                   'it, then run pyemaps -a setup.')
@@ -63,7 +68,6 @@ def ram_bytes():
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
                 return int(m.total)
             return 0
-        import os
         return int(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES'))
     except (OSError, ValueError, AttributeError):
         return 0
@@ -131,6 +135,39 @@ def warnings(hw):
         out.append(f"the computer has {_gb(hw['ram'])} of memory, less than the {MIN_RAM_GB} GB "
                    'the assistant needs: pyEMAPS and the model may run out of memory')
     return out
+
+
+def models_folder():
+    '''The folder Ollama downloads models into: the environment variable OLLAMA_MODELS, or
+    ``.ollama\\models`` in the user's folder.'''
+    return (os.environ.get('OLLAMA_MODELS', '').strip() or
+            os.path.join(os.path.expanduser('~'), '.ollama', 'models'))
+
+
+def free_bytes(folder):
+    '''The free space, in bytes, on the drive of *folder*, which needn't exist yet; None if
+    unknown.'''
+    folder = os.path.abspath(folder)
+    while not os.path.isdir(folder) and os.path.dirname(folder) != folder:
+        folder = os.path.dirname(folder)
+    try:
+        return shutil.disk_usage(folder).free
+    except OSError:
+        return None
+
+
+def space_warning(size):
+    '''Why a model of *size* GB doesn't fit on the drive Ollama downloads it to: an empty string
+    if it does, or if the free space is unknown.'''
+    folder = models_folder()
+    free = free_bytes(folder)
+    if free is None or free >= (size + SPARE_GB) * 1e9:      # Ollama's sizes are in 1e9 bytes
+        return ''
+    drive = os.path.splitdrive(os.path.abspath(folder))[0] or folder
+    return (f'the model takes {size} GB and should leave {SPARE_GB} GB free, but {drive}, where '
+            f'Ollama keeps its models, has {free / 1e9:.1f} GB free. Free some space first, or '
+            'keep the models on another drive: see "Install" on the Assistant page of the '
+            'pyEMAPS user guide')
 
 
 # ---------------------------------------------------------------- the model server
@@ -232,13 +269,14 @@ def speed_note(model):
 
 # ---------------------------------------------------------------- pyemaps -a setup
 
-def _ask_yes(question):
+def _ask_yes(question, default=True):
+    '''Ask a yes or no question; no answer, or none to read, is *default*.'''
     try:
-        answer = input(question)
+        answer = input(question).strip().lower()
     except EOFError:
         print()
         answer = ''
-    return not answer.strip().lower().startswith('n')
+    return not answer.startswith('n') if default else answer.startswith('y')
 
 
 def pull(name):
@@ -331,7 +369,14 @@ def setup(model=DEFAULT_MODEL):
             print(f'{base} is downloaded.')
         else:
             what = f'{base} (about {size} GB)' if size else base
-            if not _ask_yes(f"Download {what} from Ollama's library now? [Y/n] "):
+            short = space_warning(size) if size else ''
+            if short:
+                print(f'Warning: {short}.')
+                go = _ask_yes(f"Download {what} from Ollama's library anyway? [y/N] ",
+                              default=False)
+            else:
+                go = _ask_yes(f"Download {what} from Ollama's library now? [Y/n] ")
+            if not go:
                 print('Nothing downloaded.')
                 return 1
             print(f'Downloading {base}:')

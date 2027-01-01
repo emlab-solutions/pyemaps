@@ -85,8 +85,8 @@ Install
    It checks your computer and Ollama, asks before downloading the model (qwen3.5:9b, about
    6.6 GB), makes the assistant's copy of it, *qwen3-5-9b-16k*, which reads up to 16,384 tokens
    of conversation at a time, and asks a first question to show that everything works. The copy
-   shares the model's file, so it takes no more disk space. Setup warns if part of the model
-   runs on the CPU, but it doesn't check the free disk space.
+   shares the model's file, so it takes no more disk space. Setup warns if the model doesn't fit
+   on the drive, before the download, and if part of it runs on the CPU.
 
 .. _assistant-disk:
 
