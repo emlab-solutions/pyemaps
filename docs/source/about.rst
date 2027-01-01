@@ -53,7 +53,8 @@ The advanced features, which need a license; try them all free with
 
 * Building and searching diffraction pattern databases
 * Indexing experimental diffraction patterns
-* Orientation and phase maps of 4D-STEM scans (experimental)
+* Orientation maps of 4D-STEM scans
+* Phase maps of 4D-STEM scans (experimental)
 * Bright field, dark field and annular dark field images with virtual detectors, and masked images
 * Grain maps from similar patterns, average patterns and polar transforms
 * Multislice simulations of thick crystals: exit waves and Ronchigrams

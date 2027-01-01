@@ -20,7 +20,7 @@ the patterns themselves. The 4D-STEM features are advanced features: try them fr
       :link: orientation
       :link-type: doc
 
-      Index every pattern of a scan and map the crystal orientation. Experimental.
+      Index every pattern of a scan and map the crystal orientation.
 
    .. grid-item-card:: Phase mapping of a 4D-STEM scan
       :link: phase

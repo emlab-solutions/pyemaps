@@ -151,7 +151,7 @@ for probes and thick crystals, and :doc:`al_ediom.ipynb <notebooks/al_ediom>`,
          :img-alt: Orientation map of a synthetic aluminium scan, in inverse pole figure colours
 
          An orientation map of a synthetic Aluminium 4D-STEM scan, compared with the true
-         orientations. Experimental.
+         orientations.
 
          Guide: :doc:`user_guide/stem4d/orientation`.
          Notebook: :doc:`al_orientmap.ipynb <notebooks/al_orientmap>`
