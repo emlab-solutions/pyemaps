@@ -18,7 +18,7 @@ a polycrystalline film, the grains whose reflections it holds. The first few com
 most of the structure and the rest mostly noise, so the patterns rebuilt from the first few
 keep the structure and leave much of the noise out.
 
-This sample uses adftest900.im3, a 30 x 30 scan of a nanocrystalline film, and shows:
+This sample uses adftest900.im3, a 30 x 30 scan of a nanocrystalline gold film, and shows:
 
 1. how much of the variance each component explains;
 2. the first three components and their score maps, and the three maps together in color;

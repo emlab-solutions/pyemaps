@@ -43,7 +43,8 @@ pyemaps
 ├─ samples        the sample scripts that ship with pyEMAPS, in a folder for each feature
 ├─ scattering     scattering factor data
 ├─ spg            space group data
-├─ test           the test suites and their baselines. Keep adding tests!
+├─ test           the test suites and their baselines
+│  └─ regression  crystal import, site occupancy and thermal displacement checks
 ├─ *.py           the package modules: crystals.py, display.py, stackimg.py and others
 └─ build_pyemaps  the build script
 </pre>
@@ -94,6 +95,15 @@ python test\run_features.py -bc all
 python test\run_unittests.py -bc all
 ```
 
+The sanity suite also runs the crystal regression tests. Run them individually
+from the repository root with the following commands.
+
+```
+python test/regression/run_occupancy.py
+python test/regression/run_displacements.py
+python test/regression/run_cifreader.py
+```
+
 More checks, which CI doesn't run:
 
 - `python test\run_samples.py -gr all` shows the samples' plots and saves them as PNG files, in
@@ -111,8 +121,12 @@ explain the change in your pull request.
 
 ## Documentation
 
+The [CIF import specification and implementation plan](docs/CIF_IMPORT_PLAN.md)
+records the proposed validation rules and regression checks for crystal import.
+
 The documentation source is in `docs\source`. The API pages are generated from the docstrings, so
-the build imports pyEMAPS: install your build first. Then:
+the build imports pyEMAPS: install your build first, in Python 3.13 or later (Sphinx needs
+it). Then:
 
 ```
 pip install -r docs\requirements.txt

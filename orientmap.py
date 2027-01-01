@@ -17,9 +17,10 @@ Orientation maps from 4D-STEM scans: the result of
    orientation map of real data. Its interface and results may change in later releases.
 
 Frames. The *sample frame* is the image's: x along the image columns (to the right), y along
-the image rows (down), and z = x × y, into the image. The *crystal frame* is Cartesian, with x
-along the crystal's a axis and y in the plane of a and b. An orientation matrix U turns a
-vector's crystal components into its sample components: ``v_sample = U @ v_crystal``.
+the image rows (down), and z = x × y, into the image, the way the electrons travel. The *crystal
+frame* is Cartesian, with x along the crystal's a axis and y in the plane of a and b. An
+orientation matrix U turns a vector's crystal components into its sample components:
+``v_sample = U @ v_crystal``.
 '''
 
 import numpy as np
@@ -39,6 +40,19 @@ _STATUS_NAMES = {OM_INDEXED: 'indexed', OM_FEW_PEAKS: 'too few peaks',
 # The fields saved by OrientationMap.save, besides the scan shape.
 _FIELDS = ('status', 'dp', 'rotation', 'correlation', 'map_peak', 'rindex', 'npeaks',
            'nindexed', 'orientation')
+# Saved too, but missing from the files of earlier versions: 'explained' came with pyEMAPS 2.19.0,
+# 'lead', 'mirror' and 'group' after it.
+_LATER_FIELDS = ('explained', 'lead', 'mirror', 'group')
+
+#: The fewest peaks a reliable match indexes, by default. Of the simulated patterns matched on
+#: just 3 peaks, more were wrong than right.
+MIN_INDEXED = 4
+
+#: How many more peaks than any rival a match chosen by the peaks it explains must explain to
+#: be reliable, by default. Of the simulated gold patterns matched that way, 38 of the 42 leading by
+#: 2 or more were within 3 degrees of the truth or its twin (see OrientationMap), and 121 of the 138
+#: with a smaller lead; of those with a reliability index above 5, 97%.
+MIN_LEAD = 2
 
 
 def direct_basis(gmx):
@@ -79,6 +93,78 @@ def image_rotation(alpha):
     a = np.radians(alpha)
     c, s = np.cos(a), np.sin(a)
     return np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+def _params_text(params):
+    '''The settings of a map as text, to save with it: NumPy numbers become plain ones.'''
+    def plain(v):
+        if isinstance(v, dict):
+            return {k: plain(x) for k, x in v.items()}
+        if isinstance(v, (list, tuple)):
+            return type(v)(plain(x) for x in v)
+        return v.tolist() if isinstance(v, (np.generic, np.ndarray)) else v
+    return np.array(repr(plain(params)))
+
+
+def _read_params(text):
+    '''
+    The settings :py:func:`_params_text` wrote. pyEMAPS 2.19.0 and earlier wrote NumPy numbers as
+    they are, such as ``np.float64(29.0)``; those are read too.
+    '''
+    import ast
+    import re
+    text = str(text)
+    try:
+        return ast.literal_eval(text)
+    except ValueError:
+        text = re.sub(r'\bnp\.\w+\(([^()]*)\)', r'\1', text)
+        return ast.literal_eval(re.sub(r'\bnp\.(True|False)_', r'\1', text))
+
+
+def _blank_fields(npat):
+    '''A map's fields for *npat* patterns, none of them indexed yet.'''
+    fields = {k: np.zeros(npat, dtype=np.float32)
+              for k in ('rotation', 'correlation', 'map_peak', 'rindex')}
+    fields.update(status=np.full(npat, OM_NOT_RUN, dtype=np.int8),
+                  dp=np.full(npat, -1, dtype=np.int32),
+                  npeaks=np.zeros(npat, dtype=np.int32),
+                  nindexed=np.zeros(npat, dtype=np.int32),
+                  orientation=np.full((npat, 3, 3), np.nan),
+                  explained=np.full(npat, np.nan, dtype=np.float32),
+                  lead=np.full(npat, -1, dtype=np.int32),
+                  mirror=np.zeros(npat, dtype=bool),
+                  group=np.full(npat, -1, dtype=np.int32))
+    return fields
+
+
+# 180 degrees about the beam
+_HALF_TURN = np.diag([-1.0, -1.0, 1.0])
+
+
+def _corrected(fields):
+    '''
+    The *fields* read from a saved map, with the orientations of one from pyEMAPS 2.19.0 or
+    earlier (it has no 'mirror') turned 180 degrees about the beam: those versions gave them so.
+    Its corners become zone axes: its database gave them in reciprocal lattice components.
+    '''
+    if 'mirror' not in fields:
+        fields = dict(fields, orientation=_HALF_TURN @ fields['orientation'],
+                      corners=_zone_axes(fields['corners'], fields['basis']))
+    return fields
+
+
+def _zone_axes(normals, basis):
+    '''The rows of *normals*, in reciprocal lattice components (h k l), as zone axes [u v w].'''
+    return np.asarray(normals, float).reshape(-1, 3) @ reciprocal_basis(basis) @ np.linalg.inv(basis)
+
+
+def _small_indices(v):
+    '''The three components *v* as a string of whole numbers up to 6 in the same direction, or None.'''
+    v = np.asarray(v, float) / np.max(np.abs(v))
+    for n in range(1, 7):
+        if np.allclose(v * n, np.round(v * n), atol=0.02):
+            return ' '.join(f'{int(x):d}' for x in np.round(v * n) + 0)
+    return None
 
 
 def euler_from_matrix(U):
@@ -178,19 +264,37 @@ class OrientationMap:
     and matrices. Orientation mapping is experimental; see *mapOrientation*.
 
     Every pattern is indexed against the database on its own, as by
-    :py:meth:`~pyemaps.stackimg.StackImage.indexImage`. Each result is a database pattern
+    :py:meth:`~pyemaps.stackimg.StackImage.indexImage`, unless *mapOrientation* was asked to
+    group similar patterns first: then the average of each group is indexed, and every pattern of
+    the group has its result (``group``). Each result is a database pattern
     (``dp``) and the in-plane rotation that best match the pattern. The orientation follows
     from them.
 
-    A kinematic diffraction pattern from the zero-order Laue zone looks the same for an
-    orientation and for the same orientation rotated 180 degrees about the beam, so an
-    orientation is only known up to that rotation (and the crystal's symmetry). Use the
-    reliability index (``rindex``), the number of peaks indexed and the correlation to judge
-    each pattern; :py:meth:`reliable` selects the patterns that pass.
+    The database covers one region of beam directions. Half of the directions equivalent to them
+    by the crystal's symmetry have patterns that are mirror images of the database's, so each
+    pattern is matched with those too; ``mirror`` tells which patterns matched one.
+
+    Turning the crystal 180 degrees about a zone axis near the beam leaves that zone's pattern as
+    it is, so often two orientations fit a pattern equally well, unless that turn is one of the
+    crystal's own symmetries. The map takes the better-scoring one, and neighbouring points of
+    one grain can come out as either. Allow that turn when comparing orientations.
+
+    :py:meth:`reliable` selects the patterns whose indexing can be trusted, by the reliability
+    index (``rindex``) and the number of peaks indexed (``nindexed``). The reliability index
+    tells how far the best orientation stands out from the second best. It says nothing about
+    how well the best one fits: a wrong orientation can stand out too. ``explained``, the share
+    of the found peaks' intensity that the match indexed, tells how much of the pattern it
+    accounts for, and *reliable* can test it too.
+
+    Where several orientations score almost alike, the match is the one that explains the most
+    peaks (*near_best* in *mapOrientation*). If it isn't the best-scoring one its reliability
+    index is 0, and *reliable* goes by its ``lead`` instead: how many more peaks it explains
+    than any rival orientation.
     '''
 
     def __init__(self, scan_shape, status, dp, rotation, correlation, map_peak, rindex,
-                 npeaks, nindexed, orientation, basis, corners, database='', params=None):
+                 npeaks, nindexed, orientation, basis, corners, database='', params=None,
+                 explained=None, lead=None, mirror=None, group=None):
         '''
         :param scan_shape: ``(rows, columns)``.
         :param status: per pattern, one of ``OM_INDEXED``, ``OM_FEW_PEAKS``, ``OM_FAILED``,
@@ -199,7 +303,8 @@ class OrientationMap:
         :param rotation: its in-plane rotation, in degrees.
         :param correlation: correlation of the experimental and the database pattern.
         :param map_peak: peak of the matching index map.
-        :param rindex: reliability index; above 5 means the indexing succeeded.
+        :param rindex: reliability index; above 5 means the indexing succeeded. 0 where the
+            orientation was chosen by the peaks it explains and another scores higher.
         :param npeaks: peaks found in the pattern.
         :param nindexed: peaks indexed.
         :param orientation: orientation matrices, shape (rows, columns, 3, 3); NaN where not
@@ -209,6 +314,19 @@ class OrientationMap:
             as rows of [u, v, w].
         :param database: the database file.
         :param params: the indexing parameters used.
+        :param explained: the share, 0 to 1, of the intensity of the peaks found between *rmin*
+            and *rmax* that the match indexed. NaN where it isn't known: where the pattern isn't
+            indexed, and everywhere in a map made with emaps 2.15.0 or earlier. (A
+            :py:class:`~pyemaps.phasemap.PhaseMap`'s *explained* counts peaks instead.)
+        :param lead: where the orientation was chosen by the peaks it explains, how many more it
+            explains than any other near-best orientation more than 3 degrees away. -1 where it
+            has the best score, where the pattern isn't indexed, and everywhere in a map made
+            with emaps 2.16.0 or earlier.
+        :param mirror: whether the pattern matches the mirror image of its database pattern.
+            False everywhere in a map made with emaps 2.16.0 or earlier, which doesn't try the
+            mirror images.
+        :param group: the label of the group of similar patterns whose average was indexed for
+            the pattern. -1 where the pattern was indexed on its own.
         '''
         self.scan_shape = tuple(int(n) for n in scan_shape)
         shape = self.scan_shape
@@ -221,6 +339,14 @@ class OrientationMap:
         self.npeaks = np.asarray(npeaks, dtype=np.int32).reshape(shape)
         self.nindexed = np.asarray(nindexed, dtype=np.int32).reshape(shape)
         self.orientation = np.asarray(orientation, dtype=float).reshape(shape + (3, 3))
+        self.explained = (np.full(shape, np.nan, dtype=np.float32) if explained is None
+                          else np.asarray(explained, dtype=np.float32).reshape(shape))
+        self.lead = (np.full(shape, -1, dtype=np.int32) if lead is None
+                     else np.asarray(lead, dtype=np.int32).reshape(shape))
+        self.mirror = (np.zeros(shape, dtype=bool) if mirror is None
+                       else np.asarray(mirror, dtype=bool).reshape(shape))
+        self.group = (np.full(shape, -1, dtype=np.int32) if group is None
+                      else np.asarray(group, dtype=np.int32).reshape(shape))
         self.basis = np.asarray(basis, dtype=float).reshape(3, 3)
         self.corners = np.asarray(corners, dtype=float).reshape(-1, 3)
         self.database = str(database)
@@ -231,17 +357,43 @@ class OrientationMap:
         counts = ', '.join(f'{np.count_nonzero(self.status == k)} {name}'
                            for k, name in _STATUS_NAMES.items()
                            if np.count_nonzero(self.status == k))
+        held = np.count_nonzero(self.group >= 0)
+        if held:
+            counts += (f'; {held} in {len(np.unique(self.group[self.group >= 0]))} groups indexed '
+                       f'as one')
         return (f'OrientationMap: {self.scan_shape[0]} x {self.scan_shape[1]} scan, {n} '
                 f'patterns: {counts}; {np.count_nonzero(self.reliable())} reliable '
-                f'(reliability index >= 5)')
+                f'(reliability index >= 5 or a lead of {MIN_LEAD} peaks, '
+                f'at least {MIN_INDEXED} peaks indexed)')
 
-    def reliable(self, min_rindex=5.0, min_indexed=3):
+    def reliable(self, min_rindex=5.0, min_indexed=MIN_INDEXED, min_explained=0.0,
+                 enough_indexed=7, min_lead=MIN_LEAD):
         '''
-        The patterns indexed with a reliability index of at least *min_rindex* and at least
-        *min_indexed* peaks indexed, as a boolean array of the scan's shape.
+        The patterns whose indexing can be trusted, as a boolean array of the scan's shape.
+
+        :param min_rindex: the lowest reliability index, for a match with the best score.
+        :param min_indexed: the fewest peaks indexed.
+        :param min_explained: the lowest share of the peaks' intensity explained (``explained``),
+            0 to 1, for a pattern with fewer than *enough_indexed* peaks indexed. The default, 0,
+            leaves this test out. A value such as 0.7 drops more wrong orientations, and suits
+            scans of large, separate grains. Where grains overlap it drops right ones too, since
+            part of such a pattern's intensity belongs to another grain. A pattern whose share
+            isn't known passes it.
+        :param enough_indexed: the number of peaks indexed from which *min_explained* doesn't
+            apply: a wrong orientation seldom indexes that many. A large number, such as 1000,
+            applies it to every pattern.
+        :param min_lead: for a match chosen by the peaks it explains, whose reliability index is
+            0, how many more of them it must explain than any rival orientation (``lead``). None
+            leaves such matches out, as pyEMAPS 2.19.0 did. Needs a map made with an emaps later
+            than 2.16.0; in others such matches aren't reliable.
         '''
-        return ((self.status == OM_INDEXED) & (self.rindex >= min_rindex)
-                & (self.nindexed >= min_indexed))
+        enough = ((self.nindexed >= enough_indexed) | np.isnan(self.explained)
+                  | (self.explained >= min_explained))
+        stands_out = self.rindex >= min_rindex
+        if min_lead is not None:
+            stands_out |= (self.lead >= 0) & (self.lead >= min_lead)
+        return ((self.status == OM_INDEXED) & stands_out
+                & (self.nindexed >= min_indexed) & enough)
 
     def beam_directions(self):
         '''
@@ -269,7 +421,7 @@ class OrientationMap:
         '''
         return euler_from_matrix(self.orientation)
 
-    def ipf_colors(self, min_rindex=5.0, background=(0.0, 0.0, 0.0)):
+    def ipf_colors(self, min_rindex=5.0, background=(0.0, 0.0, 0.0), min_explained=0.0):
         '''
         Inverse pole figure colours of the beam direction, shape (rows, columns, 3), values
         0 to 1. The corners of the database's orientation region are red, green and blue (and
@@ -284,7 +436,7 @@ class OrientationMap:
         peak = rgb.max(axis=-1, keepdims=True)
         peak[peak == 0] = 1.0
         rgb = rgb / peak
-        ok = self.reliable(min_rindex)
+        ok = self.reliable(min_rindex, min_explained=min_explained)
         rgb[~ok] = background
         return rgb
 
@@ -317,22 +469,29 @@ class OrientationMap:
                   for i in range(k)]
         return xy, rgb, labels
 
+    def _group_colors(self):
+        '''A colour for each group, shape (rows, columns, 3); black outside the groups.'''
+        values, of = np.unique(self.group, return_inverse=True)
+        rgb = np.random.default_rng(1).uniform(0.25, 1.0, (len(values), 3))
+        rgb[values < 0] = 0.0
+        return rgb[of.reshape(self.group.shape)]
+
     def _corner_dirs(self):
-        '''The region's corners as unit vectors in the crystal frame. dpgen gives them, like
-        the beam directions, in reciprocal lattice components.'''
-        c = self.corners @ reciprocal_basis(self.basis)
+        '''The region's corners, zone axes [u v w], as unit vectors in the crystal frame.'''
+        c = self.corners @ self.basis
         return c / np.linalg.norm(c, axis=1, keepdims=True)
 
     def _corner_label(self, i):
-        '''[u v w] when the corner is a zone axis with small indices, else its plane normal (h k l).'''
-        hkl = self.corners[i]
-        uvw = self._corner_dirs()[i] @ np.linalg.inv(self.basis)
-        uvw = uvw / np.max(np.abs(uvw))
-        for n in range(1, 7):
-            v = uvw * n
-            if np.allclose(v, np.round(v), atol=0.02):
-                return '[' + ' '.join(f'{int(x):d}' for x in np.round(v) + 0) + ']'
-        return '(' + ' '.join(f'{x:g}' for x in hkl) + ') normal'
+        '''[u v w] when the corner is a zone axis with small indices, or the plane normal (h k l)
+        when that has them; otherwise [u v w] to two decimals, the largest index 1.'''
+        uvw = self.corners[i]
+        text = _small_indices(uvw)
+        if text:
+            return f'[{text}]'
+        text = _small_indices(self._corner_dirs()[i] @ np.linalg.inv(reciprocal_basis(self.basis)))
+        if text:
+            return f'({text}) normal'
+        return '[' + ' '.join(f'{x:.2g}' for x in uvw / np.max(np.abs(uvw)) + 0) + ']'
 
     @staticmethod
     def _stereo(dirs, corners):
@@ -354,18 +513,23 @@ class OrientationMap:
         t = 1.0 + dirs @ m
         return np.stack([(dirs @ e1) / t, (dirs @ e2) / t], -1)
 
-    def show(self, kind='ipf', min_rindex=5.0, title=None, show=True):
+    def show(self, kind='ipf', min_rindex=5.0, title=None, show=True, min_explained=0.0):
         '''
         Plot the map.
 
         :param kind: ``'ipf'`` for the inverse pole figure colours of the beam direction, with
-            their colour key; or one of ``'rindex'``, ``'correlation'``, ``'nindexed'``,
-            ``'npeaks'`` and ``'status'`` for that value at each pattern.
+            their colour key; or one of ``'rindex'``, ``'lead'``, ``'explained'``,
+            ``'correlation'``, ``'nindexed'``, ``'npeaks'`` and ``'status'`` for that value at
+            each pattern; or ``'group'`` for the groups of similar patterns, each in a colour of
+            its own, with the patterns indexed on their own in black.
         :param min_rindex: for ``'ipf'``, the reliability index below which a pattern is
-            black.
+            black, unless it's reliable by its ``lead``; see :py:meth:`reliable`.
         :param title: the figure title.
         :param show: call ``matplotlib.pyplot.show``; with False, the figure is returned for
             you to save or change.
+        :param min_explained: for ``'ipf'``, the share of the peaks' intensity explained below
+            which a pattern with few peaks indexed is black. The default, 0, leaves this test
+            out; see :py:meth:`reliable`.
         :return: the matplotlib figure.
         '''
         import matplotlib.pyplot as plt
@@ -373,7 +537,8 @@ class OrientationMap:
         if kind == 'ipf':
             fig, (ax, kax) = plt.subplots(1, 2, figsize=(10, 4.8),
                                           gridspec_kw={'width_ratios': [3, 1.4]})
-            ax.imshow(self.ipf_colors(min_rindex), interpolation='nearest')
+            ax.imshow(self.ipf_colors(min_rindex, min_explained=min_explained),
+                      interpolation='nearest')
             ax.set_title(title or 'Orientation map (beam direction)')
             xy, rgb, labels = self.color_key()
             kax.scatter(xy[:, 0], xy[:, 1], c=rgb, s=6, marker='s', linewidths=0)
@@ -383,11 +548,17 @@ class OrientationMap:
             kax.set_aspect('equal')
             kax.axis('off')
             kax.set_title('Colour key', pad=14)     # above the corner labels
+        elif kind == 'group':
+            fig, ax = plt.subplots(figsize=(6, 5))
+            ax.imshow(self._group_colors(), interpolation='nearest')
+            ax.set_title(title or 'Groups of similar patterns')
         else:
-            values = {'rindex': self.rindex, 'correlation': self.correlation,
-                      'nindexed': self.nindexed, 'npeaks': self.npeaks, 'status': self.status}
+            values = {'rindex': self.rindex, 'lead': self.lead, 'explained': self.explained,
+                      'correlation': self.correlation, 'nindexed': self.nindexed,
+                      'npeaks': self.npeaks, 'status': self.status}
             if kind not in values:
-                raise ValueError(f"kind must be 'ipf' or one of {sorted(values)}, not {kind!r}")
+                raise ValueError(f"kind must be 'ipf', 'group' or one of {sorted(values)}, "
+                                 f"not {kind!r}")
             fig, ax = plt.subplots(figsize=(6, 5))
             im = ax.imshow(values[kind], interpolation='nearest', cmap='viridis')
             fig.colorbar(im, ax=ax)
@@ -407,18 +578,24 @@ class OrientationMap:
         np.savez_compressed(path, scan_shape=np.array(self.scan_shape),
                             basis=self.basis, corners=self.corners,
                             database=np.array(self.database),
-                            params=np.array(repr(self.params)),
-                            **{f: getattr(self, f) for f in _FIELDS})
+                            params=_params_text(self.params),
+                            **{f: getattr(self, f) for f in _FIELDS + _LATER_FIELDS})
 
     @classmethod
     def load(cls, path):
-        '''Load a map saved by :py:meth:`save`.'''
-        import ast
+        '''
+        Load a map saved by :py:meth:`save`.
+
+        pyEMAPS 2.19.0 and earlier gave every orientation turned 180 degrees about the beam. In a
+        map saved by one of them, loading corrects that. It can't correct the patterns that only
+        a mirror image matches, which those versions indexed wrongly: map the scan again.
+        '''
         with np.load(path, allow_pickle=False) as z:
-            kw = {f: z[f] for f in _FIELDS}
-            params = ast.literal_eval(str(z['params']))
-            return cls(tuple(z['scan_shape']), basis=z['basis'], corners=z['corners'],
-                       database=str(z['database']), params=params, **kw)
+            kw = {f: z[f] for f in _FIELDS + ('basis', 'corners')}
+            params = _read_params(z['params'])
+            kw.update({f: z[f] for f in _LATER_FIELDS if f in z.files})
+            return cls(tuple(z['scan_shape']), database=str(z['database']), params=params,
+                       **_corrected(kw))
 
 
 class _DatabaseGeometry:
@@ -433,7 +610,31 @@ class _DatabaseGeometry:
         self.recip = reciprocal_basis(self.basis)
         ret, uvw, n = stem4d.getDPDBCorners(12)
         self.corners = np.array(uvw, dtype=float).reshape(4, 3)[:n] if ret == 0 else np.eye(3)
+        if ret == 0:
+            self._correct_corners()
         self._frames = {}
+
+    def _correct_corners(self):
+        '''
+        Make the corners zone axes [u v w]. They are, as *vertices* gives them, but dpgen up to
+        emaps 2.16.0 took the directions between them for reciprocal lattice components: the
+        patterns of such a database lie between the plane normals with the corners' indices. The
+        two are the same for a cubic crystal. For another, the right reading is the one that has
+        a pattern next to every corner.
+        '''
+        def unit(v):
+            return v / np.linalg.norm(v, axis=1, keepdims=True)
+
+        zones, normals = unit(self.corners @ self.basis), unit(self.corners @ self.recip)
+        if np.allclose(zones, normals, atol=1e-4):
+            return
+        ret, n = self._s.getDPDBSize()
+        if ret != 0 or n <= 0:
+            return
+        beams = unit(np.array([self._s.getDPDBBeam(k)[1:4] for k in range(n)]) @ self.recip)
+        # how close the nearest pattern comes to the corner it's furthest from
+        if (normals @ beams.T).max(axis=1).min() > (zones @ beams.T).max(axis=1).min():
+            self.corners = _zone_axes(self.corners, self.basis)
 
     def pattern(self, idp):
         ret, refl, ng = self._s.getDPDBPattern(int(idp), 6 * 256)
@@ -458,25 +659,32 @@ class _DatabaseGeometry:
         '''
         Rotation from the crystal frame to database pattern *idp*'s frame (x, y, beam): the
         pattern's reflections fitted to their positions, with its beam direction along z.
+
+        The reflections lie on the Ewald sphere, a little off the plane of the pattern: each at
+        its height along the beam. Taking them for flat, as pyEMAPS 2.19.0 did, tilts the frame
+        by up to a degree, and for a few patterns turns the beam round.
         '''
         if idp not in self._frames:
             r = self.pattern(idp)
             g = r[:, :3] @ self.recip
-            q = np.c_[r[:, 3:5], np.zeros(len(r))]
             b = self.beam(idp)
+            q = np.c_[r[:, 3:5], g @ b]
             # the beam weighs as much as all the reflections together; it fixes the frame
             # even when the reflections are few or in a line
             w = np.sqrt(max(np.sum(g * g), 1e-6))
-            best = None
-            for sign in (1.0, -1.0):
-                P = np.vstack([g, w * b])
-                Q = np.vstack([q, [0.0, 0.0, sign * w]])
-                R = fit_rotation(P, Q)
-                res = np.sum((P @ R.T - Q) ** 2)
-                if best is None or res < best[0]:
-                    best = (res, R)
-            self._frames[idp] = best[1]
+            self._frames[idp] = fit_rotation(np.vstack([g, w * b]), np.vstack([q, [0.0, 0.0, w]]))
         return self._frames[idp]
 
-    def orientation(self, idp, rotation):
-        return image_rotation(rotation) @ self.frame(idp)
+    def orientation(self, idp, rotation, mirror=False):
+        '''
+        The orientation matrix of a pattern that matches database pattern *idp*, or with *mirror*
+        its mirror image, turned by *rotation* degrees.
+
+        A database pattern is drawn for electrons travelling against its beam direction, seen with
+        y up. In the image y is down, so the electrons travel into it, along the beam direction.
+        Each reflection g is then seen where -g was drawn, which turns the pattern's frame by
+        180 degrees about the beam. In the mirror image (y negated) each reflection stays itself
+        and the electrons travel against the beam direction: the frame turned 180 degrees about x.
+        '''
+        turn = np.diag([1.0, -1.0, -1.0]) if mirror else _HALF_TURN
+        return image_rotation(rotation) @ turn @ self.frame(idp)

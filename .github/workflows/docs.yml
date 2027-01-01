@@ -47,9 +47,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Sphinx 9.2 (docs/requirements.txt) needs Python 3.13 or later.
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: '3.13'
 
       - name: Install the docs tools and pyemaps
         run: |

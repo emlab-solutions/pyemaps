@@ -4,7 +4,9 @@ About pyEMAPS
 **pyEMAPS** is a Python package for transmission electron diffraction simulations and
 crystallographic computing, for all crystal systems. Its simulations are based on the theories of
 kinematical and dynamical electron diffraction described by J. C. H. Spence and J. M. Zuo in
-*Electron Microdiffraction* (Plenum Press, New York, 1992).
+*Electron Microdiffraction* (Plenum Press, New York, 1992) and by J. M. Zuo and J. C. H. Spence
+in *Advanced Transmission Electron Microscopy: Imaging and Diffraction in Nanoscience*
+(Springer, New York, 2017). To cite pyEMAPS, see :doc:`citing`.
 
 pyEMAPS is free software under the GNU General Public License v3.0 or later, for personal and
 commercial use, with a linking exception that permits its use with emaps, its separately licensed

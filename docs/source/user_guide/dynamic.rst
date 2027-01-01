@@ -26,6 +26,24 @@ In this example, the number of sampling points along the disk radius is set to 2
 compared with the default value of 8. For a complete description of the available options
 and parameters, see :py:meth:`~pyemaps.crystals.Crystal.generateBloch`.
 
+The sampling, disk size, aperture, detector and thickness can also be set in the controls, for
+several simulations that share them. An argument comes first, then the value set in the controls,
+then the default:
+
+.. code-block:: python
+
+    from pyemaps import EMC, Crystal
+
+    if __name__ == '__main__':
+        silicon = Crystal.from_builtin('Silicon')
+
+        emc = EMC(zone=(1, 1, 1))
+        emc(dsize=0.2, det_size=256)
+        emc.simc(sampling=20, sth=1000)    # sth: the sample thickness, in Å
+
+        images = silicon.generateBloch(em_controls=emc)
+        finer = silicon.generateBloch(em_controls=emc, sampling=40)
+
 The function returns the simulated images as a :py:class:`BImgList <pyemaps.ddiffs.BlochImgs>`, and
 :py:func:`~pyemaps.display.showBloch`, from the :py:mod:`display module <pyemaps.display>`,
 shows the images.
@@ -77,6 +95,12 @@ The memory is mostly:
 * the sampling points solved side by side, on each thread: about 24 × N\ :sup:`2` bytes for a
   propagated point and 32 × N\ :sup:`2` for an eigenproblem, plus 16 KB per strong beam and
   about 64 to 80 MB for the math library. N is at most 2,500, or 1,500 in the free version.
+
+A run with more than 2,500 strong beams stops with a :py:class:`~pyemaps.errors.BlochError` that
+says what to lower. For large cells this limit usually comes first: a primitive cubic cell of
+20 Å has 3,041 strong beams at [001] with the default controls. The beams in all, strong and weak,
+are limited to 50,000, as in kinematic diffraction (see :ref:`large_cells`). Past that, the run
+stops with a BlochError that says so.
 
 .. _bloch_gpu:
 

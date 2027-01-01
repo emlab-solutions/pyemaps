@@ -7,6 +7,12 @@ represented by a dictionary containing its center coordinates, radius, and Mille
 :py:func:`~pyemaps.display.showStereo`, from the :py:mod:`display module <pyemaps.display>`,
 draws a list of stereodiagrams.
 
+A stereodiagram uses three of the microscope controls: the zone axis, the tilt and the crystal's
+horizontal axis. Pass the controls to ``generateStereo`` as *em_controls*, and pair them with the
+stereodiagram for ``showStereo``. The default horizontal axis, (0, 0, 0), lets the simulation
+choose one, and ``generateStereo`` records the axis it chose in the controls, so ``showStereo``
+shows it.
+
 This example demonstrates Silicon stereodiagrams at six zone axes orientations,
 calculated in parallel processes, and shows the resulting images in a table. The animation
 below shows the six stereodiagrams, one after another:
@@ -22,8 +28,8 @@ below shows the six stereodiagrams, one after another:
 
 
     def stereodiagram(crystal, emc):
-        """Return `emc` and the crystal's stereodiagram at the zone axis in `emc`."""
-        return emc, crystal.generateStereo(zone=emc.zone)
+        """Return `emc` and the crystal's stereodiagram for the controls in `emc`."""
+        return emc, crystal.generateStereo(em_controls=emc)
 
 
     def generate_stereodiagrams(name='Silicon'):
@@ -70,8 +76,10 @@ projection as the crystal turns:
 
     si = Crystal.from_builtin('Silicon')
     tilts = [(-20.0, 0.0), (-10.0, 0.0), (0.0, 0.0), (10.0, 0.0), (20.0, 0.0)]
-    stereo_list = [(EMC(tilt=t), si.generateStereo(zone=(0, 0, 1), tilt=t))
-                   for t in tilts]
+    stereo_list = []
+    for t in tilts:
+        emc = EMC(zone=(0, 0, 1), tilt=t)
+        stereo_list.append((emc, si.generateStereo(em_controls=emc)))
     showStereo(stereo_list, name='Silicon', iShow=True, zLimit=1)
 
 The animation tilts Silicon at the [001] zone axis about x, from 0 to 20 degrees, to -20 and

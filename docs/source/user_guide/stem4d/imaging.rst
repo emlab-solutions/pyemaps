@@ -18,8 +18,8 @@ shape, from a mask. This feature requires :ref:`License Activation`.
 
    ../../notebooks/adf
 
-The examples use *adftest900.im3*, a 4D-STEM test scan of 30 x 30 positions with 512 x 512
-pixel patterns, published by EMLab Solutions on
+The examples use *adftest900.im3*, a 4D-STEM test scan of a nanocrystalline gold film, with
+512 x 512 pixel patterns at 30 x 30 positions, published by EMLab Solutions on
 `Zenodo <https://zenodo.org/records/14028793/files/adftest900.im3?download=1>`_ (472 MB).
 :py:func:`~pyemaps.fileutils.sample_data` finds it, or asks to download it once into
 :py:func:`~pyemaps.fileutils.sample_data_folder`, where the *adf.py* sample and the *adf.ipynb*
@@ -51,8 +51,9 @@ Bright field, dark field and annular dark field
 
 :py:meth:`StackImage.generateBDF <pyemaps.stackimg.StackImage.generateBDF>` adds up each
 pattern's pixels inside a disk or ring: *center* is the detector's center, ``(column, row)``,
-and *rads* its inner and outer radius, both in pixels. *scol* is the number of scan positions
-per row, the width of the image.
+and *rads* its inner and outer radius, both in pixels. Without *center*, the detector is centered
+on the direct beam, whose position is measured and printed (see :ref:`scan-calibration`). *scol* is
+the number of scan positions per row, the width of the image.
 
 .. code-block:: python
 
@@ -90,7 +91,7 @@ knows its scan shape, and *scol* defaults to its width:
 .. code-block:: python
 
    scan = StackImage.from_file('scan.tif', scan_shape=(64, 64))
-   ret, bf = scan.generateBDF(center=(128.0, 128.0), rads=(0.0, 20.0))
+   ret, bf = scan.generateBDF(rads=(0.0, 20.0))         # a disk on the direct beam
 
 Detector masks
 --------------

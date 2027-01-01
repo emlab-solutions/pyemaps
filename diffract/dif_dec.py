@@ -26,18 +26,34 @@ def _crystal_in_backend():
     return ref() if ref is not None else None
 
 
+def _backend_key(crystal, cty):
+    # Everything load() sends to the backend. Comparing it with the key saved at the last load
+    # tells whether the crystal was edited since: a replaced cell, atom list or space group, or
+    # an in-place change such as cell.a = 6 or atoms[0].loc[3] = 0.5.
+    atoms = tuple((a.symb, a.atype, tuple(a.prepare())) for a in crystal._atoms)
+    spg = crystal._spg
+    return (cty, crystal._dw, tuple(crystal._cell.prepare()), atoms,
+            (spg._number, spg._setting))
+
+
 def add_dif(target):
     import numpy as np
     from numpy import asfortranarray as farray
 
     from . import dif
     from .. import EMC, DP
-    from .. import DEF_MODE, DEF_CBED_DSIZE, DEF_XAXIS
+    from .. import DEF_MODE, DEF_XAXIS
     from .. import EMCError,DPListError,CrystalClassError,DPError
+    from ._resources import BEAM_LIMIT_MESSAGE
 
     def load(self, cty=0):
         """
         Load the crystal's data into the simulation backend.
+
+        The backend uses each atom's occupancy, including zero. An omitted
+        occupancy means a fully occupied site. Editing the crystal after it's
+        loaded, by replacing its cell, atoms or space group or changing them in
+        place, makes the next simulation load it again.
 
         The data stays in the backend's memory until :py:meth:`~pyemaps.crystals.Crystal.unload` is called or another crystal
         is loaded. The backend holds one crystal at a time for the whole process: using one
@@ -47,29 +63,53 @@ def add_dif(target):
 
         :param cty: 0 for simulations, 1 for the crystal constructor (:py:meth:`~pyemaps.crystals.Crystal.generateMxtal`).
         :type cty: int, optional
-        :raise ~pyemaps.errors.CrystalClassError: if an atom symbol is longer than 10 characters, or the backend
-            can't load the crystal.
+        :raise ~pyemaps.errors.CellValueError: if a cell length isn't positive or a cell angle
+            isn't between 0 and 180 degrees.
+        :raise ~pyemaps.errors.CellDataError: if the cell angles make no cell (each must be less
+            than the sum of the other two, and the three less than 360 degrees together), or the
+            cell volume is below 3.2e-4 Å³.
+        :raise ~pyemaps.errors.CrystalClassError: if the thermal factor types disagree,
+            an atom symbol is longer than 10 characters, or the backend can't load the crystal.
 
         .. note::
 
             The simulation methods call this themselves, and skip it when the crystal is already
-            loaded, so you don't need to call it directly.
+            loaded and unchanged, so you don't need to call it directly. A Bloch session
+            uses the crystal as it was at :py:meth:`~pyemaps.crystals.Crystal.beginBloch`.
         """
-        if self.loaded() and cty == self._ltype:
+        key = _backend_key(self, cty)
+        # A deep copy of a loaded crystal also says it's loaded, so check which one is.
+        if self.loaded() and _crystal_in_backend() is self and \
+                key == getattr(self, '_lkey', None):
             return
 
         diff_cell = self._cell.prepare() #cell constant
-        
+        # A cell emaps can't invert ends the Python process there: check it first.
+        from ..crystals import _cell_volume
+        _cell_volume(diff_cell)
+
         num_atoms = len(self._atoms)
         atn = farray(np.empty((num_atoms, 10), dtype='c'))
         
-        atnarr = [at.symb for at in self._atoms]
-        for i, an in enumerate(atnarr):
+        for i, atom in enumerate(self._atoms):
+            # B and U tensors have the same width. The backend receives just
+            # one type for the whole table and cannot detect a unit mismatch.
+            if atom.atype != self._dw:
+                raise CrystalClassError(
+                    f'Atom {i+1} has thermal factor type {atom.atype}, expected {self._dw}')
+            an = atom.symb
             if len(an) > 10:
                 raise CrystalClassError(f"Atomic symbol {an} length cannot exceed 10")
             atn[i] = an.ljust(10)
 
         diff_atoms = farray([at.prepare() for at in self._atoms], dtype=float)
+        ndw = self._dw
+        if ndw == 2:
+            # Send CIF B as U. Native mode 2 expects dimensionless beta
+            # in the corrected engine and was treated as U in emaps 2.12.0.
+            # Only convert the backend copy, leaving occupancy unchanged.
+            diff_atoms[:, 3:9] /= 8 * np.pi**2
+            ndw = 3
         
         diff_spg = self._spg.prepare()
 
@@ -79,7 +119,10 @@ def add_dif(target):
             previous._loaded = False
         _in_backend['crystal'] = None
 
-        ret = dif.loadcrystal(diff_cell, diff_atoms, atn, diff_spg, ndw=self._dw, cty=cty)
+        # Atom.prepare() includes occupancy, defaulting to 1 when omitted.
+        # Older emaps versions ignore that column unless nocc=0 is explicit.
+        ret = dif.loadcrystal(diff_cell, diff_atoms, atn, diff_spg,
+                              ndw=ndw, nocc=0, cty=cty)
 
         if ret != 0:
             dif.crystaldelete() #remove any memory from backend module
@@ -88,6 +131,7 @@ def add_dif(target):
 
         self._loaded = True
         self._ltype = cty
+        self._lkey = key
         _in_backend['crystal'] = weakref.ref(self)
 
     def unload(self):
@@ -105,20 +149,23 @@ def add_dif(target):
         """
         Simulate a kinematic diffraction pattern.
 
-        :param mode: 1 for normal diffraction or 2 for convergent beam (CBED). Defaults to 1.
+        :param mode: 1 for normal diffraction or 2 for convergent beam (CBED). Defaults to the
+            mode set in *em_controls*, or else 1.
         :type mode: int, optional
-        :param dsize: diffracted beam (disk) size, used only in CBED mode. Defaults to
-            *DEF_CBED_DSIZE* (0.16).
+        :param dsize: diffracted beam (disk) size, used only in CBED mode. Defaults to the one set
+            in *em_controls*, or else *DEF_CBED_DSIZE* (0.16).
         :type dsize: float, optional
         :param em_controls: microscope and simulation controls. Defaults to ``EMC()``.
         :type em_controls: :py:class:`~pyemaps.emcontrols.EMControl`, optional
         :return: ``(emc, dp)``: the controls used and the diffraction pattern, a
             :py:class:`~pyemaps.kdiffs.diffPattern`. *emc* is the same object as *em_controls*,
-            updated with the mode, the disk size (CBED) and the x-axis the backend calculated if none
-            was set.
+            updated with the mode, the disk size (CBED) and the horizontal axis the backend used:
+            the one it chose if none was set, or in place of one that isn't perpendicular to the
+            zone axis, with a warning.
         :rtype: tuple
         :raise ~pyemaps.errors.EMCError: if *mode* isn't 1 or 2, *dsize* isn't numeric, or a control is missing.
-        :raise ~pyemaps.errors.DPError: if the simulation fails.
+        :raise ~pyemaps.errors.DPError: if the simulation fails, for example when the pattern would
+            have more than 50,000 beams, as it can for a large unit cell; see :ref:`large_cells`.
         """
 
         if em_controls is None:
@@ -137,11 +184,10 @@ def add_dif(target):
         else:
             xa = None
 
-        if not mode:
-            mode = DEF_MODE
-
-        if mode == 2 and dsize is None:
-            dsize = DEF_CBED_DSIZE
+        # the arguments, or else what the caller set in the controls, or else the defaults
+        mode = em_controls._setting('mode', mode or None)
+        if mode == 2:
+            dsize = em_controls._setting('dsize', dsize)
 
         ret, diffp = self._get_diffraction(zone,mode,tx0,ty0,dx0,dy0,cl,vt,dsize,xa,sc)
         
@@ -151,20 +197,13 @@ def add_dif(target):
 
         # update the controls
         
-        em_controls(mode=mode)
+        em_controls._record(mode=mode)
         if mode == 2:
-            em_controls(dsize=dsize)
+            em_controls._record(dsize=dsize)
         
-        # @70323 merge
-        # update x-axis if it was set to (0,0,0)
-        # and new xaxis is calculated by the backend
-
-        if em_controls.xaxis == DEF_XAXIS:
-            xa1 = 0
-            xa2 = 2
-            xa3 = 0
-            xa1, xa2, xa3 = dif.get_xaxis()
-            em_controls(xaxis = (xa1,xa2,xa3))
+        # record the horizontal axis the backend used: the one it chose for (0, 0, 0), or in
+        # place of one that isn't perpendicular to the zone axis (with a warning)
+        em_controls._record_xaxis(dif.get_xaxis())
 
         return em_controls, DP(diffp)
 
@@ -246,6 +285,8 @@ def add_dif(target):
         
         ret = dif.diffract()
         if ret == 0:
+            if dif.get_nbeams() < 0:    # see _resources.BEAM_LIMIT_MESSAGE
+                raise DPError(BEAM_LIMIT_MESSAGE)
             return 500, ({})
 
         shiftx, shifty = dif.get_shifts()
@@ -325,9 +366,11 @@ def add_dif(target):
         .. deprecated::
             Use :py:meth:`~pyemaps.crystals.Crystal.generateDP`, which returns the pattern and its controls directly.
 
-        :param mode: 1 for normal diffraction or 2 for convergent beam (CBED). Defaults to 1.
+        :param mode: 1 for normal diffraction or 2 for convergent beam (CBED). Defaults to the
+            mode set in *em_controls*, or else 1.
         :type mode: int, optional
-        :param dsize: diffracted beam (disk) size, used only in CBED mode.
+        :param dsize: diffracted beam (disk) size, used only in CBED mode. Defaults to the one set
+            in *em_controls*, or else *DEF_CBED_DSIZE* (0.16).
         :type dsize: float, optional
         :param em_controls: microscope and simulation controls.
         :type em_controls: :py:class:`~pyemaps.emcontrols.EMControl`, optional
@@ -336,11 +379,9 @@ def add_dif(target):
         :raise ~pyemaps.errors.CrystalClassError: if the simulation fails.
         """
         from .. import DPList
-        if mode is None:
-            mode = 1
         try:
             emc, cdp = self.generateDP(mode = mode, dsize=dsize, em_controls = em_controls)
-            myDif = DPList(self._name, mode = mode)
+            myDif = DPList(self._name, mode = emc.mode)
             myDif.add(emc, cdp)
 
         except (DPListError, EMCError, DPError) as e:

@@ -22,7 +22,6 @@ def add_dpgen(target):
         LOW_RES = dpgen.get_lowres()
         HIGH_RES = dpgen.get_highres()
     
-    import numpy as np
     from numpy import asfortranarray as farray
     from .. import DEF_XAXIS, DEF_KV, DEF_ZONE, DEF_CL, \
                    SIMC, EMC
@@ -63,27 +62,30 @@ def add_dpgen(target):
         The file is saved in the ``dpdb`` folder of the pyEMAPS data folder; see
         :ref:`Environment Variables <Environment Variables>`.
 
-        :param emc: microscope and simulation controls. Its accelerating voltage, zone axis and
-            simulation controls are used. For 4D-STEM indexing, the simulation controls' *gmax*
-            must reach as far out as the experimental peaks used: at least their outer radius
-            in pixels divided by the camera constant, in 1/Å (see
+        :param emc: microscope and simulation controls. Its accelerating voltage, zone axis,
+            horizontal axis (see *xa*) and simulation controls are used. For 4D-STEM indexing, the
+            simulation controls' *gmax* must reach as far out as the experimental peaks used: at
+            least their outer radius in pixels divided by the camera constant, in 1/Å (see
             :py:meth:`~pyemaps.stackimg.StackImage.indexImage`). The default, 3.5, covers most
             patterns; a smaller one leaves out reflections and tilted orientations index worse.
         :type emc: :py:class:`~pyemaps.emcontrols.EMControl`, optional
         :param xa: the crystal's horizontal axis, as three integers. Defaults to ``(0, 0, 0)``,
-            which lets the backend choose it.
+            which uses the one set in *emc*, or lets the backend choose if none is. The backend
+            also chooses one, with a warning, in place of an axis that isn't perpendicular to the
+            zone axis. The axis used is recorded in *emc*.
         :type xa: tuple of int, optional
         :param res: resolution of the stereographic projection map: the number of sampling points
             along its radius, from 100 to 500. Higher resolutions put more patterns in the database.
             Defaults to 100.
         :type res: int, optional
-        :param vertices: three or four zone axes, each ``[h, k, l]``, that enclose the orientation
-            range to cover (see the figure below). Defaults to ``[[0,0,1], [1,1,1], [0,1,1]]``, the
-            standard triangle for a cubic crystal.
+        :param vertices: three or four zone axes, each ``[h, k, l]`` in whole numbers, that enclose
+            the orientation range to cover (see the figure below). Defaults to
+            ``[[0,0,1], [1,1,1], [0,1,1]]``, the standard triangle for a cubic crystal.
         :type vertices: list of list of int, optional
         :return: ``(status, file_name)``: 0 and the database file's path on success, or -1 and
             ``None`` (or the intended path) on failure. A message is printed either way.
         :rtype: tuple
+        :raise ~pyemaps.errors.DPError: if *vertices* aren't whole numbers.
         :raise ~pyemaps.errors.LicenseError: without an active pyEMAPS license (emaps 2.6.0
             and later).
 
@@ -93,9 +95,13 @@ def add_dpgen(target):
         """
         import os
         
+        from ._inputs import whole_numbers
+
         if (res > HIGH_RES) or (res < LOW_RES):
             print(f'Resolution input {res} is out of range: ({LOW_RES}, {HIGH_RES})')
             return -1, None
+
+        vertices = whole_numbers(vertices, (None, 3), 'vertices', DPError)
 
         if emc is None:
             emc = EMC()
@@ -105,7 +111,12 @@ def add_dpgen(target):
 
         vt = emc.vt
         zone = emc.zone
-        emc(xaxis=xa)
+        # xa, or else the axis the caller set in emc; not one that an earlier simulation chose
+        if xa is not None and xa != DEF_XAXIS:
+            emc(xaxis=xa)
+        elif emc._xaxis_chosen:
+            emc(xaxis=DEF_XAXIS)
+        xa = emc.xaxis
         simc = emc.simc
 
         if vt != DEF_KV:
@@ -126,8 +137,11 @@ def add_dpgen(target):
         if ret == 0:
             print('Error running dif module')
             return -1, None
-        vert = np.array(vertices).transpose()    
-        vertices = farray(vert, dtype=int)
+
+        # record the horizontal axis the backend used, as generateDP does
+        emc._record_xaxis(dif.get_xaxis())
+
+        vertices = farray(vertices.transpose(), dtype=int)
         
         output_fn = self._getDPDBFN()
         

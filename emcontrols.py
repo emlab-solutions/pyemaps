@@ -85,8 +85,15 @@ Microscope control defaults
 """
 
 from . import  EMCError
+from .errors import PyemapsWarning
 import math
+import os
+import warnings
 EMC_TOLERANCE = 1.0e-07
+
+# A warning about the controls points at the caller's code: it skips the frames in this file
+# and in the simulation methods (pyemaps.diffract), which can call one another.
+_SKIP_FRAMES = (__file__, os.path.join(os.path.dirname(__file__), 'diffract', ''))
 
 sdefault = ' [**default**]'
 from pyemaps import (
@@ -194,6 +201,42 @@ EMC_PRINT = {
 }
 
 
+def _keep_caller_values(**defaults):
+    """
+    For the controls that the simulation methods also take as arguments, *defaults*: keep the
+    values the caller set apart from those a simulation recorded. A method uses its argument, or
+    else the value the caller set, or else the default. A value an earlier simulation recorded
+    isn't the caller's choice, so it doesn't carry over to the next run with the same controls.
+    """
+    def __setattr__(self, k, v):
+        object.__setattr__(self, k, v)      # a control's setter checks the value first
+        if k in defaults:
+            # a new dictionary each time: a copy of the controls may share the old one
+            given = {n: x for n, x in self._given.items() if n != k}
+            if v is not None:               # None sets the default
+                given[k] = getattr(self, k)
+            self._given = given
+
+    def _setting(self, k, arg=None):
+        """What a simulation method uses for the control *k*, *arg* being its argument."""
+        return self._given.get(k, defaults[k]) if arg is None else arg
+
+    def _record(self, **used):
+        """Record the values a simulation ran with, without making them the caller's."""
+        given = self._given
+        try:
+            self(**used)
+        finally:
+            self._given = given
+
+    def add(cls):
+        cls._given = {}     # set here too, for controls pickled by earlier versions
+        cls.__setattr__, cls._setting, cls._record = __setattr__, _setting, _record
+        return cls
+    return add
+
+
+@_keep_caller_values(omega=DEF_OMEGA, sampling=DEF_SAMPLING, sth=DEF_THICKNESS[0])
 class SIMControl:
     """
     Simulation controls. An :py:class:`EMControl` holds one as its ``simc``; it's also
@@ -205,8 +248,14 @@ class SIMControl:
 
         emc = EMC(zone=(1, 1, 0), simc=SIMC(gmax=1.0, excitation=(0.3, 1.0)))
 
-    The dynamic diffraction methods also record ``omega``, ``sampling`` and ``sth`` (sample
-    thickness, Å) here.
+    Set these by name, as in ``simc.sampling = 20`` or ``simc(omega=12, sampling=20)``:
+
+    * **omega**: diagonalization cutoff, a whole number
+    * **sampling**: number of sampling points along the disk radius
+    * **sth**: sample thickness, in Å, a whole number
+
+    The dynamic diffraction methods use the value set here when they aren't given one as an
+    argument, and record the values they ran with; see :py:class:`EMControl`.
     """
     def __init__(self, excitation = DEF_SIMC['excitation'], \
                        gmax = DEF_SIMC['gmax'], \
@@ -217,20 +266,24 @@ class SIMControl:
                        ):
 
         """
-        :param excitation: excitation error range ``(min, max)``. Defaults to (0.3, 2.0).
+        :param excitation: excitation error range ``(min, max)``. Defaults to (0.3, 2.0). A lower
+            maximum also lowers the number of beams.
         :type excitation: tuple of float, optional
-        :param gmax: maximum reciprocal vector length, in 1/Å. Defaults to 3.5.
+        :param gmax: maximum reciprocal vector length, in 1/Å. Defaults to 3.5. Kinematic and Bloch
+            simulations take at most 50,000 beams; for a large unit cell, lower *gmax* (see
+            :ref:`large_cells`).
         :type gmax: float, optional
         :param bmin: beta perturbation cutoff. Defaults to 0.1.
         :type bmin: float, optional
-        :param intensity: kinematic intensity cutoff level and scale, ``(level, scale)``. Defaults
-            to (0.0, 5).
+        :param intensity: kinematic intensity cutoff level and scale, ``(level, scale)``. The
+            scale is a whole number. Defaults to (0.0, 5).
         :type intensity: tuple of float, optional
         :param gctl: maximum index for the g-list. Defaults to 6.
         :type gctl: int, optional
         :param zctl: maximum zone axis index. Defaults to 5.
         :type zctl: int, optional
-        :raise ~pyemaps.errors.EMCError: if a value is invalid, or a range isn't in ascending order.
+        :raise ~pyemaps.errors.EMCError: if a value is invalid, the intensity scale isn't a whole
+            number, or a range isn't in ascending order.
         """
         setattr(self, 'excitation', excitation)
         setattr(self, 'gmax', gmax)
@@ -242,11 +295,11 @@ class SIMControl:
         setattr(self, 'sampling', DEF_SIMC['sampling'])
         setattr(self, 'omega', DEF_SIMC['omega'])
         setattr(self, 'sth', DEF_SIMC['sth'])
+        self._given = {}    # the caller has set none of them yet
 
     def __call__(self, **kwargs):
         """
-        Set controls by keyword, e.g. ``simc(omega=12, sampling=10)``. The simulation methods use
-        this to record the values they ran with.
+        Set controls by keyword, e.g. ``simc(omega=12, sampling=10)``.
         """
         for k, v in kwargs.items():
             if k not in DEF_SIMC:
@@ -353,6 +406,10 @@ class SIMControl:
           not isinstance(intv[1], (int, float)) or \
           intv[0] > intv[1]:
             raise EMCError('Kinematic intensity must be a tuple of two numbers in ascending order')
+
+       # emaps takes the scale as an integer: 5.7 ran as 5, while the controls said 5.7
+       if not float(intv[1]).is_integer():
+            raise EMCError(f'The kinematic intensity scale must be a whole number, not {intv[1]}')
        
        self._intensity = intv
 
@@ -399,7 +456,7 @@ class SIMControl:
     
     def __key__(self):
         data = self.__dict__
-        return [data[k] for k in data.keys()]
+        return [data[k] for k in data.keys() if k != '_given']      # not a control
 
     def __eq__(self, other):
 
@@ -578,6 +635,8 @@ def doc_dec(k):
         return obj
     return doc_str
 
+@_keep_caller_values(mode=DEF_MODE, dsize=DEF_CBED_DSIZE, aperture=DEF_APERTURE,
+                     pix_size=DEF_PIXSIZE, det_size=DEF_DETSIZE)
 class EMControl:
     """
     Microscope, sample and detector controls for a simulation, holding the simulation controls
@@ -590,22 +649,38 @@ class EMControl:
     * **vt**: high voltage, in kV
     * **simc**: simulation controls, a :py:class:`SIMControl`
 
-    The simulation methods also record these in it:
+    Set these by name, as in ``emc.dsize = 0.2`` or ``emc(mode=2, dsize=0.2)``:
 
-    * **mode**: 1 for normal diffraction, 2 for CBED
+    * **mode**: 1 for normal diffraction, 2 for CBED. Bloch simulations are always CBED.
     * **dsize**: diffracted beam (disk) size, used in CBED mode
     * **aperture**: objective lens aperture
     * **pix_size**: detector pixel size, in µm
     * **det_size**: detector size, in pixels
-    * **xaxis**: the crystal's horizontal axis in reciprocal space
+    * **xaxis**: the crystal's horizontal axis in reciprocal space, perpendicular to the zone
+      axis. The simulation chooses one when it is (0, 0, 0), the default, and in place of one
+      that isn't perpendicular to the zone axis, with a warning.
+
+    The simulation methods take most of these, and the simulation controls' ``omega``,
+    ``sampling`` and ``sth``, as arguments too. They use the argument, or else the value set
+    here, or else the default, and record what they used, so afterwards the controls show how
+    the simulation ran. An argument applies to its own call only: the next one without it uses
+    the value set here, or the default, again.
 
     .. code-block:: python
 
         from pyemaps import Crystal, EMC
 
         si = Crystal.from_builtin('Silicon')
-        emc, dp = si.generateDP(em_controls=EMC(zone=(1, 1, 0), cl=1500))
+        emc = EMC(zone=(1, 1, 0), cl=1500)
+        emc(mode=2, dsize=0.2)
+
+        emc, dp = si.generateDP(em_controls=emc)               # CBED, disk size 0.2
+        emc, dp = si.generateDP(dsize=0.3, em_controls=emc)    # CBED, disk size 0.3
     """
+
+    # True when a simulation chose the horizontal axis, not the caller. Set here too, for controls
+    # pickled by earlier versions.
+    _xaxis_chosen = False
 
     def __init__(self, tilt = DEF_TILT, 
                        zone = DEF_ZONE, 
@@ -645,20 +720,39 @@ class EMControl:
         setattr(self, 'pix_size', DEF_PIXSIZE)
         setattr(self, 'det_size', DEF_DETSIZE)
         setattr(self, 'xaxis', DEF_XAXIS)
+        self._given = {}    # the caller has set none of these yet
 
     def __call__(self, **kwargs):
         """
         Set controls by keyword, e.g. ``emc(mode=2, dsize=0.2)``. Keys that aren't controls are
-        ignored, with a message. The simulation methods use this to record the values they ran
-        with.
+        ignored, with a message.
         """
         
         for k, v in kwargs.items():
             if k not in DEF_EMC:
                 print(f'key {k} is not in pyemaps microscope control keys, ignored')
-                continue    
+                continue
             setattr(self, k, v)
-            
+
+    def _record_xaxis(self, used):
+        """
+        Record *used*, the horizontal axis a simulation ran with, as the simulation methods do.
+        The simulation chooses an axis when this one is (0, 0, 0), and in place of one that isn't
+        perpendicular to the zone axis: warn about the second if the caller gave that axis, but
+        not if an earlier simulation chose it, for controls used again with another zone axis.
+        """
+        used = tuple(int(v) for v in used)
+        given = self.xaxis
+        if used == given:
+            return
+        if given != DEF_XAXIS and not self._xaxis_chosen:
+            warnings.warn(f"The horizontal axis ({_indices(given)}) isn't perpendicular to the "
+                          f"zone axis [{_indices(self.zone)}], so the simulation used "
+                          f"({_indices(used)}) instead, and recorded it in the controls.",
+                          PyemapsWarning, skip_file_prefixes=_SKIP_FRAMES)
+        self.xaxis = used
+        self._xaxis_chosen = True
+
     @classmethod
     def from_dict(cls, emc_dict):
 
@@ -835,6 +929,7 @@ class EMControl:
                 raise EMCError('Invalid crystal horizon axis')
         
         self._xaxis = xv
+       self._xaxis_chosen = False
   
     
     @simc.setter
@@ -919,6 +1014,8 @@ class EMControl:
         
         td = []
         for k in data:
+            if k in ('_xaxis_chosen', '_given'):    # not controls
+                continue
             if 'simc' not in k:
                 td.append(data[k])
             else:

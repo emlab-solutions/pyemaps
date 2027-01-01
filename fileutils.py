@@ -21,8 +21,13 @@ file i/o accoridng to the rule set in :ref:`Environment Variables <Environment V
 
 
 from pathlib import Path
+from decimal import Decimal
+from typing import NamedTuple, Optional
+import functools
+import math
 import os
 import re
+import warnings
 
 # ------------------pyemaps data file and locations-------------
 #             set by PYEMAPS_DATAHOME 
@@ -326,8 +331,8 @@ import numpy as np
 from numpy import asfortranarray as farray
 from .spg.spg_dec import *
 
-from . import (XTLError, SPGError, CIFError, 
-               SPGSettingNotInRangeError,SPGITMumberNotInRangeError)
+from . import XTLError, SPGError, CIFError
+from .errors import PyemapsWarning
 
 
 cell_keys=['a','b','c','alpha','beta','gamma']
@@ -340,23 +345,64 @@ spg_keys=['number','setting']
 
 crystal_data_basedir = 'cdata'
 
-negative_infinity = float(-np.inf)
-
 required_keys = ['cell', 'dw', 'atoms', 'spg']
 
 NUMERIC_PATTERN = r'[-+]? (?: (?: \d* \. \d+ ) | (?: \d+ \.? ) )(?: [Ee] [+-]? \d+ ) ?'
-RX = re.compile(NUMERIC_PATTERN, re.VERBOSE)
 
-HM_CORE_PATTERN = r'[A-Za-z0-9 /\-+]+'
+HM_CORE_PATTERN = r'[A-Za-z0-9 _/\-+]+'
 HM_RX = re.compile(HM_CORE_PATTERN, re.VERBOSE)
 
 
 def _float_eq(a,b):
     return abs(a-b) < 0.000001
 
-# isotropic U, under its standard name and a variant some programs write
-U_ISO_KEYS = ('_atom_site_U_iso_or_equiv', '_atom_site_Uiso_or_equiv')
 ANISO_KEYS = ('11', '22', '33', '12', '13', '23')
+
+# A CIF number: the whole value, with an optional standard uncertainty in parentheses.
+_CIF_NUMBER = re.compile(rf'({NUMERIC_PATTERN}) (?: \( (\d+) \) )?', re.VERBOSE)
+_CIF_INTEGER = re.compile(r'[-+]?\d+')
+
+# The CIF null markers, when written without quotes: unknown and inapplicable.
+# Quoted, '?' and '.' are text.
+UNKNOWN, INAPPLICABLE = '?', '.'
+
+
+class CifNumber(NamedTuple):
+    '''A CIF numeric value: its value, its standard uncertainty (None if not given) and the
+    number as written, without the uncertainty.'''
+    value: float
+    su: Optional[float]
+    text: str
+
+
+def _cif_number(token):
+    '''
+    Read a CIF numeric value strictly: the whole token must be one number, unquoted.
+
+    Returns a :py:class:`CifNumber`, ``UNKNOWN`` or ``INAPPLICABLE`` for an unquoted ``?`` or
+    ``.``, or None for anything else: text such as ``1/2``, ``0.5junk``, ``NaN`` or ``par``, a
+    number too large for a float (``1e999``), or any quoted value or text field, such as
+    ``'0.5'`` or ``'?'``. The CIF 1.1 syntax (paragraphs 10 and 13), which CIF 2.0 keeps,
+    lets a number be quoted only if it is to be read as text. The uncertainty applies to the
+    last digits written: ``0.65(3)`` is 0.65 with 0.03, and ``3.45E1(12)`` is 34.5 with 1.2.
+    '''
+    if not isinstance(token, str) or getattr(token, 'quoted', False):
+        return None
+    if token in (UNKNOWN, INAPPLICABLE):
+        return str(token)
+    match = _CIF_NUMBER.fullmatch(token)
+    if not match:
+        return None
+    value = float(match[1])
+    if not math.isfinite(value):
+        return None
+    su = None
+    if match[2] is not None:
+        exponent = Decimal(match[1]).as_tuple().exponent
+        su = float(Decimal(int(match[2])).scaleb(exponent))
+        if not math.isfinite(su):
+            return None
+    return CifNumber(value, su, match[1])
 
 
 def _as_list(v):
@@ -364,73 +410,376 @@ def _as_list(v):
     return v if isinstance(v, list) else [v]
 
 
-def _getCIFFloats(sArr, fillval=0.0):
+# The data names the CIF loader reads, by their DDL1 names (cif_core 2.4.5), with their DDLm
+# (dotted) names, as cif_core 3.3.0 gives them. Data names are case-insensitive.
+CIF_ALIASES = {
+    '_cell_length_a': '_cell.length_a',
+    '_cell_length_b': '_cell.length_b',
+    '_cell_length_c': '_cell.length_c',
+    '_cell_angle_alpha': '_cell.angle_alpha',
+    '_cell_angle_beta': '_cell.angle_beta',
+    '_cell_angle_gamma': '_cell.angle_gamma',
+    '_atom_site_label': '_atom_site.label',
+    '_atom_site_type_symbol': '_atom_site.type_symbol',
+    '_atom_site_fract_x': '_atom_site.fract_x',
+    '_atom_site_fract_y': '_atom_site.fract_y',
+    '_atom_site_fract_z': '_atom_site.fract_z',
+    '_atom_site_occupancy': '_atom_site.occupancy',
+    '_atom_site_occupancy_su': '_atom_site.occupancy_su',
+    '_atom_site_calc_flag': '_atom_site.calc_flag',
+    '_atom_site_adp_type': '_atom_site.adp_type',
+    '_atom_site_B_iso_or_equiv': '_atom_site.B_iso_or_equiv',
+    '_atom_site_U_iso_or_equiv': '_atom_site.U_iso_or_equiv',
+    '_atom_site_aniso_label': '_atom_site_aniso.label',
+    **{f'_atom_site_aniso_{unit}_{ij}': f'_atom_site_aniso.{unit}_{ij}'
+       for unit in ('U', 'B', 'beta') for ij in ANISO_KEYS},
+    '_space_group_IT_number': '_space_group.IT_number',
+    '_symmetry_space_group_name_H-M': '_space_group.name_H-M_full',
+    '_space_group_name_H-M_alt': '_space_group.name_H-M_alt',
+    '_space_group_symop_operation_xyz': '_space_group_symop.operation_xyz',
+}
+
+# Other names of the same data items, read as the names above are: the dictionary's older DDL1
+# names and their dotted forms, and two spellings pyEMAPS has always read, though no dictionary
+# defines them (_atom_site_Uiso_or_equiv and _symmetry_IT_number)
+CIF_OLD_NAMES = {
+    '_atom_site_adp_type': ('_atom_site_thermal_displace_type',
+                            '_atom_site.thermal_displace_type'),
+    '_atom_site_U_iso_or_equiv': ('_atom_site_Uiso_or_equiv',),
+    '_space_group_IT_number': ('_symmetry_Int_Tables_number', '_symmetry.Int_Tables_number',
+                               '_symmetry_IT_number'),
+    '_symmetry_space_group_name_H-M': ('_symmetry.space_group_name_H-M',),
+    '_space_group_symop_operation_xyz': ('_symmetry_equiv_pos_as_xyz',
+                                         '_symmetry_equiv.pos_as_xyz'),
+}
+
+# The values of _atom_site_adp_type (cif_core), matched ignoring case: an anisotropic tensor
+# of U, B or beta; an isotropic U or B; an overall U or B; U from a multipole expansion
+ADP_TYPES = ('Uani', 'Bani', 'betaani', 'Uiso', 'Biso', 'Uovl', 'Bovl', 'Umpe')
+
+# The values of _atom_site_calc_flag (cif_core): d, determined from the diffraction data;
+# calc (or c), calculated, as from the molecular geometry; dum, a dummy site, whose
+# coordinates have no meaning. Matched ignoring case.
+CALC_FLAGS = ('d', 'calc', 'c', 'dum')
+
+
+def _cif_text(value):
+    '''A CIF value as written, for an error message.'''
+    if isinstance(value, list):
+        return '[' + ' '.join(_cif_text(v) for v in value) + ']'
+    if getattr(value, 'quoted', False):
+        return repr(str(value))
+    return str(value)
+
+
+def _same_cif_value(a, b):
+    '''Whether two spellings of a data item give the same value: the same text, or numbers
+    with the same value and uncertainty.'''
+    if isinstance(a, list) or isinstance(b, list):
+        a, b = _as_list(a), _as_list(b)
+        return len(a) == len(b) and all(_same_cif_value(x, y) for x, y in zip(a, b))
+    if str(a) == str(b) and getattr(a, 'quoted', False) == getattr(b, 'quoted', False):
+        return True
+    x, y = _cif_number(a), _cif_number(b)
+    return isinstance(x, CifNumber) and isinstance(y, CifNumber) and x[:2] == y[:2]
+
+
+def _cif_field(block, tag, filename, same=None, what=None):
     '''
-    input sArr: dictionary string array from CIF file
-    Return: float array
-    handling cases: 
-    1) with () symbols in the input
-    2) with ? in the input
-    3) with . in the input
-    ...
+    A data item under its DDL1 name, an older name or its DDLm name: (the name found, its
+    value), or (None, None) if none is in the block. Several may be given if their values
+    agree: as _same_cif_value compares them, or as *same* does, for *what* (in a message).
     '''
+    names = [n for n in (tag, *CIF_OLD_NAMES.get(tag, ()), CIF_ALIASES.get(tag))
+             if n and n in block]
+    if not names:
+        return None, None
+    value = block[names[0]]
+    for other in names[1:]:
+        if same is not None:
+            if not same(value, block[other]):
+                raise CIFError(filename, f'data_{block.name}: {names[0]} and {other} list '
+                               f'different {what}. Give one of them, or the same {what} '
+                               'under both.')
+        elif not _same_cif_value(value, block[other]):
+            raise CIFError(filename, f'data_{block.name}, {names[0]} = {_cif_text(value)} and '
+                           f'{other} = {_cif_text(block[other])} differ. Give one of them, or '
+                           'the same value under both.')
+    return names[0], value
 
-    sl = len(sArr)
 
-    retArr = [0.0]*sl
+def _cif_where(block, tag, token, site=None):
+    '''Where a value is, for an error message: block, site, data name, value and line.'''
+    where = f'data_{block.name}, '
+    if site:
+        where += f'{site}, '
+    where += f'{tag} = {_cif_text(token)}'
+    line = getattr(token, 'line', 0)
+    return where + (f' (line {line})' if line else '')
 
-    for i, w in enumerate(sArr):
-        
-        ww = RX.findall(w)
 
-        try:
-            fel = float(ww[0])
-
-        except (IndexError, ValueError):
-            fel = fillval
-
-        retArr[i] = fel
-
-    return retArr
-
-def _getCIFFloat(s):
+def _cif_floats(block, tag, values, filename, sites=None, what='value'):
     '''
-    input s: dictionary string from CIF file
-    Return: float number
+    Read a column (or one value) of CIF numbers as floats. An unknown (?) or inapplicable
+    (.) value, or one that isn't a finite number, raises CIFError, naming the site.
     '''
-    
-    digits = RX.findall(s)
-    if len(digits) == 0:
-        return negative_infinity
+    return [n.value for n in _cif_numbers(block, tag, values, filename, sites, what)]
 
-    sw = RX.findall(s)[0]
-    
-    ret = negative_infinity
-    try:
-        ret = float(sw)
-        
-    except (IndexError, ValueError):
-        return negative_infinity
-    
-    return ret
 
-def _getCIFInt(s):
+def _cif_numbers(block, tag, values, filename, sites=None, what='value'):
+    '''As _cif_floats, but each value as a CifNumber, with its uncertainty and its text.'''
+    out = []
+    for i, token in enumerate(values):
+        number = _cif_number(token)
+        if isinstance(number, CifNumber):
+            out.append(number)
+            continue
+        site = sites[i] if sites else None
+        if number == UNKNOWN:
+            problem = (f'unknown {what}. Supply a measured or explicitly assumed value before '
+                       'simulation.')
+        elif number == INAPPLICABLE:
+            problem = (f'{what} marked inapplicable (.), but the simulation needs it. Supply '
+                       'a measured or explicitly assumed value.')
+        elif getattr(token, 'quoted', False):
+            problem = (f'a quoted value is text in CIF, not a number. Write the {what} '
+                       'without quotes.')
+        else:
+            problem = (f'not a number. Write the {what} as a number, such as 0.5 or 0.5(1), or '
+                       '? if it is unknown.')
+        raise CIFError(filename, f'{_cif_where(block, tag, token, site)}: {problem}')
+    return out
+
+
+def _site_rows(block, columns, sites, filename):
     '''
-    input s: dictionary string from CIF file
-    Return: int number
-    '''
-    
-    digits = RX.findall(s)
-    if len(digits) == 0:
-        return -np.inf
+    The rows of the atom site table that are atoms: every row but the dummy sites
+    (_atom_site_calc_flag dum), whose coordinates have no meaning. Their other values aren't
+    read, and one PyemapsWarning names them. A site with no flag, or ? or ., is an atom.
 
-    sw = RX.findall(s)[0]
-    try:
-        int(sw)
-    except (IndexError, ValueError):
-        return -np.inf
-    
-    return int(sw)
+    :raise CIFError: for a flag that isn't one of CALC_FLAGS, or if every site is a dummy.
+    '''
+    if '_atom_site_calc_flag' not in columns:
+        return list(range(len(sites)))
+    tag, flags = columns['_atom_site_calc_flag']
+    keep, dummies = [], []
+    for i, flag in enumerate(flags):
+        known = isinstance(flag, str) and flag.lower() in CALC_FLAGS
+        null = _cif_number(flag) in (UNKNOWN, INAPPLICABLE)
+        if not (known or null):
+            raise CIFError(filename, f'{_cif_where(block, tag, flag, sites[i])}: not a '
+                           f'calculation flag. Use {", ".join(CALC_FLAGS)}, or ? if unknown.')
+        (dummies if known and flag.lower() == 'dum' else keep).append(i)
+    if not keep:
+        raise CIFError(filename, f'data_{block.name}: every atom site is a dummy site ({tag} '
+                       'dum), so there are no atoms to simulate.')
+    if dummies:
+        names = ', '.join(sites[i] for i in dummies)
+        if len(dummies) == 1:
+            what = (f'site {names} ({tag} dum). Its coordinates have no meaning, so the model '
+                    'has no atom for it.')
+        else:
+            what = (f'sites {names} ({tag} dum). Their coordinates have no meaning, so the '
+                    'model has no atoms for them.')
+        warnings.warn(f'data_{block.name}: leaving out dummy {what}', PyemapsWarning,
+                      stacklevel=3)
+    return keep
+
+
+def _cif_occupancies(block, columns, keep, sites, filename):
+    '''
+    The occupancies of the sites in rows *keep* of the site table (named *sites*), as
+    CifNumber values. The uncertainty comes from the value, as in 0.65(3), or from
+    _atom_site_occupancy_su; if both give one, they must agree.
+
+    Without an occupancy column, every site is fully occupied (1.0, the default of the CIF
+    core dictionary), with one PyemapsWarning. A simulation needs a weight from 0 to 1, so
+    any other value raises CIFError, even one within 3 standard uncertainties of that range,
+    which the dictionary allows for a refined value (-3u <= x <= 1 + 3u). No value is
+    clamped or rescaled.
+    '''
+    if '_atom_site_occupancy' not in columns:
+        warnings.warn(f'data_{block.name}: no _atom_site_occupancy, so every site is taken as '
+                      'fully occupied (1.0, the CIF core dictionary\'s default). Give the '
+                      'occupancies if any site is partly occupied.', PyemapsWarning,
+                      stacklevel=3)
+        return [CifNumber(1.0, None, '1')] * len(keep)
+    tag, values = columns['_atom_site_occupancy']
+    tokens = [values[i] for i in keep]
+    occ = _cif_numbers(block, tag, tokens, filename, sites, 'occupancy')
+
+    if '_atom_site_occupancy_su' in columns:
+        su_tag, su_values = columns['_atom_site_occupancy_su']
+        for k, i in enumerate(keep):
+            token = su_values[i]
+            su = _cif_number(token)
+            if su in (UNKNOWN, INAPPLICABLE):
+                continue
+            if not isinstance(su, CifNumber) or su.value < 0:
+                raise CIFError(filename, f'{_cif_where(block, su_tag, token, sites[k])}: not a '
+                               'standard uncertainty. Give a number of 0 or more, or ? if it '
+                               'is unknown.')
+            inline = occ[k].su
+            if inline is not None and not math.isclose(inline, su.value, rel_tol=1e-9):
+                raise CIFError(filename, f'{_cif_where(block, tag, tokens[k], sites[k])} has '
+                               f'a standard uncertainty of {inline:g}, but {su_tag} = '
+                               f'{_cif_text(token)} gives {su.value:g}. Give one of them, or '
+                               'the same in both.')
+            occ[k] = occ[k]._replace(su=su.value)
+
+    for k, number in enumerate(occ):
+        x, u = number.value, number.su
+        if 0.0 <= x <= 1.0:
+            continue
+        if x > 1:
+            side, bound, fix = 'above 1', 1, 'Write 1 if the site is fully occupied.'
+        else:
+            side, bound, fix = 'below 0', 0, 'Write 0 if the site is empty, or leave it out.'
+        if u is not None and -3 * u <= x <= 1 + 3 * u:
+            problem = (f'the occupancy is {side}. That is within 3 standard uncertainties of '
+                       f'{bound}, which the CIF core dictionary allows for a refined value, '
+                       f'but a simulation needs a weight from 0 to 1. {fix}')
+        else:
+            beyond = ', by more than 3 standard uncertainties' if u is not None else ''
+            problem = f'the occupancy is {side}{beyond}; it must be from 0 to 1. {fix}'
+        raise CIFError(filename, f'{_cif_where(block, tag, tokens[k], sites[k])}: {problem}')
+    return occ
+
+
+# Sites whose fractional coordinates agree to within this, after a lattice translation or a
+# symmetry operator, are at one position. It allows for coordinates rounded as written, such
+# as 0.3333 for 1/3, not for split positions, which are tenths of an angstrom apart.
+SAME_POSITION_TOL = 2e-3
+
+
+def _rounding(number):
+    '''Half a unit in the last decimal place of a CIF number as written; 0 for an integer.'''
+    exponent = Decimal(number.text).as_tuple().exponent
+    return 0.5 * 10.0 ** exponent if exponent < 0 else 0.0
+
+
+def _cif_operators(block):
+    '''
+    The file's symmetry operators that parse, as (text, (rotation, translation)), the
+    identity first; only the identity if the file lists none. They are read under any of
+    their names; _cif_symmetry_operators checks that the names agree.
+    '''
+    identity = ('x,y,z', (_SYMOP_IDENTITY, (0.0, 0.0, 0.0)))
+    ops = []
+    key = '_space_group_symop_operation_xyz'
+    for tag in (key, *CIF_OLD_NAMES[key], CIF_ALIASES[key]):
+        if tag in block:
+            for text in _as_list(block[tag]):
+                op = _parseSymop(str(text))
+                if op is not None and op != identity[1]:
+                    ops.append((str(text), op))
+            break
+    return [identity] + ops
+
+
+def _same_positions(block, atoms):
+    '''
+    The groups of atoms at one position: their coordinates agree, to within
+    SAME_POSITION_TOL, after a lattice translation or one of the file's symmetry operators,
+    which a CIF lists in full, with the centring translations. Without an operator list, only
+    lattice translations are used.
+
+    :param atoms: the atoms, with their fractional coordinates.
+    :return: ``(groups, copies)``: the groups of two or more atoms, as lists of their indices
+        in order, and for the pairs joined by a symmetry operator rather than a lattice
+        translation, ``copies[a, b] = (i, j, operator)``, where the operator, as written,
+        takes atom i to atom j.
+    '''
+    n = len(atoms)
+    if n < 2:
+        return [], {}
+    pos = np.array([[a['x'], a['y'], a['z']] for a in atoms], dtype=float) % 1.0
+    parent = list(range(n))
+
+    # Each image is compared only with the sites near it along one axis, the one along which
+    # the sites spread most, found by a binary search of their sorted coordinates; the copies
+    # one lattice translation either side take care of the ends of the cell
+    tol = SAME_POSITION_TOL
+    axis = max(range(3), key=lambda k: len(np.unique(np.round(pos[:, k] / tol))))
+    order = np.argsort(pos[:, axis], kind='stable')
+    line = pos[order, axis]
+    line = np.concatenate([line - 1, line, line + 1])
+    order = np.tile(order, 3)
+
+    def matches(images):
+        '''The pairs (a, b) of different sites with image a at site b.'''
+        q = images[:, axis] % 1.0
+        low = np.searchsorted(line, q - tol, 'left')
+        counts = np.searchsorted(line, q + tol, 'right') - low
+        a = np.repeat(np.arange(n), counts)
+        offsets = np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts)
+        b = order[np.repeat(low, counts) + offsets]
+        d = images[a] - pos[b]
+        d -= np.round(d)
+        same = np.all(np.abs(d) <= tol, axis=1) & (a != b)
+        return zip(a[same].tolist(), b[same].tolist())
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    # The operators that join two groups, other than the identity (lattice translations),
+    # which comes first: (a, b, text), for an operator that takes site a to site b
+    copies = {}
+    for k, (text, (rotation, translation)) in enumerate(_cif_operators(block)):
+        images = pos @ np.array(rotation, dtype=float).T + np.array(translation)
+        for a, b in matches(images):
+            if root(a) != root(b):
+                parent[root(a)] = root(b)
+                if k:
+                    copies[min(a, b), max(a, b)] = (a, b, text)
+
+    groups = {}
+    for i in range(n):
+        groups.setdefault(root(i), []).append(i)
+    return [g for g in groups.values() if len(g) > 1], copies
+
+
+def _check_shared_sites(block, atoms, occ, sites, filename):
+    '''
+    The occupancies at one position (see _same_positions) must add up to at most 1, allowing
+    for the rounding of the values as written (half a unit in their last decimal place): a
+    position holds at most one atom. So a site listed again as a symmetry copy of another is
+    refused too.
+
+    :param atoms: the atoms, with their fractional coordinates.
+    :param occ: their occupancies, as CifNumber values.
+    :param sites: their names, for the message.
+    '''
+    groups, copies = _same_positions(block, atoms)
+    for members in groups:
+        total = sum(occ[i].value for i in members)
+        if total <= 1 + sum(_rounding(occ[i]) for i in members) + 1e-9:
+            continue
+        listed = ', '.join(f'{sites[i]} ({occ[i].text})' for i in members)
+        moved = [f'{sites[b]} is {sites[a]} moved by the symmetry operator {text}'
+                 for (a, b, text) in (copies[p] for p in sorted(copies))
+                 if a in members]
+        how = f' ({"; ".join(moved)})' if moved else ''
+        raise CIFError(filename, f'data_{block.name}: sites {listed} are at the same '
+                       f'position{how}, and their occupancies add up to {total:.6g}, more than '
+                       '1. A position holds at most one atom: correct the occupancies, or list '
+                       'each site once.')
+
+
+def _cif_int(block, tag, filename):
+    '''An integer CIF value, or None if it is unknown (?) or inapplicable (.).'''
+    token = block[tag]
+    if getattr(token, 'quoted', False):
+        raise CIFError(filename, f'{_cif_where(block, tag, token)}: a quoted value is text in '
+                       'CIF, not a number. Write it without quotes.')
+    if token in (UNKNOWN, INAPPLICABLE):
+        return None
+    if not isinstance(token, str) or not _CIF_INTEGER.fullmatch(token):
+        raise CIFError(filename, f'{_cif_where(block, tag, token)}: not an integer.')
+    return int(token)
 
 _SYMOP_TERM_RX = re.compile(r'[+-]?[^+-]+')
 _SYMOP_COEF_RX = re.compile(r'^(\d+(?:\.\d*)?|\.\d+)?\*?([xyz])$')
@@ -483,22 +832,71 @@ def _parseSymop(op):
         rot.append(tuple(row))
         trans.append(t % 1.0)
 
+    # A rotation or rotoinversion maps the lattice onto itself: its determinant is 1 or -1
+    # (a row without x, y or z, as in 1/2,y,z, isn't one)
+    (a, b, c), (d, e, f), (g, h, i) = rot
+    if abs(a*(e*i - f*h) - b*(d*i - f*g) + c*(d*h - e*g)) != 1:
+        return None
+
     return tuple(rot), tuple(trans)
 
 
-def _parseCIFSymmXYZ(cf):
-    '''
-    Parse the symmetry operators of a CIF; operators that don't parse are left out.
-    '''
-    res = []
-    for c in cf:
-        op = _parseSymop(c)
-        if op is not None:
-            res.append(op)
-    return len(res), res
-
-
 _SYMOP_IDENTITY = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+
+
+def _same_operators(a, b):
+    '''Whether two lists of symmetry operators are the same operators, in any order and
+    however written. Lists with an operator that doesn't parse must be the same text.'''
+    a, b = _as_list(a), _as_list(b)
+    pa, pb = [_parseSymop(str(op)) for op in a], [_parseSymop(str(op)) for op in b]
+    if None in pa or None in pb:
+        return [str(op) for op in a] == [str(op) for op in b]
+    return (all(any(_isSymopEquivalent(x, y) for y in pb) for x in pa)
+            and all(any(_isSymopEquivalent(y, x) for x in pa) for y in pb))
+
+
+def _cif_symmetry_operators(block, filename):
+    '''
+    The block's symmetry operators: (the name found, the operators as written), or
+    (None, []). Each must be an operator, such as -x+1/2,y,-z.
+
+    :raise CIFError: for a value that isn't an operator, or names that list different ones.
+    '''
+    tag, ops = _cif_field(block, '_space_group_symop_operation_xyz', filename,
+                          same=_same_operators, what='symmetry operators')
+    if tag is None:
+        return None, []
+    ops = _as_list(ops)
+    for op in ops:
+        if not isinstance(op, str) or _parseSymop(op) is None:
+            raise CIFError(filename, f'{_cif_where(block, tag, op)}: not a symmetry operator. '
+                           'Write it with x, y and z and fractions or decimals, such as '
+                           '-x+1/2,y,-z.')
+    return tag, ops
+
+
+def _check_cell(block, cell, tokens, filename):
+    '''
+    A cell must have positive lengths, angles between 0 and 180 degrees, and a positive
+    volume: each angle less than the sum of the other two, and all three less than 360
+    degrees. *tokens* gives each parameter's (data name, value as written), for messages.
+    '''
+    for key in ('a', 'b', 'c'):
+        if cell[key] <= 0:
+            raise CIFError(filename, f'{_cif_where(block, *tokens[key])}: a cell length must '
+                           'be positive.')
+    for key in ('alpha', 'beta', 'gamma'):
+        if not 0 < cell[key] < 180:
+            raise CIFError(filename, f'{_cif_where(block, *tokens[key])}: a cell angle must be '
+                           'more than 0 and less than 180 degrees.')
+    ca, cb, cg = (math.cos(math.radians(cell[key])) for key in ('alpha', 'beta', 'gamma'))
+    # The volume of a cell of unit lengths, squared; a flat cell, such as 60, 60, 120, has 0
+    if 1 - ca*ca - cb*cb - cg*cg + 2*ca*cb*cg < 1e-9:
+        angles = ', '.join(f'{tokens[key][0]} = {_cif_text(tokens[key][1])}'
+                           for key in ('alpha', 'beta', 'gamma'))
+        raise CIFError(filename, f'data_{block.name}: the cell angles ({angles}) make no '
+                       'cell. Each angle must be less than the sum of the other two, and the '
+                       'three less than 360 degrees together.')
 
 
 def _isSymopEquivalent(op1, op2, centerings=((0.0, 0.0, 0.0),)):
@@ -520,42 +918,225 @@ def _isSymopEquivalent(op1, op2, centerings=((0.0, 0.0, 0.0),)):
     return False
 
 
-def _compareCIFSymmetry(n, coords, cf_ops):
-    '''
-    Return 0 if each of the first *n* operators in *coords* (pyemaps space group
-    database strings) is one of the parsed CIF operators *cf_ops*, otherwise 1.
+# The space groups whose point group has the inversion, by number (232 and 234 are pyEMAPS'
+# F -1 and I -1)
+_CENTROSYMMETRIC = frozenset([2, *range(10, 16), *range(47, 75), *range(83, 89),
+                              *range(123, 143), 147, 148, *range(162, 168), 175, 176,
+                              *range(191, 195), *range(200, 207), *range(221, 231), 232, 234])
 
-    A CIF may list an operator combined with a centering translation, e.g. ``-y+1/2,x+1/2,z``
-    for ``-y,x,z`` in an F-centered cell, so translations are compared modulo the CIF's
-    centering vectors: the translations of its operators with an identity rotation.
-    '''
-    centerings = [t for r, t in cf_ops if r == _SYMOP_IDENTITY] or [(0.0, 0.0, 0.0)]
-    count = 0
-    for c in coords:
-        count += 1
-        if count > n:
-            break
-        cstr = ''.join([c[i].decode() for i in range(SPG_SYMMETRY_MAXLEN)]).strip()
-        op = _parseSymop(cstr)
-        if op is None:
-            return 1
+# The centring translations of each lattice symbol; R's are those of the obverse setting on
+# hexagonal axes (on rhombohedral axes, R is primitive)
+_CENTRING = {
+    'P': ((0.0, 0.0, 0.0),),
+    'A': ((0.0, 0.0, 0.0), (0.0, 0.5, 0.5)),
+    'B': ((0.0, 0.0, 0.0), (0.5, 0.0, 0.5)),
+    'C': ((0.0, 0.0, 0.0), (0.5, 0.5, 0.0)),
+    'I': ((0.0, 0.0, 0.0), (0.5, 0.5, 0.5)),
+    'F': ((0.0, 0.0, 0.0), (0.0, 0.5, 0.5), (0.5, 0.0, 0.5), (0.5, 0.5, 0.0)),
+    'R': ((0.0, 0.0, 0.0), (2/3, 1/3, 1/3), (1/3, 2/3, 2/3)),
+}
 
-        if not any(_isSymopEquivalent(op, cfo, centerings) for cfo in cf_ops):
-            return 1
-    return 0
 
-def _matchCIFHM(l1, l0):
+class _SpaceGroupSetting(NamedTuple):
+    '''A setting in pyEMAPS' space group table: its symbol, space group number and setting
+    number, its centring translations, and its other operators, parsed, or None if one of
+    the table's operators doesn't parse.'''
+    symbol: str
+    number: int
+    setting: int
+    centring: tuple
+    operators: Optional[tuple]
+
+
+@functools.lru_cache(maxsize=1)
+def _space_group_settings():
     '''
-    Compare two Space Group H-M strings and find the longest match length
+    The settings in pyEMAPS' space group table, read once. Their operators are the table's,
+    which leave out the centring translations. For a centrosymmetric group, the table also
+    leaves out the products with the inversion when the inversion is at the origin, and
+    they are added.
     '''
-    
-    res = 0
-    for i in range(len(l1)):
-        if l1[i].upper() == l0[i].upper():
-            res +=1
-        else:
-            break
-    return res
+    inversion = ((-1, 0, 0), (0, -1, 0), (0, 0, -1))
+    settings = []
+    for i in range(SPG_ENTRY_MAX):
+        symbol, number, setting = lookuphm(i + 1)
+        symbol = symbol.decode().strip()
+        coords = farray(np.empty((SPG_SYMMETRY_MAXCOL, SPG_SYMMETRY_MAXLEN), dtype='c'))
+        coords, n = getsymmetryxyz((number, setting), coords)
+        ops = [_parseSymop(''.join(coords[j][m].decode() for m in range(SPG_SYMMETRY_MAXLEN)))
+               for j in range(n)]
+        if not ops or None in ops or symbol[:1] not in _CENTRING:
+            ops = None
+        elif number in _CENTROSYMMETRIC and not any(r == inversion for r, _ in ops):
+            ops += [(tuple(tuple(-x for x in row) for row in r), tuple(-x % 1.0 for x in t))
+                    for r, t in ops]
+        centring = _CENTRING.get(symbol[:1], _CENTRING['P'])
+        # On hexagonal axes, an R group's operators mix the axes, as -y,x-y,z does
+        if symbol[:1] == 'R' and not (ops and any(sum(map(bool, row)) > 1
+                                                  for r, _ in ops for row in r)):
+            centring = _CENTRING['P']
+        settings.append(_SpaceGroupSetting(symbol, number, setting, centring,
+                                           tuple(ops) if ops else None))
+    return tuple(settings)
+
+
+def _same_translation(a, b):
+    return _isSymopEquivalent((_SYMOP_IDENTITY, a), (_SYMOP_IDENTITY, b))
+
+
+def _is_setting(operators, setting):
+    '''
+    Whether a CIF's operators, parsed, are exactly a setting's: the same centring
+    translations, which a CIF lists as operators with the identity rotation, and each
+    operator of either one of the other's, to within a centring and a lattice translation.
+    So an operator list that has more or fewer operators, another centring or another origin
+    is another setting.
+    '''
+    if setting.operators is None:
+        return False
+    centring = [t for r, t in operators if r == _SYMOP_IDENTITY]
+    if not (all(any(_same_translation(a, b) for b in setting.centring) for a in centring)
+            and all(any(_same_translation(a, b) for b in centring) for a in setting.centring)):
+        return False
+    return (all(any(_isSymopEquivalent(op, other, setting.centring) for other in operators)
+                for op in setting.operators)
+            and all(any(_isSymopEquivalent(op, other, setting.centring)
+                        for other in setting.operators) for op in operators))
+
+
+def _symbol_key(symbol):
+    '''
+    A Hermann-Mauguin symbol for comparison: its first run of symbol characters, so without
+    a suffix such as :2 or :H, without spaces or underscores, in capitals. None if it has no
+    such characters, as ? has none.
+    '''
+    run = HM_RX.search(symbol) if isinstance(symbol, str) else None
+    key = re.sub(r'[\s_]+', '', run[0]).upper() if run else ''
+    return key or None
+
+
+def _settings_text(settings):
+    '''Settings for a message, such as "space group 14, settings 2 (P 21/n), 5 (P 21/n)".'''
+    numbers = sorted({s.number for s in settings})
+    return '; '.join(
+        f'space group {n}, setting{"s" if len(group) > 1 else ""} '
+        + ', '.join(f'{s.setting} ({s.symbol})' for s in group)
+        for n in numbers for group in [[s for s in settings if s.number == n]])
+
+
+# The data names of the space group's symbol, in the order they are read; the DDL1 names
+# stand for their other names, as _cif_field reads them
+SPG_SYMBOL_NAMES = ('_symmetry_space_group_name_H-M', '_space_group_name_H-M_alt',
+                    '_space_group.name_H-M_ref', '_cod_original_sg_symbol_H-M')
+SPG_SETTING_NAME = '_symmetry_space_group_setting'
+
+
+def _cif_space_group(block, filename):
+    '''
+    Identify the block's space group setting in pyEMAPS' table: ``(number, setting)``.
+
+    When the file lists its symmetry operators, they decide. They must be exactly the
+    operators of a setting (see _is_setting): one of the settings of the space group number,
+    if the file gives one, or else any setting. Without operators, the number, or else the
+    first Hermann-Mauguin symbol that pyEMAPS knows, must name the setting. A symbol is
+    compared with pyEMAPS' own symbols, ignoring spaces, underscores, case and a suffix such
+    as :2, and may narrow the number's settings. In each case, _symmetry_space_group_setting
+    (pyEMAPS' own data name) can choose among the settings found.
+
+    :raise CIFError: for no space group data; a number, symbol or operators that name no
+        setting in the table; or a setting that isn't one of theirs.
+    :raise SPGError: if the data leave more than one setting.
+    '''
+    settings = _space_group_settings()
+
+    number_tag, number = _cif_field(block, '_space_group_IT_number', filename)
+    if number_tag is not None:
+        # An unknown (?) or inapplicable (.) number: the operators or symbol decide
+        number = _cif_int(block, number_tag, filename)
+        if number is not None and not 1 <= number <= 230:
+            raise CIFError(filename, f'{_cif_where(block, number_tag, block[number_tag])}: not '
+                           'a space group number. Space groups are numbered from 1 to 230.')
+
+    # The symbols given, in order of preference, with the settings each names
+    symbols = []
+    for tag in SPG_SYMBOL_NAMES:
+        name, symbol = _cif_field(block, tag, filename)
+        key = _symbol_key(symbol)
+        if key:
+            symbols.append((name, symbol, [s for s in settings if _symbol_key(s.symbol) == key]))
+
+    ops_tag, ops = _cif_symmetry_operators(block, filename)
+
+    if number is not None:
+        candidates = [s for s in settings if s.number == number]
+    elif ops:
+        candidates = list(settings)
+    elif any(named for _, _, named in symbols):
+        candidates = next(named for _, _, named in symbols if named)
+    elif symbols:
+        name, symbol, _ = symbols[0]
+        raise CIFError(filename, f'{_cif_where(block, name, symbol)}: not a space group symbol '
+                       'pyEMAPS knows. It reads its own short symbols, such as P 21/c or '
+                       'F d -3 m, but not full ones, such as P 1 21/c 1. Give the space group '
+                       'number (_space_group_IT_number) or the symmetry operators '
+                       '(_space_group_symop_operation_xyz) instead.')
+    else:
+        raise CIFError(filename, f'data_{block.name}: no space group. Give its number '
+                       '(_space_group_IT_number), its symmetry operators '
+                       '(_space_group_symop_operation_xyz) or its Hermann-Mauguin symbol '
+                       '(_symmetry_space_group_name_H-M).')
+
+    if ops:
+        parsed = [_parseSymop(str(op)) for op in ops]
+        matched = [s for s in candidates if _is_setting(parsed, s)]
+        if not matched:
+            remedy = (" A structure must be in one of pyEMAPS' settings, with its axes, origin "
+                      "and centring translations.")
+            if number is None:
+                problem = "aren't those of any space group setting in pyEMAPS"
+            else:
+                problem = f"aren't those of {_settings_text(candidates)}, in pyEMAPS"
+                others = [s for s in settings if s.number != number and _is_setting(parsed, s)]
+                if others:
+                    remedy = f' They are those of {_settings_text(others)}: check {number_tag}.'
+                elif len(candidates) == 1 and candidates[0].operators is not None:
+                    # Each operator once with each centring translation
+                    full = len(candidates[0].operators) * len(candidates[0].centring)
+                    if len(ops) != full:
+                        problem += (f': the file lists {len(ops)} operators, and the setting '
+                                    f'has {full}')
+            raise CIFError(filename, f'data_{block.name}: the symmetry operators ({ops_tag}) '
+                           f'{problem}.{remedy}')
+        candidates = matched
+    else:
+        print(f'Info: no symmetry infomation provided in {filename}')
+        if len(candidates) > 1:
+            # The first symbol that names some of the settings narrows them
+            candidates = next(([s for s in candidates if s in named] for _, _, named in symbols
+                               if any(s in named for s in candidates)), candidates)
+
+    if SPG_SETTING_NAME in block and _cif_int(block, SPG_SETTING_NAME, filename) is not None:
+        setting = _cif_int(block, SPG_SETTING_NAME, filename)
+        chosen = [s for s in candidates if s.setting == setting]
+        if not chosen:
+            where = _cif_where(block, SPG_SETTING_NAME, block[SPG_SETTING_NAME])
+            if ops:
+                raise CIFError(filename, f'{where}: the symmetry operators ({ops_tag}) are '
+                               f'those of {_settings_text(candidates)}. Give that setting, or '
+                               f'leave {SPG_SETTING_NAME} out.')
+            raise CIFError(filename, f'{where}: not one of the settings the space group data '
+                           f'name: {_settings_text(candidates)}.')
+        candidates = chosen
+
+    if len(candidates) > 1:
+        remedy = ('Choose ' if ops else
+                  'Give the symmetry operators (_space_group_symop_operation_xyz), or choose ')
+        raise SPGError(f'{filename}, data_{block.name}: the space group data name '
+                       f'{_settings_text(candidates)} in pyEMAPS. {remedy}one with '
+                       f'{SPG_SETTING_NAME}.')
+
+    return candidates[0].number, candidates[0].setting
+
 
 def _validAtomSiteLabel(l):
     try:
@@ -581,6 +1162,254 @@ def _validAtomSiteLabel(l):
     return False, l
 
     
+def _tensor_factors(cell):
+    """Isotropic-to-tensor and beta-to-B factors in CIF order 11,22,33,12,13,23."""
+    a, b, c, alpha, beta, gamma = (float(cell[k]) for k in cell_keys)
+    angles = np.array([alpha, beta, gamma])
+    if (not np.isfinite([a, b, c, *angles]).all() or min(a, b, c) <= 0
+            or np.any((angles <= 0) | (angles >= 180))):
+        raise ValueError('invalid cell for displacement parameters')
+    ca, cb, cg = np.where(angles == 90, 0., np.cos(np.radians(angles)))
+    metric = np.array([[a*a, a*b*cg, a*c*cb],
+                       [a*b*cg, b*b, b*c*ca],
+                       [a*c*cb, b*c*ca, c*c]])
+    if not np.isfinite(metric).all() or np.linalg.slogdet(metric)[0] != 1:
+        raise ValueError('invalid cell for displacement parameters')
+    reciprocal = np.linalg.inv(metric)
+    lengths = np.sqrt(reciprocal.diagonal())
+    products = np.outer(lengths, lengths)
+    indices = ([0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2])
+    # An isotropic displacement in a non-orthogonal cell has nonzero
+    # cross terms. The normalized reciprocal metric gives the cosines.
+    isotropic = reciprocal / products
+    np.fill_diagonal(isotropic, 1.0)
+    return isotropic[indices], 4.0 / products[indices]
+
+
+def _adp_row(columns, row, scale, filename, site, diagonal=None):
+    """
+    Read a scalar or tensor, reconciling redundant units at their printed precision.
+    A tensor given by its three diagonal columns alone is added to *diagonal*, so the
+    caller can warn once for the whole structure.
+    """
+    result = None
+    for unit, fields in columns.items():
+        # Mixed-unit loops can leave a whole set of columns unused for a site.
+        if all(_cif_number(col[row]) in (UNKNOWN, INAPPLICABLE) for col in fields.values()):
+            continue
+        values, rounding = [], []
+        for tag, col in fields.items():
+            token = col[row]
+            number = _cif_number(token)
+            if not isinstance(number, CifNumber):
+                if getattr(token, 'quoted', False):
+                    raise CIFError(filename, f'{site}, {tag} = {token!r}: a quoted value is text in '
+                                   'CIF, not a number. Write it without quotes.')
+                raise CIFError(filename, f'{site}, {tag} = {token!r}. Supply a finite displacement value.')
+            value = number.value
+            values.append(value)
+            if len(columns) > 1:
+                # Half a unit in the last printed place, separate from any
+                # parenthesized experimental uncertainty. Keep exact zeros.
+                exponent = Decimal(number.text).as_tuple().exponent
+                rounding.append(0.5 * 10.0**exponent if value else 0.0)
+        if len(values) == 3:
+            if diagonal is not None and site not in diagonal:
+                diagonal.append(site)
+            values.extend([0.0] * 3)
+            rounding.extend([0.0] * 3)
+        converted = np.array(values) * scale[unit]
+        if not np.isfinite(converted).all():
+            raise CIFError(filename, f'{site}, {unit} displacement conversion overflowed')
+        if len(columns) == 1:
+            return converted
+        tolerance = np.array(rounding) * scale[unit]
+        if result is None:
+            result, error, source = converted, tolerance, unit
+        elif not np.allclose(result, converted, rtol=1e-12, atol=error + tolerance):
+            raise CIFError(filename, f'{site}, conflicting {source} and {unit} displacements')
+    return result
+
+
+def _adp_labels(block, tag, filename):
+    """Index a CIF table once, without guessing how ambiguous rows correspond."""
+    _, labels = _cif_field(block, tag, filename)
+    if labels is None:
+        raise CIFError(filename, f'data_{block.name} requires {tag} to match displacement tensors')
+    index = {}
+    for i, label in enumerate(_as_list(labels)):
+        if not isinstance(label, str) or label in ('', '?', '.'):
+            raise CIFError(filename, f'data_{block.name}, invalid {tag} in row {i+1}')
+        if label in index:
+            raise CIFError(filename, f'data_{block.name}, duplicate {tag} {label!r}')
+        index[label] = i
+    return index
+
+
+def _adp_columns(block, filename):
+    """Collect complete tensor columns in CIF order. Only a whole unit may be absent."""
+    from .cifreader import _name_key
+    label, _ = _cif_field(block, '_atom_site_aniso_label', filename)
+    loop = next((tags for tags in block.loops if label and _name_key(label) in tags), ())
+    columns = {}
+    for unit in ('U', 'B', 'beta'):
+        tags = [f'_atom_site_aniso_{unit}_{k}' for k in ANISO_KEYS]
+        found = {tag: _cif_field(block, tag, filename) for tag in tags}
+        if not any(name for name, _ in found.values()):
+            continue
+        if label is None:
+            raise CIFError(filename, f'data_{block.name} requires _atom_site_aniso_label for '
+                           'anisotropic displacements')
+        if not any(found[tag][0] for tag in tags[3:]):
+            tags = tags[:3]
+        for tag in tags:
+            name, value = found[tag]
+            if name is None:
+                raise CIFError(filename, f'data_{block.name}, incomplete tensor. Supply {tag}.')
+            if (loop and _name_key(name) not in loop) or (not loop and isinstance(value, list)):
+                raise CIFError(filename, f'data_{block.name}, {name} must be in the same table as {label}')
+        columns[unit] = {found[tag][0]: _as_list(found[tag][1]) for tag in tags}
+    if not columns and label is not None:
+        raise CIFError(filename, f'data_{block.name}, missing anisotropic U, B or beta components')
+    return columns
+
+
+def _check_adp_types(block, types, site_rows, labels, rows, filename):
+    '''
+    Check each atom's declared displacement type (_atom_site_adp_type) against its data: an
+    anisotropic type (Uani, Bani, betaani) needs a row in the tensor table, and an isotropic
+    one (Uiso, Biso) can't have one. Uovl, Bovl and Umpe aren't checked, and an unknown (?)
+    or inapplicable (.) type declares nothing.
+
+    :param types: (the name found, its values for every row of the site table).
+    :param rows: the tensor table's rows by label.
+    :raise CIFError: for a value that isn't a type, or a type the data contradicts.
+    '''
+    tag, values = types
+    known = {t.lower(): t for t in ADP_TYPES}
+    tensor_needed, tensor_found = [], []
+    for i in site_rows:
+        token = values[i]
+        if _cif_number(token) in (UNKNOWN, INAPPLICABLE):
+            continue
+        kind = str(token).lower() if isinstance(token, str) else None
+        if kind not in known:
+            raise CIFError(filename, f'{_cif_where(block, tag, token, labels[i])}: not a '
+                           f'displacement type. Use {", ".join(ADP_TYPES)}, or ? if unknown.')
+        has_row = labels[i] in rows
+        if kind.endswith('ani') and not has_row:
+            tensor_needed.append(i)
+        elif kind in ('uiso', 'biso') and has_row:
+            tensor_found.append(i)
+
+    def where(found):
+        others = ', '.join(str(labels[i]) for i in found[1:])
+        also = f' The same holds for {others}.' if others else ''
+        return _cif_where(block, tag, values[found[0]], labels[found[0]]), also
+
+    if tensor_needed:
+        first, also = where(tensor_needed)
+        raise CIFError(filename, f'{first}: the site is declared anisotropic, but the tensor '
+                       f'table (_atom_site_aniso_label) has no row for it.{also} Add the '
+                       'tensor, or set the type to Uiso or Biso to use the equivalent '
+                       'isotropic value.')
+    if tensor_found:
+        first, also = where(tensor_found)
+        raise CIFError(filename, f'{first}: the site is declared isotropic, but the tensor '
+                       f'table (_atom_site_aniso_label) has a row for it.{also} Correct the '
+                       'type (Uani, Bani or betaani for a tensor), or remove the row.')
+
+
+def _cif_displacements(block, cell, atoms, filename, site_rows=None, nsites=None,
+                       types=None):
+    """
+    Keep a common convention per crystal, matching tensor rows by site label. *site_rows*
+    gives each atom's row in the site table of *nsites* rows (default: one atom per row), so
+    left-out sites, such as dummy sites, don't shift the scalar columns. *types*, if given,
+    is _atom_site_adp_type: (the name found, its values for every row).
+    """
+    if site_rows is None:
+        site_rows, nsites = list(range(len(atoms))), len(atoms)
+    columns = _adp_columns(block, filename)
+    b_key, b_values = _cif_field(block, '_atom_site_B_iso_or_equiv', filename)
+    u_key, u_values = _cif_field(block, '_atom_site_U_iso_or_equiv', filename)
+
+    _, labels = _cif_field(block, '_atom_site_label', filename)
+    labels = (_as_list(labels) if labels is not None
+              else [f'row {i+1}' for i in range(nsites)])
+    if len(labels) != nsites:
+        raise CIFError(filename, f'data_{block.name}, incorrect number of _atom_site_label values')
+
+    rows = {}
+    if columns:
+        by_label = _adp_labels(block, '_atom_site_label', filename)
+        rows = _adp_labels(block, '_atom_site_aniso_label', filename)
+        unmatched = [label for label in rows if label not in by_label]
+        if unmatched:
+            warnings.warn(f'data_{block.name}: ignoring the tensor row{"s" * (len(unmatched) > 1)} '
+                          f'of {", ".join(unmatched)} (_atom_site_aniso_label), not in the atom '
+                          'site table.', PyemapsWarning, stacklevel=3)
+    if types is not None:
+        _check_adp_types(block, types, site_rows, labels, rows, filename)
+
+    if not columns and not u_key and not b_key:
+        warnings.warn(f'data_{block.name}: no displacement parameters (B, U or a tensor) for '
+                      'any site, so every site gets pyEMAPS\' default isotropic B of 0.05 Å², '
+                      'not a value of the crystal. Give the sites\' B or U '
+                      '(_atom_site_B_iso_or_equiv or _atom_site_U_iso_or_equiv) for accurate '
+                      'intensities.', PyemapsWarning, stacklevel=3)
+        for atom in atoms:
+            atom['d-w'] = 0.05
+        return 'iso'
+
+    scalars = {}
+    for unit, key, values in [('U', u_key, u_values), ('B', b_key, b_values)]:
+        if key:
+            values = _as_list(values)
+            if len(values) != nsites:
+                raise CIFError(filename, f'data_{block.name}, incorrect number of values for {key}')
+            scalars[unit] = {key: values}
+
+    # Preserve scalar B as iso, U-only imports as uij and B or beta tables as bij.
+    if 'U' in (columns or scalars):
+        dw = 'uij'
+        scale = {'U': 1.0, 'B': 1 / (8*np.pi**2)}
+    else:
+        dw = 'bij' if columns else 'iso'
+        scale = {'U': 8*np.pi**2, 'B': 1.0}
+    if dw != 'iso':
+        try:
+            isotropic, beta_to_b = _tensor_factors(cell)
+        except (ValueError, np.linalg.LinAlgError) as exc:
+            raise CIFError(filename, str(exc)) from exc
+        scale['beta'] = beta_to_b * scale['B']
+
+    diagonal = []
+    for i, atom in zip(site_rows, atoms):
+        label = labels[i]
+        site = f'data_{block.name}, {label}'
+        if rows and label in rows:
+            tensor = _adp_row(columns, rows[label], scale, filename, site, diagonal)
+            if tensor is None:
+                raise CIFError(filename, f'{site}, supply a complete displacement tensor')
+        else:
+            scalar = _adp_row(scalars, i, scale, filename, site)
+            if scalar is None:
+                raise CIFError(filename, f'{site}, supply a displacement tensor or isotropic B or U value')
+            if dw == 'iso':
+                atom['d-w'] = float(scalar[0])
+                continue
+            tensor = scalar[0] * isotropic
+        for key, value in zip(ANISO_KEYS, tensor):
+            atom['b' + key] = float(value)
+    if diagonal:
+        sites = ', '.join(s.split(', ', 1)[1] for s in diagonal)
+        warnings.warn(f'data_{block.name}, assuming zero cross terms for {sites}: all three '
+                      'cross-term columns are omitted. Supply explicit zeros to silence this '
+                      'warning.', PyemapsWarning, stacklevel=3)
+    return dw
+
+
 def loadCrystalCIFData(fn):
     """
     Read crystal data from a CIF file.
@@ -595,17 +1424,47 @@ def loadCrystalCIFData(fn):
         :py:meth:`~pyemaps.crystals.Crystal.from_dict`.
     :rtype: tuple
     :raise ~pyemaps.errors.CIFError: if the file can't be found or read, or the data is missing
-        or invalid.
-    :raise ~pyemaps.errors.SPGError: if the space group can't be identified uniquely.
+        or invalid, including a site whose element pyEMAPS doesn't know.
+    :raise ~pyemaps.errors.SPGError: if the space group data name more than one setting.
 
-    The space group is matched against pyEMAPS' space group database, from the symmetry
-    operators, the Hermann-Mauguin symbol or the space group number in the file.
+    The space group setting is found in pyEMAPS' space group database. The symmetry
+    operators, when the file lists them, decide: they must be exactly those of one setting,
+    with its centring translations, among the settings of the space group number if the file
+    gives one. Without operators, the number, or else the first Hermann-Mauguin symbol that is
+    one of pyEMAPS' own (ignoring spaces, case, underscores and a suffix such as ``:2``), must
+    name one setting. A symbol can choose among the number's settings, and
+    ``_symmetry_space_group_setting`` among those the data name.
+
+    Each data item is read under its DDL1 name, its DDLm name or an older name
+    (``CIF_ALIASES`` and ``CIF_OLD_NAMES`` list them); two names of one item must give the
+    same value, and symmetry operators the same operators. The cell must exist: positive
+    lengths, and angles between 0 and 180 degrees that make a cell. Each site's label must be
+    its own, every symmetry operator must parse, and the space group number must be from 1 to
+    230.
+
+    Dummy sites, flagged ``dum`` by ``_atom_site_calc_flag``, have coordinates without
+    meaning, so they are left out, with a :py:class:`~pyemaps.errors.PyemapsWarning` that
+    names them; their values aren't read. Sites flagged ``d``, ``calc`` or ``c``, or not
+    flagged, are atoms.
+
+    Each atom's occupancy is used as written, and must be from 0 to 1. That includes a
+    refined value within 3 standard uncertainties of that range, such as ``1.01(2)``, which
+    the CIF core dictionary allows: no value is clamped or rescaled, so correct it in the file.
+    The uncertainty comes from the value or from ``_atom_site_occupancy_su``. Without
+    ``_atom_site_occupancy``, every site is fully occupied (the dictionary's default), with a
+    :py:class:`~pyemaps.errors.PyemapsWarning`. The occupancies of sites at one position add up
+    to at most 1, allowing for the rounding of the values as written. Sites are at one
+    position if their coordinates agree after a lattice translation or one of the file's
+    symmetry operators, so a site listed twice, as a symmetry copy, is an error too.
+
+    A site's declared displacement type (``_atom_site_adp_type``, or the older
+    ``_atom_site_thermal_displace_type``) must agree with its data: ``Uani``, ``Bani`` and
+    ``betaani`` need a row in the tensor table, and ``Uiso`` and ``Biso`` can't have one. A
+    file without any displacement parameters gets pyEMAPS' default isotropic B of 0.05 Å² for
+    every site, with a :py:class:`~pyemaps.errors.PyemapsWarning`. A tensor row whose label
+    isn't in the site table is ignored, with a warning too.
     """
     from .cifreader import read_cif, CifSyntaxError
-
-    SPG_NUMBER_CIFKEY=['_symmetry_Int_Tables_number', 
-                        '_symmetry_IT_number',
-                        '_space_group_IT_number']
 
     # check for full path
     cfn = fn
@@ -637,340 +1496,111 @@ def loadCrystalCIFData(fn):
     cell = {}
     
     c_dict = blocks[0]
-    
-    if '_cell_length_a' not in c_dict or \
-        '_cell_length_b' not in c_dict or \
-        '_cell_length_c' not in c_dict or \
-        '_cell_angle_alpha' not in c_dict or \
-        '_cell_angle_beta' not in c_dict or \
-        '_cell_angle_gamma' not in c_dict:
-        raise CIFError(cfn, 'missing required cell parameters data keys')
 
-    lp = _getCIFFloat( c_dict['_cell_length_a'])
-    
-    if lp ==  negative_infinity:
-        raise CIFError(cfn, 'missing or invalid cell parameters value for _cell_length_a')
-
-    cell['a'] = lp
-
-    lp = _getCIFFloat( c_dict['_cell_length_b'])
-    if lp ==  negative_infinity:
-        raise CIFError(cfn, 'missing or invalid cell parameters value for _cell_length_b')
-    cell['b'] = lp
-    
-    lp = _getCIFFloat( c_dict['_cell_length_c'])
-    if lp ==  negative_infinity:
-        raise CIFError(cfn, 'missing or invalid cell parameters value for _cell_length_c')
-    cell['c'] = lp
-    
-    lp = _getCIFFloat( c_dict['_cell_angle_alpha'])
-    if lp ==  negative_infinity:
-        raise CIFError(cfn, 'missing or invalid cell parameters value for _cell_angle_alpha')
-    cell['alpha'] = lp
-    
-    lp = _getCIFFloat( c_dict['_cell_angle_beta'])
-    if lp ==  negative_infinity:
-        raise CIFError(cfn, 'missing or invalid cell parameters value for _cell_angle_beta')
-    cell['beta'] = lp
-    
-    lp = _getCIFFloat( c_dict['_cell_angle_gamma'])
-    if lp ==  negative_infinity:
-        raise CIFError(cfn, 'missing or invalid cell parameters value for _cell_angle_gamma')
-    cell['gamma'] = lp
+    # Data items are read under their DDL1 names (CIF_ALIASES and CIF_OLD_NAMES give the
+    # others); the cell must be a real one
+    cell_tokens = {}
+    for key in cell_keys:
+        tag = f'_cell_length_{key}' if len(key) == 1 else f'_cell_angle_{key}'
+        found, value = _cif_field(c_dict, tag, cfn)
+        if found is None:
+            raise CIFError(cfn, f'missing required cell parameters data keys: {tag}')
+        if isinstance(value, list):
+            raise CIFError(cfn, f'data_{c_dict.name}, {found} must have one value, not a loop')
+        cell[key] = _cif_floats(c_dict, found, [value], cfn, what='cell parameter')[0]
+        cell_tokens[key] = (found, value)
+    _check_cell(c_dict, cell, cell_tokens, cfn)
 
     data['cell'] = cell
 
-    # retrieving unitcell data
-    if '_atom_site_fract_x' not in c_dict or \
-        '_atom_site_fract_y' not in c_dict or \
-        '_atom_site_fract_z' not in c_dict:
-        raise CIFError(cfn, 'missing unit cell keys _atom_site_fract_x[y|z]')
-    
-    if '_atom_site_label' not in c_dict and '_atom_site_type_symbol' not in c_dict:
+    # Atom sites: every column of the site table must have one value per site
+    columns = {}
+    for tag in ('_atom_site_label', '_atom_site_type_symbol', '_atom_site_fract_x',
+                '_atom_site_fract_y', '_atom_site_fract_z', '_atom_site_occupancy',
+                '_atom_site_occupancy_su', '_atom_site_calc_flag', '_atom_site_adp_type'):
+        found, value = _cif_field(c_dict, tag, cfn)
+        if found is not None:
+            columns[tag] = (found, _as_list(value))
+
+    missing = [t for t in ('_atom_site_fract_x', '_atom_site_fract_y', '_atom_site_fract_z')
+               if t not in columns]
+    if missing:
+        raise CIFError(cfn, f'data_{c_dict.name}, missing atom site coordinates: '
+                       f'{", ".join(missing)}')
+    if '_atom_site_label' not in columns and '_atom_site_type_symbol' not in columns:
         raise CIFError(cfn, 'missing unit cell keys for atom site label')
 
-    atlabels=[]
-    
-    if '_atom_site_type_symbol' in c_dict:
-        atlabels = _as_list(c_dict['_atom_site_type_symbol'])
-        
-    else:
-        atlabels = _as_list(c_dict['_atom_site_label'])
-        
-
+    # Chemistry from the type symbol when given, else from the label
+    species_tag = ('_atom_site_type_symbol' if '_atom_site_type_symbol' in columns
+                   else '_atom_site_label')
+    atlabels = columns[species_tag][1]
     at_len = len(atlabels)
+    for tag, (found, values) in columns.items():
+        if len(values) != at_len:
+            raise CIFError(cfn, f'data_{c_dict.name}, {found} has {len(values)} values for '
+                           f'{at_len} atom sites ({columns[species_tag][0]}). Give every '
+                           'site a value in each column of the site table.')
 
-    xs = _as_list(c_dict['_atom_site_fract_x'])
-    if not xs and len(xs) != at_len:
-        raise CIFError(cfn, 'invalid unit cell value for _atom_site_fract_x')
-        
-    xx = _getCIFFloats(xs)
-
-    ys = _as_list(c_dict['_atom_site_fract_y'])
-    if not ys and len(ys) != at_len:
-        raise CIFError(cfn, 'invalid unit cell value for _atom_site_fract_y')
-        
-    yy = _getCIFFloats(ys)
-
-    zs = _as_list(c_dict['_atom_site_fract_z'])
-    if not zs and len(zs) != at_len:
-        raise CIFError(cfn, 'invalid unit cell value for _atom_site_fract_z')
-        
-    zz = _getCIFFloats(zs)
-
-    # Occupancy data
-    occ = [1.0]*at_len
-    if '_atom_site_occupancy' in c_dict:
-        occ_raw = _getCIFFloats(_as_list(c_dict['_atom_site_occupancy']))
-        if not occ_raw or len(occ_raw) != at_len:
-            raise CIFError(cfn, 'invalid unit cell value for _atom_site_occupancy')
-        occ = occ_raw
-
-    atoms = [dict(symb=atlabels[i], x=xx[i], y=yy[i], z=zz[i], occ=occ[i]) for i in range(at_len)]
-
-    # Displacement parameters. Each atom starts from its isotropic value in the atom site
-    # table; an anisotropic table, which often lists only some atoms (no hydrogens, for
-    # example), then replaces the values of the atoms it lists, matched by label.
-    u_iso_key = next((k for k in U_ISO_KEYS if k in c_dict), None)
-    aniso_u = [k for k in ANISO_KEYS if f'_atom_site_aniso_U_{k}' in c_dict]
-    aniso_b = [k for k in ANISO_KEYS if f'_atom_site_aniso_B_{k}' in c_dict]
-
-    if '_atom_site_aniso_label' in c_dict:
-        if not aniso_u and not aniso_b:
-            raise CIFError(cfn, 'missing required unit cell keys such as _atom_site_aniso_U_NN or _atom_site_aniso_B_NN')
-        dw = 'uij' if aniso_u else 'bij'
-        letter, comps = ('U', aniso_u) if aniso_u else ('B', aniso_b)
-        iso_key = u_iso_key if letter == 'U' else (
-            '_atom_site_B_iso_or_equiv' if '_atom_site_B_iso_or_equiv' in c_dict else None)
-        iso = _getCIFFloats(_as_list(c_dict[iso_key])) if iso_key else [0.0] * at_len
-        if len(iso) != at_len:
-            iso = [0.0] * at_len
-        for i in range(at_len):
-            atoms[i]['b11'] = atoms[i]['b22'] = atoms[i]['b33'] = iso[i]
-            atoms[i]['b12'] = atoms[i]['b13'] = atoms[i]['b23'] = 0.0
-
-        aniso_labels = _as_list(c_dict['_atom_site_aniso_label'])
-        site_labels = _as_list(c_dict['_atom_site_label']) if '_atom_site_label' in c_dict else None
-        values = {k: _getCIFFloats(_as_list(c_dict[f'_atom_site_aniso_{letter}_{k}']))
-                  for k in comps}
-        for r, label in enumerate(aniso_labels):
-            if site_labels is None:
-                i = r                       # no site labels to match: same order assumed
-            elif label in site_labels:
-                i = site_labels.index(label)
-            else:
-                print(f'Warning: anisotropic displacement parameters for {label}, which isn\'t '
-                      'in the atom site list, are ignored')
+    # Sites are named by their labels in messages (the type symbol, or the row, without one)
+    if '_atom_site_label' in columns:
+        sites = [str(s) for s in columns['_atom_site_label'][1]]
+        # A label names one site: the tensor table, for one, finds sites by their labels
+        found, labels = columns['_atom_site_label']
+        first = {}
+        for token in labels:
+            if _cif_number(token) in (UNKNOWN, INAPPLICABLE):
                 continue
-            if i >= at_len:
-                continue
-            for k in comps:
-                if r < len(values[k]):
-                    atoms[i]['b' + k] = values[k][r]
-
-    elif u_iso_key:
-        dw = 'uij'
-        bxx = _getCIFFloats(_as_list(c_dict[u_iso_key]))
-        for i, b in enumerate(bxx):
-            atoms[i]['b11'] = atoms[i]['b22'] = atoms[i]['b33'] = b
-            atoms[i]['b12'] = atoms[i]['b13'] = atoms[i]['b23'] = 0.0
-
-
-    elif '_atom_site_B_iso_or_equiv' in c_dict:
-        dw = 'iso'
-
-        d_w = _getCIFFloats(_as_list(c_dict['_atom_site_B_iso_or_equiv']), 0.05)
-        for i, d in enumerate(d_w):
-            atoms[i]['d-w'] = d
+            if str(token) in first:
+                earlier = getattr(first[str(token)], 'line', 0)
+                raise CIFError(cfn, f'{_cif_where(c_dict, found, token)}: another site'
+                               f'{f" (line {earlier})" if earlier else ""} has this label. '
+                               'Give each site its own label.')
+            first[str(token)] = token
     else:
-        # assuming iso with default values of d-w
-        dw = 'iso'
-        for i in range(at_len):
-            atoms[i]['d-w'] = 0.05
+        sites = [f'{s} (row {i+1})' for i, s in enumerate(atlabels)]
 
-    vatoms = []
-    for at in atoms:  
-        symb = at['symb']  
-        v, vsymb = _validAtomSiteLabel(symb)        
-        if not v:
-            print(f'Warning: unrecognized unit cell site label: {symb}, removing the corresponding unit cell')
-        else:
-            at['symb'] = vsymb
-            vatoms.append(at)
+    # Classify the sites before reading their values: dummy sites are left out, and only
+    # the rows that are atoms are read and checked from here on
+    keep = _site_rows(c_dict, columns, sites, cfn)
+    kept_sites = [sites[i] for i in keep]
 
-    if len(vatoms) == 0:
-        raise CIFError(cfn, 'invalid unit cells')
+    # Every atom's element must be known: none is dropped
+    elements = []
+    for i in keep:
+        valid, element = _validAtomSiteLabel(str(atlabels[i]))
+        if not valid:
+            where = _cif_where(c_dict, columns[species_tag][0], atlabels[i],
+                               sites[i] if species_tag == '_atom_site_type_symbol' else None)
+            raise CIFError(cfn, f'{where}: not a chemical element pyEMAPS knows. Give the '
+                           'element symbol, which an ion\'s charge may follow (as in Fe3+), in '
+                           '_atom_site_type_symbol; if the site isn\'t an atom, flag it '
+                           '_atom_site_calc_flag dum.')
+        elements.append(element)
+
+    def kept(tag):
+        found, values = columns[tag]
+        return found, [values[i] for i in keep]
+
+    xx, yy, zz = (_cif_floats(c_dict, *kept(t), cfn, kept_sites, 'coordinate')
+                  for t in ('_atom_site_fract_x', '_atom_site_fract_y', '_atom_site_fract_z'))
+
+    # Occupancies: each a weight from 0 to 1, and at most 1 in all at any one position
+    occ = _cif_occupancies(c_dict, columns, keep, kept_sites, cfn)
+
+    atoms = [dict(symb=elements[k], x=xx[k], y=yy[k], z=zz[k], occ=occ[k].value)
+             for k in range(len(keep))]
+    _check_shared_sites(c_dict, atoms, occ, kept_sites, cfn)
+
+    dw = _cif_displacements(c_dict, cell, atoms, cfn, keep, at_len,
+                            columns.get('_atom_site_adp_type'))
 
     data['dw'] = dw
-    data['atoms'] = vatoms  
-    
-        
-    spgInCIF = False
-    spg = {}
-    for k in SPG_NUMBER_CIFKEY:
-        if k in c_dict:
-            spgInCIF = True
-            break
-        
-    spg_num = 0
-    spg_setting = 0
-    
-    spg_pairs =[(0,0)]
+    data['atoms'] = atoms
 
-    if  spgInCIF:
-        spg_num = _getCIFInt(c_dict[k]) 
-
-    if spgInCIF and spg_num >= 1 and  spg_num <= SPG_ITNUM_MAX:
-        
-        spg_pairs.clear()
-        spg_smax = get_settingmax(spg_num)
-        for i in range(1, spg_smax+1):
-            spg_pairs.append((spg_num, i))
-    else:
-        if not '_symmetry_space_group_name_H-M' in c_dict and \
-            not '_space_group_name_H-M_alt' in c_dict and \
-            not '_cod_original_sg_symbol_H-M' in c_dict:
-            raise CIFError(cfn, 'missing required space group keys. ' + 
-                                        'it must be on of:\n' + 
-                                        '_symmetry_Int_Tables_number\n' +  
-                                        '_symmetry_IT_number\n' + 
-                                        '_space_group_IT_number\n' + 
-                                        'or, one of:\n' + 
-                                        '_symmetry_space_group_name_H-M\n' + 
-                                        '_space_group_name_H-M_alt\n' + 
-                                        '_cod_original_sg_symbol_H-M'
-                                        )
-
-        hm = None
-        if '_symmetry_space_group_name_H-M' in c_dict:
-            hm0 = c_dict['_symmetry_space_group_name_H-M']
-            
-            hm00 = HM_RX.findall(hm0)
-        
-            if len(hm00) > 0:
-                hm = hm00[0]
-                
-        if not hm and '_space_group_name_H-M_alt' in c_dict:
-
-            hm0 = c_dict['_space_group_name_H-M_alt']
-            
-            hm00 = HM_RX.findall(hm0)
-        
-            if len(hm00) > 0:
-                hm = hm00[0]
-
-        if not hm and '_cod_original_sg_symbol_H-M' in c_dict:
-            hm0 = c_dict['_cod_original_sg_symbol_H-M']
-            
-            hm00 = HM_RX.findall(hm0)
-        
-            if len(hm00) > 0:
-                hm = hm00[0]
-        
-
-        if not hm:
-            raise CIFError(cfn, 'invalid space group H-M value')
-
-        spgHM = re.split(r'\s+', hm)
-        maxMatched = 0
-        mIndex = -1
-        for i in range(SPG_ENTRY_MAX):
-            emaps_spghm, spgnum, spgsetting = lookuphm(i+1)
-
-            cemaps_spghm = emaps_spghm.decode().strip()
-
-            emaps_spghm_list = re.split(r'\s+', cemaps_spghm)
-
-            nmatched = _matchCIFHM(emaps_spghm_list, spgHM)
-            
-            if nmatched > maxMatched: 
-                maxMatched = nmatched
-                mIndex = i + 1
-                spg_pairs.clear()
-                spg_pairs.append((spgnum, spgsetting))
-
-            elif nmatched == maxMatched and mIndex >= 0:
-                spg_pairs.append((spgnum, spgsetting))
-
-
-        if mIndex == -1:
-            raise CIFError(cfn, 'no match found in pyemaps space group database')
-    
-    if '_symmetry_space_group_setting' in c_dict:
-        spg_setting = _getCIFInt(c_dict['_symmetry_space_group_setting'])
-
-        if spg_setting < 1 or spg_setting > SPG_SETTING_MAX:
-            raise SPGSettingNotInRangeError(SPG_SETTING_MAX)
-
-        spg_num = 0
-        spg_tmppairs = []
-        for sp in spg_pairs:
-            if sp[1] == spg_setting:
-                spg_tmppairs.append(sp)
-
-        spg_pairs = spg_tmppairs
-
-    if '_symmetry_equiv_pos_as_xyz' in c_dict or \
-        '_space_group_symop_operation_xyz' in c_dict:
-
-        cif_coords = []
-        if '_symmetry_equiv_pos_as_xyz' in c_dict:
-            cif_coords = c_dict['_symmetry_equiv_pos_as_xyz']
-        elif '_space_group_symop_operation_xyz' in c_dict:
-            cif_coords = c_dict['_space_group_symop_operation_xyz']
-        
-        l, pact = _parseCIFSymmXYZ(_as_list(cif_coords))
-        
-        max_match = -1
-        new_pairs = []
-        for sp in spg_pairs:
-            coords = farray(np.empty((SPG_SYMMETRY_MAXCOL, SPG_SYMMETRY_MAXLEN), dtype='c'))
-            coords, n = getsymmetryxyz(sp, coords)
-            
-            
-            if n == -1:
-                # This should not happen but check for it anyway
-                raise CIFError(cfn, 'symmetry lookup in pyemaps space group failed')
-            if n > l:
-                # no match
-                continue
-
-            if _compareCIFSymmetry(n, coords, pact) == 0:
-                if max_match < n:
-                    max_match = n
-                    new_pairs.append(sp)
-        
-        if max_match == -1:
-            raise CIFError(cfn, 'symmetry data provided does match any in pyemaps database')
-
-        spg_pairs.clear()
-        spg_pairs = new_pairs
-    else:
-        print(f'Info: no symmetry infomation provided in {cfn}')
-
-    if len(spg_pairs) == 1:
-        print(f'\nInfo: closest matching space group information found in pyemaps: {spg_pairs}')
-    else:
-        errmsg = str(f'Multiple sets of space group match found: {spg_pairs}, retry with _symmetry_space_group_setting field in {cfn}')
-        raise SPGError(errmsg)
-
-    # make sure the spg pair is not empty
-    if len(spg_pairs) == 0:
-        raise SPGError('No space group info found')
-
-    spg_num = spg_pairs[0][0]
-    spg_setting = spg_pairs[0][1]                           
-                    
-    if spg_setting <= 0 or spg_setting > SPG_SETTING_MAX:
-        raise SPGSettingNotInRangeError(SPG_SETTING_MAX)
-
-    if  spg_num <= 0 or spg_num > SPG_ITNUM_MAX:            
-        raise SPGITMumberNotInRangeError(SPG_ITNUM_MAX)
-        
-    spg['number'] = spg_num
-    spg['setting'] = spg_setting
-
-    data['spg'] = spg
+    number, setting = _cif_space_group(c_dict, cfn)
+    print(f'\nInfo: closest matching space group information found in pyemaps: '
+          f'{[(number, setting)]}')
+    data['spg'] = {'number': number, 'setting': setting}
     
     for key in required_keys:
         if key not in data:
@@ -978,14 +1608,42 @@ def loadCrystalCIFData(fn):
 
     return name, data
  
-def _get_atom_len(dw):
-    if dw == 'iso':
-        return len(at_iso_keys)
-    
-    if dw == 'uij' or dw == 'bij':
-        return len(at_noniso_keys)
-    
-    return -1 #error
+_XTL_HEADER = re.compile(
+    r'crystal\s+([^:]+?)\s*:\s*dw\s*=\s*(iso|uij|bij|beta)'
+    r'(?:\s+occ\s*=\s*(1|par))?', re.IGNORECASE)
+
+
+def _xtl_atom(fields, keys, per_site, filename, line_no):
+    """Validate the site weight before the XTL row becomes an Atom."""
+    where = f'line {line_no}'
+    if len(fields) == len(keys) - 1:
+        if per_site:
+            raise XTLError(filename, f'{where}: occ = par requires an occupancy on every atom row')
+        occupancy = 1.0
+    elif len(fields) == len(keys):
+        try:
+            occupancy = float(fields[-1])
+        except ValueError as exc:
+            raise XTLError(filename, f'{where}: invalid occupancy {fields[-1]!r}') from exc
+        if not 0.0 <= occupancy <= 1.0:
+            raise XTLError(filename, f'{where}: occupancy must be finite and between 0 and 1')
+        if not per_site and occupancy != 1.0:
+            raise XTLError(filename, f'{where}: full occupancy requires 1.0. '
+                           'Use occ = par in the crystal header for partial occupancies')
+    else:
+        raise XTLError(filename, f'{where}: wrong number of fields in atom row')
+
+    atom = dict(zip(keys, fields))
+    for key in keys[4:-1]:
+        try:
+            value = float(atom[key])
+        except ValueError as exc:
+            raise XTLError(filename, f'{where}: invalid displacement {atom[key]!r}') from exc
+        if not np.isfinite(value):
+            raise XTLError(filename, f'{where}: displacement values must be finite')
+    atom['occ'] = occupancy
+    return atom
+
 
 def loadCrystalData(fn, cn=None):
     """
@@ -1009,56 +1667,28 @@ def loadCrystalData(fn, cn=None):
 
     data = {}
     
-    name=""
+    name = ""
+    atom_keys = None
+    per_site = False
     
     try:
         with open(fn) as f:
-            lines = f.readlines()
             atoms = []
-            for line in lines:
+            for line_no, line in enumerate(f, 1):
                 ln = line.strip().lower()
                 if ln.startswith('crystal'):
-                    token = line.split(':')
-                    
-                    cname = re.split(' +', token[0].strip())[1].strip()
-                    name = cname
-                    
+                    if atom_keys is not None:
+                        raise XTLError(fn, f'line {line_no}: duplicate crystal header')
+                    header = _XTL_HEADER.fullmatch(line.partition('#')[0].strip())
+                    if not header:
+                        raise XTLError(fn, f'line {line_no}: expected crystal name, dw = iso, uij, '
+                                       'bij or beta and optional occ = 1 or occ = par')
+                    name, dw, occ = header.groups()
                     if cn and name.lower() != cn.lower():
                         raise XTLError(fn, 'mismatch of input name with builtin crystal name, only in builtin files')
-                    
-                    # parsing for dw and occ data
-                    dwocc = re.split(' =+', token[1].strip())
-                    owlen = len(dwocc)
-                    
-                    # dw = iso or
-                    # dw = iso occ = 1
-
-                    if owlen > 3 or owlen < 2:
-                        raise XTLError(fn, 'invalid dw and occ data input')
-
-                    dwkey = dwocc[0].strip().lower()
-                    if dwkey != 'dw':
-                        raise XTLError(fn, 'missing dye-waller factor key')
-
-                    dw = re.split(' +', dwocc[1].strip())[0]
-
-                    occ = 1.0 #default
-                    if owlen == 3:
-                        occkey = re.split(' +', dwocc[1].strip())[1].lower()
-                        if occkey and occkey != 'occ':
-                            raise XTLError(fn, 'missing occupancy key')
-                        
-                        occ = int(dwocc[2].strip())
-
-                    # validating dw:
-                    if dw != 'iso' and dw != 'uij' and dw != 'bij': 
-                        raise XTLError(fn, 'invalid dye-Waller facttor data: must be one of iso, bij and uij')
-
-                    data['dw'] = dw
-
-                    # if len(dwocc) == 3:
-                    #     occ = dwocc[2].strip()
-
+                    data['dw'] = dw.lower()
+                    atom_keys = at_iso_keys if data['dw'] == 'iso' else at_noniso_keys
+                    per_site = (occ or '1').lower() == 'par'
 
                 if ln.startswith('cell'):
                     
@@ -1073,25 +1703,9 @@ def loadCrystalData(fn, cn=None):
                     data['cell'] = cell
 
                 if ln.startswith('atom'):
-                    
-                    atomStr = ln[4:].strip()
-
-                    token = [n for n in re.split(' +', atomStr)]
-
-                    alen = _get_atom_len(data['dw'])
-                    tokenlen = len(token)
-                    if tokenlen < alen - 1 or tokenlen > alen:
-                        raise XTLError(fn, 'invalid unit cell input')
-
-                    if tokenlen == alen - 1:
-                        token.append(occ)
-
-                    atom = {}
-                    keys = at_iso_keys if data['dw']== 'iso' else at_noniso_keys
-                    
-                    for k, t in zip(np.array(keys), token):
-                        atom[k] = t
-                    atoms.append(atom)
+                    if atom_keys is None:
+                        raise XTLError(fn, f'line {line_no}: crystal header required before atom rows')
+                    atoms.append(_xtl_atom(ln[4:].split(), atom_keys, per_site, fn, line_no))
 
                 if ln.startswith('spg'):
 
@@ -1128,6 +1742,21 @@ def loadCrystalData(fn, cn=None):
             for key in required_keys:
                 if key not in data:
                     raise XTLError(fn, str(f'missing data for {key}'))
+
+            # The original XTL reader uses "bij" for dimensionless beta.
+            # Python's DW.bij stores CIF B in square angstroms.
+            if data['dw'] in ('bij', 'beta'):
+                try:
+                    _, beta_to_b = _tensor_factors(data['cell'])
+                    for atom in new_atoms:
+                        for key, factor in zip(ANISO_KEYS, beta_to_b):
+                            value = float(atom['b' + key]) * float(factor)
+                            if not np.isfinite(value):
+                                raise ValueError('beta displacement conversion overflowed')
+                            atom['b' + key] = value
+                except (ValueError, np.linalg.LinAlgError) as exc:
+                    raise XTLError(fn, str(exc)) from exc
+                data['dw'] = 'bij'
 
     except (FileNotFoundError,IOError) as e:
         raise XTLError(fn, str(e))

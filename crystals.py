@@ -27,9 +27,13 @@ class DW(Enum):
     """
     Debye-Waller (thermal) factor types that pyEMAPS supports.
 
-    * **iso**: isotropic Debye-Waller factor *B*
-    * **bij**: anisotropic temperature factors
-    * **uij**: anisotropic displacement factors
+    * **iso** stores the isotropic Debye-Waller factor B in Å².
+    * **bij** stores the CIF B tensor in Å².
+    * **uij** stores the CIF U tensor in Å².
+
+    Equivalent tensors satisfy Bᵢⱼ = 8π² Uᵢⱼ. Both use the component order
+    11, 22, 33, 12, 13, 23. In an oblique cell even an isotropic displacement
+    can have nonzero cross terms in this basis. Use **iso** for a scalar B.
     """
     iso = 1
     bij = 2
@@ -313,6 +317,46 @@ class Cell:
     def __iter__(self):
         for key in cell_keys:
             yield (key, getattr(self, key))
+
+
+# emaps inverts the cell's metric tensor, whose determinant is the volume squared, and ends the
+# Python process when that determinant is below 1e-7 (INVERT in its metric.f), so the smallest
+# cell it takes is sqrt(1e-7) Å³.
+_MIN_CELL_VOLUME = 1e-7 ** 0.5
+
+
+def _cell_volume(cell):
+    '''
+    The volume, in Å³, of a cell given as (a, b, c, alpha, beta, gamma), after checking that
+    emaps can load it: positive lengths, angles between 0 and 180 degrees that make a cell, and
+    a volume of at least _MIN_CELL_VOLUME. Without these checks, a cell length of 0 or angles
+    such as 60, 60 and 120 degrees ended the Python process in emaps.
+
+    :raise ~pyemaps.errors.CellValueError: if a length or an angle is out of range.
+    :raise ~pyemaps.errors.CellDataError: if the angles make no cell or the volume is too small.
+    '''
+    a, b, c, alpha, beta, gamma = (float(v) for v in cell)
+    for name, v in (('a', a), ('b', b), ('c', c)):
+        if not (np.isfinite(v) and v > 0):
+            raise CellValueError(1, name, f'{v} Å; a cell length must be positive')
+    for name, v in (('alpha', alpha), ('beta', beta), ('gamma', gamma)):
+        if not 0 < v < 180:
+            raise CellValueError(2, name, f'{v} degrees; a cell angle must be more than 0 and '
+                                 'less than 180 degrees')
+    ca, cb, cg = np.cos(np.radians([alpha, beta, gamma]))
+    # The volume of a cell of unit lengths, squared; a flat cell, such as 60, 60, 120, has 0.
+    # The CIF reader uses the same limit.
+    flat = 1 - ca*ca - cb*cb - cg*cg + 2*ca*cb*cg
+    if flat < 1e-9:
+        raise CellDataError(f'The cell angles ({alpha}, {beta}, {gamma} degrees) make no cell. '
+                            'Each angle must be less than the sum of the other two, and the '
+                            'three less than 360 degrees together.')
+    volume = float(a * b * c * np.sqrt(flat))
+    if volume < _MIN_CELL_VOLUME:
+        raise CellDataError(f'The cell volume, {volume:.3g} Å³, is too small: emaps needs at '
+                            f'least {_MIN_CELL_VOLUME:.2g} Å³.')
+    return volume
+
 
 class Atom:
     """
@@ -1127,17 +1171,37 @@ class Crystal:
 
         **Fields:**
 
-        1. ``crystal``: the crystal name, then the Debye-Waller factor type after ``dw =``:
-           ``iso`` (the default), ``bij`` or ``uij``.
+        1. ``crystal`` gives the name, the Debye-Waller factor type
+           (``dw = iso``, ``bij``, ``uij`` or ``beta``) and optionally the occupancy mode.
         2. ``cell``: the six cell constants a, b, c (Å) and alpha, beta, gamma (degrees).
         3. ``atom``: one line per atom: the element symbol, then its values.
         4. ``spg``: the space group number and setting.
 
         **Atom values:**
 
-        - ``iso``: at least 4 numbers, x, y, z and d-w, then optionally occ (default 1.0).
-        - ``bij`` or ``uij``: at least 9 numbers, x, y, z, b11, b22, b33, b12, b13 and b23, then
-          optionally occ.
+        - For ``iso`` give x, y, z and the isotropic B factor in Å².
+        - For tensors give x, y, z and six components in the order
+          11, 22, 33, 12, 13, 23.
+        - XTL ``uij`` takes U in Å². XTL ``bij`` and its alias ``beta`` take
+          dimensionless β. The reader converts β to the Python ``DW.bij``
+          representation (CIF B in Å²) using the reciprocal cell lengths.
+
+        **Site occupancy**
+
+        If the header omits ``occ`` or specifies ``occ = 1``, every site is fully
+        occupied. The last column may be omitted or set to 1.0.
+
+        For partial occupancy, add ``occ = par`` after the ``dw`` setting.
+        End every atom row with its occupancy, including 1.0 for a full site.
+        Each value must be finite and between 0.0 and 1.0 inclusive.
+
+        .. code-block:: text
+
+            crystal Mixed: dw = iso occ = par
+            cell 4 4 4 90 90 90
+            atom Si 0.125 0.25 0.375 0.5 0.72
+            atom Al 0.125 0.25 0.375 0.5 0.28
+            spg 1 1
 
         **Where the file is looked for:**
 
@@ -1184,7 +1248,35 @@ class Crystal:
 
         pyEMAPS reads the unit cell, the space group (from the symmetry operators, the
         Hermann-Mauguin symbol or the number) and the atom sites with their occupancies and
-        thermal factors. The crystal is named after the file's data block.
+        thermal factors. The crystal is named after the file's data block. The file may be
+        CIF 1.1 or CIF 2.0, with data names in their DDL1 or DDLm spelling; two names of one
+        item must give the same value. :doc:`/user_guide/crystals/cif` lists the names and
+        the checks.
+
+        The cell must exist (positive lengths, angles that make a cell), each site needs its
+        own label, and every symmetry operator must be one. The symmetry operators, when the
+        file lists them, must be exactly those of one of pyEMAPS' space group settings,
+        centring translations included. Without them, the number, or else a short
+        Hermann-Mauguin symbol such as ``P 21/c``, must name one setting.
+
+        Each occupancy is used as written and must be from 0 to 1; none is clamped or
+        rescaled. Without an occupancy column every site is fully occupied, with a warning.
+        Sites at one position, including a site listed again as a symmetry copy, share at
+        most one full site. Dummy sites (``_atom_site_calc_flag dum``) are left out, with a
+        warning, and an element pyEMAPS doesn't know raises an error.
+
+        The reader matches anisotropic displacement tensors to unique atom site
+        labels, regardless of row order. Use the CIF components 11, 22, 33, 12,
+        13 and 23 of U or B in Å², or dimensionless beta. A tensor takes
+        precedence over an equivalent isotropic value for the same site.
+        If the entire file omits displacement data, pyEMAPS assumes isotropic
+        B = 0.05 Å² and warns. Otherwise, supply a tensor or an isotropic B or U for each site.
+        A site's ``_atom_site_adp_type`` must agree with its data: an anisotropic type needs
+        a tensor, and ``Uiso`` or ``Biso`` can't have one.
+
+        For compatibility, omitting all three cross-term columns specifies a
+        diagonal tensor and raises a warning. Supply explicit zeros to silence
+        this warning. Unknown components in a supplied tensor raise an error.
 
         Example files: the samples include three CIF files of refined crystal structures from the
         `Crystallography Open Database <https://www.crystallography.net>`_ (COD), as COD

@@ -91,9 +91,11 @@ class CellValueError(CellError):
     """
     Raised when a cell length or angle is invalid.
     """
-    def __init__(self, ty=0, cn=''):
+    def __init__(self, ty=0, cn='', detail=''):
         self.message = str(f'Invalid cell length value for {cn}') if ty ==1 else \
                        str(f'Invalid cell angle value for {cn}')
+        if detail:
+            self.message += f': {detail}'
         super().__init__(self.message)
 
 class CellDataError(CellError):
@@ -243,6 +245,15 @@ class CSFError(Exception):
     """
     def __init__(self, message=''):
         self.message = str(f'Error generating structure factors: {message}')
+        super().__init__(self.message)
+
+
+class PowderError(Exception):
+    """
+    Raised when a powder diffraction profile can't be calculated.
+    """
+    def __init__(self, message=''):
+        self.message = str(f'Error generating powder diffraction: {message}')
         super().__init__(self.message)
 
 

@@ -68,7 +68,7 @@
 
                pyemaps --device
 
-         #. Install NVIDIA's libraries, about 650 MB:
+         #. Install NVIDIA's libraries, about 1 GB:
 
             .. code-block:: console
 
@@ -102,6 +102,45 @@
 
          .. raw:: html
             :file: _static/gpu_speedup.html
+
+   .. rubric:: Cepstral STEM images 3 to 6 times faster too
+      :heading-level: 3
+
+   .. grid:: 1 1 2 2
+      :gutter: 3
+
+      .. grid-item::
+
+         Cepstral STEM maps lattice distortions from a 4D-STEM scan. With the same setup, one call
+         takes a large scan straight to its image on the GPU:
+
+         .. code-block:: python
+
+            adf = scan.cepstralImage(
+                'differential', rads=(10, 40))
+
+         The cepstra themselves aren't kept: those of a 256 × 256 scan would fill 16 GB. The GPU's
+         images match the CPU's to a few millionths of their contrast.
+
+         .. rst-class:: pe-gpu-note
+
+         Needs pyEMAPS 2.19.0 or newer: update with ``pip install --upgrade "pyemaps[gpu]"``.
+         Cepstral STEM is an advanced feature, with a
+         :doc:`free trial <free_and_licensed>`.
+
+         .. container:: pe-buttons
+
+            .. button-ref:: user_guide/stem4d/cepstral
+               :ref-type: doc
+               :color: primary
+               :outline:
+
+               Cepstral STEM
+
+      .. grid-item::
+
+         .. raw:: html
+            :file: _static/cepstral_speedup.html
 
 What you can simulate
 ---------------------
@@ -234,7 +273,8 @@ Learn more
 
 pyEMAPS is developed by EMLab Solutions, Inc. The simulations
 follow the kinematic and dynamical theory in Spence and Zuo, *Electron Microdiffraction*
-(Plenum, 1992). Questions: support@emlabsoftware.com.
+(Plenum, 1992), and Zuo and Spence, *Advanced Transmission Electron Microscopy* (Springer,
+2017). To cite pyEMAPS, see :doc:`citing`. Questions: support@emlabsoftware.com.
 
 .. toctree::
    :hidden:

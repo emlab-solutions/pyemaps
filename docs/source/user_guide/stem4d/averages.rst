@@ -33,4 +33,4 @@ into memory and return NumPy arrays. This feature requires :ref:`License Activat
 Every pattern's transform together can be large, patterns x radii x angles floats, so pass
 *pattern* for one.
 
-These are computed in emaps. The polar transforms reach the nearest edge in every direction.
+The polar transforms reach the nearest edge in every direction.

@@ -1,0 +1,5 @@
+# A GitHub Release's "Source code" zip and tar.gz are made with git archive, which leaves out
+# every path marked export-ignore here. Zenodo archives each pyEMAPS release from that zip.
+# The tests, their baselines and their data (about 170 MB) are for developing pyEMAPS, not for
+# using it, so they stay out of the archives. A clone of the repository still has them.
+/test export-ignore

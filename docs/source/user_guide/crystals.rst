@@ -21,7 +21,8 @@ Crystals can also be loaded from your own data:
 * :py:meth:`~pyemaps.crystals.Crystal.from_dict`: a Python dictionary
 
 A file name without a folder is looked for in the current working directory, then in the data
-folder. See :doc:`configuration`.
+folder. See :doc:`configuration`. :doc:`crystals/cif` gives what pyEMAPS reads from a CIF
+file, under which data names, and what it checks.
 
 The crystals are in two groups:
 
@@ -46,3 +47,4 @@ The crystals are in two groups:
 
    crystals/inorganic
    crystals/organic
+   crystals/cif

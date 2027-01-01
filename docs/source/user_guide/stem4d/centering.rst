@@ -78,7 +78,7 @@ by the plane, corrects the descan without them:
 
    centered = scan.shiftPatterns(np.array([263.0, 263.0]) - plane)
 
-On *adftest900.im3*, the 30 x 30 scan of a nanocrystalline film that the samples use, the
+On *adftest900.im3*, the 30 x 30 scan of a nanocrystalline gold film that the samples use, the
 beam stays within about a pixel of its average in most patterns, and the larger offsets follow
 the grain boundaries. Finding the 900 beams takes under half a second; the centered scan, a few
 seconds, mostly to write it. The sample *centering.py* makes this figure: the beam's column and
@@ -122,7 +122,7 @@ patterns. Center first, so the averaged patterns line up:
    smoothed = centered.averageNeighbors(3)
    ret, adf = smoothed.generateBDF(center=(263.0, 263.0), rads=(50.0, 200.0))
 
-These are computed in emaps, for every type of scan.
+These work for every type of scan.
 :py:meth:`~pyemaps.stackimg.StackImage.findShifts` searches every whole-pixel shift up to
 *max_shift*, so it can't stop at a local best, and the patterns on the scan's edges are averaged
 over the neighbors they have.

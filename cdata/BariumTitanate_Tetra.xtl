@@ -1,4 +1,14 @@
 crystal BariumTitanate_Tetra: dw = uij
+# Xiao, Jin and Wang, Mater. Chem. Phys. 111 (2008), 209, COD 9014668.
+# DOI 10.1016/j.matchemphys.2008.01.020. P 4 m m, room temperature, X-ray powder
+# Rietveld refinement of a dense ceramic with grains of about 30 nm.
+# U in angstroms squared, isotropic, as COD 9014668 gives them.
+# Ba's U of 0.196 (B = 15.5) is as COD gives it; the same paper's orthorhombic
+# phase, COD 9015715, has 0.176. Other refinements of tetragonal BaTiO3 at room
+# temperature give about 0.006 to 0.007, as in COD 1513252 (300 K, synchrotron)
+# and COD 1559964 (298 K). The large U weakens Ba's scattering at high angles
+# (to about 2% at sin(theta)/lambda = 0.5 per angstrom). For one of those
+# structures, download its CIF from the COD and load it with Crystal.from_cif.
 cell 3.99880 3.99880 4.02220 90.000 90.000 90.000
 atom ba#0 0.000000 0.000000 0.000000 0.1960 0.1960 0.1960 0.0000 0.0000 0.0000 1.00000
 atom ti#0 0.500000 0.500000 0.502100 0.0180 0.0180 0.0180 0.0000 0.0000 0.0000 1.00000

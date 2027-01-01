@@ -46,7 +46,7 @@ class install_data_in_package(_install_data):
 
 
 install_requires = [
-            'emaps >= 2.12.0',
+            'emaps >= 2.16.0',
             'numpy >= 2.0',
             'matplotlib >= 3.8.4'
             ]
@@ -54,8 +54,9 @@ install_requires = [
 # pip install "pyemaps[emd]": h5py (BSD), to read EMD files (Thermo Fisher Velox and Berkeley
 # EMD) with pyemaps.read_image and StackImage.from_file. h5py has no Windows wheels for
 # Python 3.15 yet, so the extra installs nothing there, and reading EMD files says so.
-# pip install "pyemaps[gpu]": emaps' own gpu extra, NVIDIA's cuBLAS (about 650 MB), for Bloch
-# images on NVIDIA GPUs. Only emaps calls CUDA; see getting_started.rst for who should install it.
+# pip install "pyemaps[gpu]": emaps' own gpu extra, NVIDIA's cuBLAS and cuFFT (about 1 GB), for
+# Bloch and Cepstral STEM images on NVIDIA GPUs. Only emaps calls CUDA; see getting_started.rst for
+# who should install it.
 # pip install "pyemaps[assistant]": rich (MIT) and prompt_toolkit (BSD), the formatted prompt and
 # answers of the assistant's chat, pyemaps -a. The chat works without them, in plain text; the
 # model itself runs in Ollama, which isn't a Python package (user_guide/assistant.rst).
@@ -185,6 +186,7 @@ setup(name                              ="pyemaps",
                                            'pyemaps.xtal',
                                            'pyemaps.emcontrols',
                                            'pyemaps.stackimg',
+                                           'pyemaps.peakwidth',
                                            'pyemaps.expimage',
                                            'pyemaps.tiffreader',
                                            'pyemaps.emdreader',
@@ -217,6 +219,7 @@ setup(name                              ="pyemaps",
                                             'Source': 'https://github.com/emlab-solutions/pyemaps',
                                             'Issues': 'https://github.com/emlab-solutions/pyemaps/issues',
                                             'Changelog': 'https://emlab-solutions.github.io/pyemaps/rn.html',
+                                            'DOI': 'https://doi.org/10.5281/zenodo.25376879',
                                             },
       install_requires                  = get_install_requires(),
       extras_require                    = extras_require,

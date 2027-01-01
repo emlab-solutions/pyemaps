@@ -48,6 +48,18 @@ metadata = "License-Expression: LicenseRef-NVIDIA-Proprietary"
 reason = "needed by cuBLAS, from the gpu extra; only emaps loads it, never pyEMAPS"
 
 [[package]]
+name = "nvidia-cufft"
+license = "LicenseRef-NVIDIA-Proprietary"
+metadata = "License-Expression: LicenseRef-NVIDIA-Proprietary"
+reason = "from the gpu extra (emaps[gpu]) of emaps 2.16.0 and later; only emaps loads it, never pyEMAPS, as NVIDIA's EULA requires"
+
+[[package]]
+name = "nvidia-nvjitlink"
+license = "LicenseRef-NVIDIA-Proprietary"
+metadata = "License-Expression: LicenseRef-NVIDIA-Proprietary"
+reason = "needed by cuFFT, from the gpu extra; only emaps loads it, never pyEMAPS"
+
+[[package]]
 name = "cuda-toolkit"
 license = "LicenseRef-NVIDIA-Proprietary"
 metadata = "no license metadata"

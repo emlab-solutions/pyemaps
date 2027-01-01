@@ -1,6 +1,540 @@
 Release Notes
 =============
 
+Version 2.19.0 Stable
+---------------------
+
+12-29-2026
+~~~~~~~~~~
+
+This release makes Cepstral STEM images straight from a scan, on the processor
+or an NVIDIA GPU, speeds up work on large 4D-STEM scans, and gets more
+orientations right. It requires emaps 2.16.0. Results change for 4D-STEM
+indexing, orientation maps and phase maps, and for scripts that set the mode,
+disk size or Bloch settings in the controls without passing them as arguments.
+Inputs that must be whole numbers now raise an error when they have decimals.
+
+If you use pyEMAPS on an NVIDIA GPU, update with
+``pip install --upgrade "pyemaps[gpu]"``. This also installs NVIDIA's cuFFT, which
+Cepstral STEM images need on the GPU; the ``gpu`` extra now takes about 1 GB in
+all.
+
+Cepstral STEM images
+~~~~~~~~~~~~~~~~~~~~
+
+- New: :py:meth:`~pyemaps.stackimg.StackImage.cepstralImage` sums each pattern's
+  cepstrum over one or more rings, or any mask, and returns an image for each,
+  without making the cepstra first. With ``fft_size=512`` and ``size=128``, a
+  256 x 256 scan of 124 x 124 patterns took 13 s on a 2019 laptop's processor,
+  against 30 s for its cepstra alone, and 2 s on its GPU (GeForce GTX 1650).
+- Large scans go to the GPU when there is one that emaps can use. Set ``device``
+  to choose the processor or the GPU yourself. Like the other 4D-STEM features,
+  this one needs a license.
+
+Large 4D-STEM scans
+~~~~~~~~~~~~~~~~~~~
+
+The results are the same as before.
+
+- :py:meth:`~pyemaps.stackimg.StackImage.findShifts`, which lines the patterns of
+  a scan up with a reference, is up to 70 times faster: a 256 x 256 scan of
+  124 x 124 patterns takes 9 seconds instead of over 9 minutes on a 2019 laptop,
+  comparing every pixel.
+- :py:meth:`~pyemaps.stackimg.StackImage.cepstrum` and
+  :py:meth:`~pyemaps.stackimg.StackImage.polarTransform` are 5 to 16 times faster
+  when their results are more than 2,147,483,647 values, for example the cepstra
+  of more than 32,767 patterns at the default ``size``. They used one processor
+  thread for such scans, and now use all of them.
+
+4D-STEM indexing and maps
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Some patterns were given a wrong orientation with a high reliability index. The
+first two changes below apply to
+:py:meth:`~pyemaps.stackimg.StackImage.indexImage`,
+:py:meth:`~pyemaps.stackimg.StackImage.mapOrientation` and
+:py:meth:`~pyemaps.stackimg.StackImage.mapPhases`; ``remove_beam=False`` with
+``near_best=0`` indexes as earlier versions did.
+
+- Diffraction spots on the direct beam's shoulder are now found. The peak search
+  missed them, and such patterns could match a wrong orientation. It now takes
+  the beam's round background out of the pattern first.
+- When several orientations score within 10% of the best, the one that explains
+  the most peaks is taken, with a reliability index of 0 if another scores
+  higher. This corrects patterns dominated by a row of bright spots, such as
+  Aluminium [012]. ``near_best`` sets the range.
+- :py:meth:`OrientationMap.reliable <pyemaps.orientmap.OrientationMap.reliable>`
+  needs at least 4 peaks indexed instead of 3, so a few more patterns are black
+  in the map. ``reliable(min_indexed=3)`` gives the earlier selection.
+- New: ``explained`` in an orientation map tells how much of the peaks' intensity
+  each orientation accounts for, and ``show('explained')`` plots it.
+  ``min_explained`` leaves out the patterns below a share you choose.
+- The circle that ``rmin`` leaves out of the peak search is centered on the
+  pattern. It was half a search kernel off, 5 pixels for ``sigma=3``, toward the
+  pattern's top left, so spots just inside it could be kept on one side and spots
+  just outside it lost on the other. Results can change when ``rmin`` is close to
+  the innermost spots; with the ``rmin=10`` of the samples they don't.
+
+Microscope and simulation controls
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- The simulation methods use the settings in the controls that they also take as
+  arguments: ``mode`` and ``dsize`` for
+  :py:meth:`~pyemaps.crystals.Crystal.generateDP`, and ``aperture``, ``dsize``,
+  ``pix_size``, ``det_size``, ``omega``, ``sampling`` and ``sth`` (the sample
+  thickness) for :py:meth:`~pyemaps.crystals.Crystal.generateBloch` and the Bloch
+  session methods. An argument comes first, then the value set in the controls,
+  then the default. The values in the controls were ignored before. Values a
+  simulation recorded in the controls don't carry over to the next run, as
+  before.
+- A horizontal axis (``xaxis`` in the microscope controls) that isn't
+  perpendicular to the zone axis is replaced by one the simulation chooses.
+  :py:meth:`~pyemaps.crystals.Crystal.generateDP`,
+  :py:meth:`~pyemaps.crystals.Crystal.generateDif`,
+  :py:meth:`~pyemaps.crystals.Crystal.beginBloch`,
+  :py:meth:`~pyemaps.crystals.Crystal.generateBloch`,
+  :py:meth:`~pyemaps.crystals.Crystal.generateStereo` and
+  :py:meth:`~pyemaps.crystals.Crystal.generateDPDB` now record that axis in the
+  controls and say so in a warning. They kept the axis given, so the panel beside
+  a pattern showed an axis it didn't use. The patterns themselves are unchanged.
+- :py:meth:`~pyemaps.crystals.Crystal.generateStereo` takes the microscope
+  controls as ``em_controls``, as ``generateDP`` does, and uses their zone axis,
+  tilt and horizontal axis. :py:func:`~pyemaps.display.showStereo` then shows the
+  horizontal axis that was used; the panel in the samples and the notebook showed
+  (0 0 0). Stereodiagrams themselves are unchanged.
+- :py:meth:`~pyemaps.crystals.Crystal.generateDPDB` uses the horizontal axis set
+  in the controls when ``xa`` isn't given. It ignored it before.
+
+Checking inputs
+~~~~~~~~~~~~~~~
+
+- Inputs that must be whole numbers raise an error when they have decimals: the
+  kinematic intensity scale in the simulation controls, ``cellbox`` in
+  :py:meth:`~pyemaps.crystals.Crystal.generateMxtal`, ``zone`` and ``xa`` in
+  :py:meth:`~pyemaps.crystals.Crystal.generateStereo`, and ``vertices`` in
+  :py:meth:`~pyemaps.crystals.Crystal.generateDPDB`. The decimals were cut off
+  without a message before, so a ``cellbox`` of 2.7 filled 2 cells. Whole numbers
+  written as decimals, such as 3.0, still work.
+
+Powder diffraction
+~~~~~~~~~~~~~~~~~~
+
+- Powder profiles of large unit cells in P1 and P-1 are computed on all the
+  processor's cores. On a laptop with 12 threads, a 100 Å cubic cell in P1 takes
+  about 2 s with one atom and about 4.5 s with 20 atoms, 4 to 5 times faster than
+  with emaps 2.15.0. The profiles are unchanged.
+
+Version 2.18.0 Stable
+---------------------
+
+12-22-2026
+~~~~~~~~~~
+
+This release corrects powder peak intensities and several calculations in the
+engine, and turns inputs and sizes that ended the Python session into errors
+that say what to change. It requires emaps 2.15.0. Results change for powder
+profiles, for Bloch images with a sample deflection, for absorptive phases from
+:py:meth:`~pyemaps.crystals.Crystal.generateCSF`, and for 4D-STEM indexing and
+maps with the default ``filter_threshold``. Recalculate any saved results for
+those.
+
+Powder diffraction
+~~~~~~~~~~~~~~~~~~
+
+emaps 2.15.0 sums the squared structure factors of all the reflections at each
+peak's d-spacing, so peaks include their multiplicity. Earlier versions counted
+one reflection for every peak, and reflections of one d-spacing that symmetry
+doesn't relate all took the first one's structure factor. Relative peak
+intensities change for every crystal: with the default settings, Silicon's
+{220} peak rises from 64% to 96% of the {111} peak's height, and {311} from 22%
+to 62%.
+
+- Each reflection now gets its own structure factor, so large unit cells with
+  little symmetry take longer: a 100 Å cubic cell in P1 holding 20 atoms takes
+  about 25 s on a laptop, up from 3 s.
+- :py:meth:`~pyemaps.crystals.Crystal.generatePowder` raises the new
+  :py:class:`~pyemaps.errors.PowderError` when the calculation fails, for
+  example when more than 50,000 distinct d-spacings lie within ``smax``, as
+  they can for large unit cells. It used to print a line for each further
+  reflection and return an all-zero profile.
+
+Large unit cells
+~~~~~~~~~~~~~~~~
+
+Kinematic and dynamical diffraction compute at most 50,000 beams.
+:ref:`large_cells` describes the limit and what to lower.
+
+- :py:meth:`~pyemaps.crystals.Crystal.generateDif` and
+  :py:meth:`~pyemaps.crystals.Crystal.generateDP` could end the Python session
+  for a large unit cell, from about 150 Å for a cubic cell with the default
+  controls, and smaller cells searched for up to 40 s before failing. With
+  emaps 2.15.0 they fail within a few seconds.
+- A pattern or Bloch run with more than 50,000 beams fails with an error that
+  says so: "This crystal and zone have more than 50,000 beams, the most emaps
+  can handle. Lower gmax or the excitation error limits in em_controls, and
+  retry". Earlier versions said "failed to generate diffraction patterns" or
+  "Error bloch runtime1".
+- :py:meth:`~pyemaps.crystals.Crystal.beginBloch` and
+  :py:meth:`~pyemaps.crystals.Crystal.generateBloch` take ``sampling`` only as
+  a whole number of at least 1, and raise :py:class:`~pyemaps.errors.BlochError`
+  when it is too large for the beams in the aperture, from 5,056 for Silicon
+  with the defaults. Such a sampling used to crash Python while making the
+  images. The memory estimate for Bloch images now includes the sampling's
+  grid.
+
+Bloch images and structure factors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- A sample deflection, ``defl`` in :py:class:`~pyemaps.emcontrols.EMControl`,
+  moved Bloch images 57 times too little, so a deflection below about 0.2
+  degrees didn't move them at all. With emaps 2.15.0 they move as kinematic
+  patterns do: 0.1 degrees moves Silicon's [001] image 14 pixels at a 200 mm
+  camera length with 25 µm pixels.
+- If emaps couldn't allocate the memory for Bloch images, it didn't notice and
+  wrote to memory it didn't have. The run now stops with a
+  :py:class:`~pyemaps.errors.BlochError`.
+- :py:meth:`~pyemaps.crystals.Crystal.generateCSF` with ``sftype=4`` and
+  ``aptype=1`` (amplitude and phase): a reflection with no absorptive
+  amplitude kept the absorptive phase of the reflection before it. It now gets
+  0 or 180 degrees, as the elastic phase does.
+
+4D-STEM indexing
+~~~~~~~~~~~~~~~~
+
+``filter_threshold`` picks which database patterns
+:py:meth:`~pyemaps.stackimg.StackImage.indexImage`,
+:py:meth:`~pyemaps.stackimg.StackImage.mapOrientation` and
+:py:meth:`~pyemaps.stackimg.StackImage.mapPhases` match.
+
+- 0 now matches every pattern, as documented, and is the default; it was 0.2.
+  Earlier versions took 0 as a radial-correlation cutoff of 0.1. Patterns of
+  the database's own crystal index as before, since all its patterns pass both
+  cutoffs; other patterns may now match a pattern the cutoff left out.
+- A count larger than the database now matches every pattern. It used to fail
+  every pattern with "Error: unknown error occurred".
+- A cutoff below every pattern's correlation read before the start of an
+  internal list in emaps. It no longer does.
+
+Checking inputs
+~~~~~~~~~~~~~~~
+
+Some inputs ended the Python session at once, with no exception, so a Jupyter
+kernel died and a script stopped. pyEMAPS now checks them first and raises an
+error that says what to change:
+
+- A cell length of 0, or an angle of 0 or 180 degrees:
+  :py:class:`~pyemaps.errors.CellValueError`. A negative length, which used to
+  run, raises it too. A flat cell, such as angles of 60, 60 and 120 degrees:
+  :py:class:`~pyemaps.errors.CellDataError`.
+- :py:meth:`~pyemaps.crystals.Crystal.generateMxtal` raises
+  :py:class:`~pyemaps.errors.MxtalError` for a singular ``trMatrix``, or one
+  whose determinant is below 1e-7; a new cell over 1e7 Å³; an x or z direction
+  of (0, 0, 0); and parallel x and z directions, which returned every atom
+  position as NaN. With emaps 2.15.0, a ``trMatrix`` with large, skewed
+  elements, which crashed Python, raises it too: emaps refuses it as too many
+  atoms.
+
+Other fixes
+~~~~~~~~~~~
+
+- :py:meth:`~pyemaps.crystals.Crystal.generateDPDB`: a database file name of
+  253 to 256 characters lost the end of its ``.bin`` extension.
+
+Documentation and citation
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- :ref:`large_cells` in the kinematic diffraction guide gives the 50,000-beam
+  limit, how many beams some cells need, and what to lower.
+- The 4D-STEM test scan, *adftest900.im3*, is of a nanocrystalline gold film,
+  and the guides, samples and notebooks now say so.
+- Each release's Zenodo record now names EMLab Solutions Inc. as its author,
+  links the documentation and the papers that describe pyEMAPS, and leaves out
+  the test data.
+
+Version 2.17.0 Stable
+---------------------
+
+12-18-2026
+~~~~~~~~~~
+
+This release checks CIF files as it reads them and identifies their space group
+exactly. It requires emaps 2.14.0, which corrects errors in the engine's space
+group, scattering factor and absorption tables. Results change for CIF files
+with dummy sites or a misidentified space group setting, for crystals in seven
+space group settings, for crystals with the elements and ions listed under
+"Scattering factors", and, in calculations that include absorption, for
+crystals with lead or with atoms whose Debye-Waller factor B is above 2 Å².
+Recalculate any saved results for those. Some CIF files that loaded before now
+stop with an error that says what to change.
+
+Reading CIF files
+~~~~~~~~~~~~~~~~~
+
+The CIF reader now checks the data before a simulation uses them. A value it
+can't use as written stops the import, with an error that names the file, data
+block, site, data name, value and line, and says what to change. Earlier
+versions turned many such values into plausible numbers. Where pyEMAPS assumes
+something, it now warns, with a ``PyemapsWarning``. :doc:`user_guide/crystals/cif`
+describes what is read and checked. Results change for CIF files with dummy
+sites, which earlier versions simulated as atoms.
+
+- Numbers are read whole. ``1/2``, ``0.5junk``, ``NaN``, ``par`` and ``1e999``
+  are errors; earlier versions read them as 1, 0.5, 0, 0 and infinity. A
+  quoted number, such as ``'0.5'``, is text in CIF and an error too. So is an
+  unknown (``?``) or inapplicable (``.``) value that the simulation needs, such
+  as a coordinate or an occupancy, which earlier versions read as 0.
+- Every column of the site table needs one value for each site. A short
+  coordinate column used to pass.
+- Dummy sites (``_atom_site_calc_flag dum``) are left out, with a warning.
+  Earlier versions put an atom at their meaningless coordinates.
+- An element pyEMAPS doesn't know is an error. Earlier versions left the atom
+  out, with only a printed message.
+- Occupancies must be from 0 to 1. None is clamped or rescaled, even within its
+  standard uncertainty, as in ``1.01(2)``. Sites at one position, including a
+  site listed again as a symmetry copy, add up to at most 1. Without an
+  occupancy column, every site is still fully occupied, now with a warning.
+- A file without any displacement parameters still gets B = 0.05 Å² for
+  every site, now with a warning. A site's ``_atom_site_adp_type`` must agree
+  with its data. A tensor row whose label isn't in the site table is still
+  ignored, now with a warning instead of a printed message.
+- Every data name pyEMAPS reads can be written in its DDLm spelling, such as
+  ``_atom_site.occupancy``. Earlier versions ignored DDLm names: a DDLm
+  occupancy gave 1. Two names of one item must give the same value.
+- The cell must exist, each site needs its own label, every symmetry operator
+  must be one, and the space group number must be from 1 to 230.
+- The space group setting is identified exactly. A file's symmetry operators
+  must be exactly those of one of pyEMAPS' settings, centring translations
+  included; earlier versions took the first setting whose operators were among
+  them, so a file in I 2/m, such as COD 1010188, loaded as C 2/m. A file with
+  operators but no space group number now loads. Without operators, a
+  Hermann-Mauguin symbol must be one of pyEMAPS' own short symbols, such as
+  ``P 21/c``: symbols such as ``P 3`` and ``I -4`` crashed, and the full
+  symbol ``P 1 21/c 1`` gave P 1. Errors name the settings found, and the
+  space group whose operators a file lists.
+- The reader follows more of the CIF 1.1 and 2.0 syntax: unique data block
+  names, the line and name length limits, CIF 2.0's UTF-8 encoding, text
+  prefixes, line folding and byte-order mark, and the characters an unquoted
+  value can't start with.
+
+Space groups
+~~~~~~~~~~~~
+
+emaps 2.14.0 corrects seven entries in its space group table. Each error
+affected every crystal in that setting:
+
+- **F d -3 c** (No. 228), both origin choices: any calculation with such a
+  crystal ended the Python session, without an error message.
+- **F -4 3 c** (No. 219): the F centring was missing, so a crystal had a
+  quarter of its atoms and the reflections of P -4 3 n.
+- **P 31** (No. 144): the table held the symmetry operators of P 32, so a
+  crystal was simulated as its mirror image, which dynamical diffraction can
+  tell apart.
+- **P 42/n** (No. 86) and **P n -3 n** (No. 222), origin choice 1: one
+  symmetry operator was wrong, which put some atoms in the wrong places.
+- **P c c a** (No. 54) and **P 4 b m** (No. 100) were spelled ``P c c A`` and
+  ``P 4 b n``.
+
+No built-in crystal uses these settings.
+
+Scattering factors
+~~~~~~~~~~~~~~~~~~
+
+emaps 2.14.0 corrects its table of X-ray scattering factors, from the
+International Tables for Crystallography, Vol. C, Table 6.1.1.4. The electron
+structure factors and the crystal potentials are calculated from it too, so
+they change with it.
+
+- Americium, curium and berkelium used the next element's scattering factors,
+  and a crystal with californium didn't load.
+- V3+ was missing, and pyEMAPS loads an ion the table doesn't list as its
+  neutral atom, so CIF files with V3+ were calculated with neutral vanadium,
+  without a warning. They now use V3+.
+- A typo made the electron scattering factor of Si4+ up to 16% too low near
+  sin θ/λ = 0.4 Å⁻¹, and another made iridium's up to 4% too high at low
+  angles.
+- The printed table has two misprints, for Bi5+ and Ru4+. They are now
+  corrected as other tabulations correct them: Bi5+'s scattering factor
+  became negative at high angles.
+- Six other entries had typos smaller than 0.001.
+- ``CVAL`` (valence carbon) gave no electron structure factors. It does now.
+
+Absorption
+~~~~~~~~~~
+
+emaps calculates the absorptive part of the crystal potential from Bird and
+King's tables, which end at a Debye-Waller factor of B = 2 Å². For atoms with a
+larger B (U above about 0.025 Å²), earlier versions calculated it wrongly: too
+high at low angles, too low at higher angles, and zero beyond
+sin θ/λ = √(6/B) Å⁻¹. Such an atom now gets the absorption of B = 2 Å², with its
+own Debye-Waller factor applied, as every other atom does.
+
+Lead's table also had a typo. Correcting it changes lead's absorption by at
+most 0.5% at room-temperature B (1 to 2 Å²). Only for B below about 0.3 to
+0.7 Å² does it change by about 2%, and up to 9% near sin θ/λ = 4 Å⁻¹.
+
+Both corrections change only calculations that include absorption: Bloch and
+LACBED images, scattering matrices,
+:py:meth:`~pyemaps.crystals.Crystal.generateCSF` with ``sftype=4``, and
+:py:meth:`~pyemaps.crystals.Crystal.generatePowder` with ``absp=1``. Kinematic
+diffraction, X-ray and elastic structure factors, and crystal potentials don't
+change. Among the built-in crystals, Bloch images change by up to 0.6% of the
+peak for Pentacene, 0.4% for LeadZirconateTitanate and less for BiMnO3.
+
+BariumTitanate_Tetra changes most, by up to 70%: its barium has B = 15.5 Å²
+(U = 0.196 Å²), as in its source, an X-ray powder refinement by Xiao, Jin and
+Wang (2008), `COD 9014668 <https://www.crystallography.net/cod/9014668.html>`_.
+Its file now names that source and lists room-temperature refinements in COD,
+where barium's U is about 0.006 to 0.007 Å². Load one of those instead if they
+suit your sample better.
+
+Citing pyEMAPS
+~~~~~~~~~~~~~~
+
+The repository now has a ``CITATION.cff`` file, which GitHub shows as "Cite
+this repository", with the citation in APA and BibTeX formats.
+
+Version 2.16.0 Stable
+---------------------
+
+12-16-2026
+~~~~~~~~~~
+
+This release corrects the crystal data that reach the simulations, and several
+calculations. It requires emaps 2.13.0. Results change for crystals with partial
+or zero site occupancies, for anisotropic displacements given as ``bij``, for the
+structure factor lists of hexagonal and trigonal crystals, and for powder
+profiles. Recalculate any saved results for those.
+
+Site occupancy
+~~~~~~~~~~~~~~
+
+The simulations now use each site's occupancy. Earlier versions computed every
+site as fully occupied, whatever the crystal gave, so the results for crystals
+with partial or zero occupancies change: for example the Li2MnO3, limno2,
+LeadZirconateTitanate and SiAlONa built-ins, and CIF files with partial
+occupancies.
+
+The XTL reader now checks each atom against the header. A missing ``occ``
+setting and ``occ = 1`` both mean full occupancy. In either case, omit the
+occupancy column or supply 1.0.
+
+If an older file contains any fractional or zero occupancies, add
+``occ = par`` after ``dw``, as in ``crystal SiAlONa: dw = iso occ = par``.
+Supply a finite value from 0.0 through 1.0 at the end of every atom row.
+The reader reports the file and line for invalid declarations or site values.
+The Li2MnO3, limno2 and LeadZirconateTitanate built-ins and both copies of
+SiAlONa (the dynamic sample and the stress test fixture) now declare their
+existing site occupancies explicitly.
+
+Thermal displacement parameters
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Diffraction and probe simulations now use the same
+`CIF displacement conventions <https://it.iucr.org/Gb/ch4o2v0001/Iatom_site_aniso.u_11.html>`_.
+In Python, ``DW.bij`` and ``DW.uij`` store B and U in Å², with Bᵢⱼ = 8π² Uᵢⱼ.
+Earlier diffraction calculations treated both tensors as U, while the probe
+calculation interpreted ``DW.bij`` as dimensionless β. Recheck results obtained
+with ``bij``, particularly high-angle reflections.
+
+When reading CIFs, sites without a tensor retain their isotropic displacement
+even if the two tables use different units. In an oblique cell, the
+`reciprocal angles <https://it.iucr.org/Gb/ch4o2v0001/Icell.convert_uiso_to_uij.html>`_
+determine the cross terms of an isotropic displacement in the CIF basis.
+The reader matches tensors by unique site label. If a site has both a
+tensor and an equivalent isotropic value, the tensor takes precedence.
+If the entire file omits displacement data, the default remains
+B = 0.05 Å². Otherwise every site needs a displacement value. A file that
+gives a site's displacement as unknown (``?``) or inapplicable (``.``), for
+example on a dummy site, now raises an import error. Earlier versions loaded
+it with 0 or 0.05 for that site.
+
+Supply all six tensor components in a CIF. The reader still accepts three
+diagonal columns alone and warns that it assumes zero cross terms. Missing
+components in a partially filled tensor, non-finite values, duplicate labels
+and inconsistent B and U representations now raise an import error. When
+multiple units are present in a loop, leave the entire unused set of columns
+empty for that site using CIF ``.`` markers.
+
+Check the source units before using an older XTL file.
+
+- In the original XTL format, ``dw = bij`` means dimensionless β. The reader
+  accepts ``dw = beta`` as a synonym. On import it stores the corresponding
+  CIF Bᵢⱼ = 4βᵢⱼ / (aᵢ* aⱼ*) in Python, with reciprocal lengths in Å⁻¹.
+- Use ``dw = uij`` for U in Å². If an XTL file contains CIF B in Å²,
+  divide the six components by 8π² and use ``dw = uij``. Keep the occupancy
+  column unchanged. XTL displacement values must be finite.
+- For direct calls to ``emaps.dif.loadcrystal`` in emaps 2.13.0, ``ndw=2``
+  copies dimensionless β unchanged. Use ``ndw=3`` for U in Å², which is what
+  pyEMAPS sends. Site occupancies are now used by default; ``nocc=1`` still
+  forces full occupancy.
+
+Two built-in structures used mixed displacement conventions. Reload these
+crystals from the updated library and recalculate any saved simulations.
+Changing the header alone cannot repair older copies.
+
+- **Pentacene** now uses the 293 K structure of
+  `Mattheus et al. (2001) <https://doi.org/10.1107/S010827010100703X>`_
+  (`COD 2012157 <https://www.crystallography.net/cod/2012157.html>`_).
+  Inversion symmetry (``spg 2 1``) generates 44 carbon and 28 hydrogen atoms
+  per cell from 36 independent sites. Carbon uses the reported U tensors.
+  Hydrogen retains the reported isotropic U in the triclinic basis.
+- **LeadZirconateTitanate** uses the room-temperature monoclinic displacement
+  parameters from the Frantti *Cm* column and footnote d of
+  `Cox et al. (2005), Table V <https://doi.org/10.1103/PhysRevB.71.134110>`_.
+  These values use the precision published in that table. The original
+  cell, coordinates and site occupancies are unchanged.
+
+Structure factors of hexagonal and trigonal crystals
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:py:meth:`~pyemaps.crystals.Crystal.generateCSF` lists one reflection from each
+family of symmetry-equivalent reflections. For hexagonal and trigonal crystals on
+hexagonal axes, earlier versions built some families wrongly: they listed some
+families twice and, as ``smax`` grew, left out others entirely. For zinc, the
+{1 0 0} and {1 0 1} families disappeared at ``smax = 0.6``. Each family now
+appears exactly once. The structure factor of each listed reflection is
+unchanged. Other crystal systems, and rhombohedral crystals on rhombohedral
+axes, were not affected.
+
+Angles between vectors
+~~~~~~~~~~~~~~~~~~~~~~
+
+:py:meth:`~pyemaps.crystals.Crystal.angle` returned wrong angles or NaN, for
+example 90° for two parallel vectors and NaN for [100] and [110] in silicon.
+It now returns the correct angle in real and reciprocal space for any cell.
+
+Editing a crystal after a calculation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Editing a crystal after using it, such as ``si.cell.a = 6.0`` or
+``si.atoms[0].loc[-1] = 0.5``, had no effect on later calculations until
+:py:meth:`~pyemaps.crystals.Crystal.unload` was called. A crystal now loads
+again whenever its cell, atoms, thermal factor type or space group has changed,
+whether it was replaced or changed in place. An unchanged crystal still isn't
+reloaded. A Bloch session uses the crystal as it was at
+:py:meth:`~pyemaps.crystals.Crystal.beginBloch`.
+
+Powder diffraction
+~~~~~~~~~~~~~~~~~~
+
+- Invalid inputs to :py:meth:`~pyemaps.crystals.Crystal.generatePowder` now
+  raise ``ValueError``. A zero peak width (``gamma``) used to end the Python
+  process with exit status 0. ``kv``, ``t2max``, ``smax`` and ``gamma`` must be
+  positive, ``eta`` between 0 and 1, and with ``bg``, ``bgamma`` and
+  ``bmfact`` positive.
+- The profile's 1,000 scattering angles now run from 0 to ``t2max`` inclusive.
+  They used to start one step above 0 and end one step past ``t2max``. The
+  profile is the same curve, sampled one step lower.
+
+Saved LACBED images
+~~~~~~~~~~~~~~~~~~~
+
+A LACBED image stack saved with ``bSave=True`` gave the number of thicknesses
+as its image count, although it holds one image per beam and thickness, so a
+program that trusted the header read only the first images. The header now
+gives the number of images saved. A stack with more than 65,535 images raises
+``BlochError`` instead of being saved.
+
 Version 2.15.0 Stable
 ---------------------
 
