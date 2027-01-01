@@ -303,7 +303,7 @@ def run(model=DEFAULT_MODEL, plain=False, stem4d=None):
     except AttributeError:
         pass
     hw = hardware()
-    for w in warnings(hw):          # below the minimum: warn, then go on
+    for w in warnings(hw):          # setup refuses; a model installed by hand may still run
         print(f'Warning: {w}.')
     try:
         check_ready(model)

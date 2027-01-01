@@ -429,12 +429,51 @@ def c_computer():
     hw = {'cpu': 'CPU', 'ram': 64 * ollama.GB, 'gpu': 'GPU', 'gpu_memory': 16 * ollama.GB}
     assert ollama.warnings(hw) == []
     assert ollama.warnings(dict(hw, ram=15.7 * ollama.GB, gpu_memory=7.96 * ollama.GB)) == []
+    assert ollama.warnings(dict(hw, ram=14.1 * ollama.GB)) == []    # 16 GB, some for graphics
+    assert ollama.warnings(dict(hw, ram=0, gpu_memory=0)) == []     # unknown
     assert len(ollama.warnings(dict(hw, ram=8 * ollama.GB, gpu_memory=4 * ollama.GB))) == 2
     w = ollama.warnings(dict(hw, gpu='', gpu_memory=0))
     assert len(w) == 1 and 'no NVIDIA GPU' in w[0], w
     real = ollama.hardware()
     assert real['ram'] > 0, real
     return ollama.describe(real)
+
+
+def c_refuse():
+    '''Setup on a computer below the minimum stops before it looks for Ollama or downloads
+    anything, and says what is missing; the minimum goes on.'''
+    asked = []
+    patched = {n: getattr(ollama, n) for n in ('hardware', 'models', 'ollama_version', 'pull')}
+    good = {'cpu': 'CPU', 'ram': 16 * ollama.GB, 'gpu': 'GPU', 'gpu_memory': 8 * ollama.GB}
+    cases = (({'gpu': '', 'gpu_memory': 0}, ['no NVIDIA GPU was found', 'current driver']),
+             ({'gpu_memory': 6 * ollama.GB}, ['the GPU has 6.0 GB']),
+             ({'ram': 8 * ollama.GB}, ['the computer has 8.0 GB']),
+             ({'ram': 8 * ollama.GB, 'gpu_memory': 4 * ollama.GB},
+              ['the GPU has 4.0 GB', 'the computer has 8.0 GB']))
+
+    def setup(**changes):
+        ollama.hardware = lambda: dict(good, **changes)
+        asked.clear()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert ollama.setup() == 1
+        return out.getvalue()
+
+    try:
+        ollama.ollama_version = lambda: asked.append('version')
+        ollama.models = lambda: asked.append('models')
+        ollama.pull = lambda name: asked.append('pull')
+        for changes, says in cases:
+            out = setup(**changes)
+            assert not asked, (changes, asked)
+            for s in says + ["can't be set up on this computer", 'Nothing was downloaded']:
+                assert s in out, (changes, s, out)
+        out = setup()
+        assert "can't be set up" not in out and 'Ollama is not running' in out, out
+    finally:
+        for n, f in patched.items():
+            setattr(ollama, n, f)
+    return f'{len(cases)} computers refused before any download; the minimum goes on'
 
 
 def c_disk():
@@ -554,7 +593,8 @@ def c_command_line():
     code, out = run(['-a', '--plain'], **{agent.URL_VARIABLE: 'http://127.0.0.1:9/v1'})
     assert code == 1 and 'No model server answers' in out, out
     code, out = run(['-a', 'setup'], **{agent.URL_VARIABLE: 'http://127.0.0.1:9/v1'})
-    assert code == 1 and 'Ollama is not running' in out, out
+    assert code == 1 and ("can't be set up on this computer" if ollama.warnings(
+        ollama.hardware()) else 'Ollama is not running') in out, out
     # Ollama's cloud models run on Ollama's servers
     code, out = run(['-a', '--model', 'gpt-oss:120b-cloud'],
                     **{agent.URL_VARIABLE: 'http://127.0.0.1:9/v1'})
@@ -886,6 +926,7 @@ def main():
                      ('no proxy between pyEMAPS and the model', c_no_proxy),
                      ('saved notebook', c_notebook),
                      ('computer check', c_computer),
+                     ('setup refuses a computer below the minimum', c_refuse),
                      ('free disk space', c_disk),
                      ('prompt and answers', c_ui),
                      ('command line', c_command_line),

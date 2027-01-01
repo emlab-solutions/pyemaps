@@ -247,9 +247,10 @@ The token is obtained from EMLab Solutions, Inc. by writing to support@emlabsoft
                         metavar='setup',
                         help="chat with the pyEMAPS assistant (experimental): a language model\n"
                              "on this computer that answers by running pyEMAPS. It needs\n"
-                             "Ollama, an NVIDIA GPU with 8 GB and 16 GB of memory. 'setup'\n"
-                             "checks them and downloads the model (about 6.6 GB). For the\n"
-                             "formatted chat: pip install \"pyemaps[assistant]\".",
+                             "an NVIDIA GPU with 8 GB, 16 GB of memory and Ollama. 'setup'\n"
+                             "checks them, stops if the computer has less, and downloads the\n"
+                             "model (about 6.6 GB). For the formatted chat:\n"
+                             "pip install \"pyemaps[assistant]\".",
                         required=False)
     parser.add_argument("--model",
                         default=None,

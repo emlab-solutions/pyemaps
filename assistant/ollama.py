@@ -13,8 +13,9 @@ free disk space, whether the model server runs and has the model, and ``pyemaps 
 which downloads the model and makes the assistant's copy of it.
 
 Below the minimum (:py:data:`~pyemaps.assistant.MIN_GPU_GB`,
-:py:data:`~pyemaps.assistant.MIN_RAM_GB`) the assistant still runs, after a warning: answers
-then take minutes rather than seconds.
+:py:data:`~pyemaps.assistant.MIN_RAM_GB`), setup stops before anything is downloaded: answers
+would take minutes. The chat itself only warns, for a model someone installed in Ollama on
+their own.
 '''
 import json
 import os
@@ -44,7 +45,7 @@ CONTEXT = 16384
 SPARE_GB = 1
 
 INSTALL_OLLAMA = ('Install Ollama from https://ollama.com/download (free, MIT license), start '
-                  'it, then run pyemaps -a setup.')
+                  'it, then run pyemaps -a setup again.')
 
 
 # ---------------------------------------------------------------- this computer
@@ -74,12 +75,14 @@ def ram_bytes():
 
 
 def _nvidia_smi():
-    '''(name, memory in bytes) of the first NVIDIA GPU, from nvidia-smi; ('', 0) if none.'''
+    '''(name, memory in bytes) of the NVIDIA GPU with the most memory, from nvidia-smi;
+    ('', 0) if there is none.'''
     try:
         out = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total',
                               '--format=csv,noheader,nounits'],
                              capture_output=True, text=True, timeout=15)
-        name, mib = out.stdout.strip().splitlines()[0].rsplit(',', 1)
+        gpus = [line.rsplit(',', 1) for line in out.stdout.strip().splitlines()]
+        name, mib = max(gpus, key=lambda g: float(g[1]))
         return name.strip(), int(float(mib)) * 1024 ** 2
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return '', 0
@@ -92,7 +95,7 @@ def gpu():
         info = gpu_info()
         if info.name:
             return info.name, int(info.memory)
-    except Exception:           # the check never stops the assistant
+    except Exception:           # nvidia-smi may still know it
         pass
     return _nvidia_smi()
 
@@ -120,20 +123,20 @@ def describe(hw):
 
 
 def warnings(hw):
-    '''What the computer lacks for answers in seconds: an empty list if it has the minimum.'''
+    '''What the computer lacks to run the assistant: an empty list if it has the minimum. An
+    amount that couldn't be read counts as enough.'''
     out = []
-    # a card sold as 8 GB reports a little less, and so does a computer's memory
+    # a card sold as 8 GB reports a little less; a computer's graphics can take up to 2 of 16 GB
     if not hw['gpu']:
-        out.append(f'no NVIDIA GPU was found: the model runs on the CPU, and an answer takes '
-                   f'a minute or more (the assistant needs an NVIDIA GPU with {MIN_GPU_GB} GB '
-                   'of memory to answer in seconds)')
+        out.append(f'no NVIDIA GPU was found, and the model needs one with {MIN_GPU_GB} GB of '
+                   'memory: on the CPU, an answer takes a minute or more')
     elif hw['gpu_memory'] and hw['gpu_memory'] < (MIN_GPU_GB - 0.5) * GB:
-        out.append(f"the GPU has {_gb(hw['gpu_memory'])} of memory, less than the "
-                   f'{MIN_GPU_GB} GB the model needs: part of it runs on the CPU, and answers '
-                   'are slow')
-    if hw['ram'] and hw['ram'] < (MIN_RAM_GB - 1) * GB:
-        out.append(f"the computer has {_gb(hw['ram'])} of memory, less than the {MIN_RAM_GB} GB "
-                   'the assistant needs: pyEMAPS and the model may run out of memory')
+        out.append(f"the GPU has {_gb(hw['gpu_memory'])} of memory, and the model needs "
+                   f'{MIN_GPU_GB} GB: with less, part of it runs on the CPU, and an answer takes '
+                   'a minute or more')
+    if hw['ram'] and hw['ram'] < (MIN_RAM_GB - 2) * GB:
+        out.append(f"the computer has {_gb(hw['ram'])} of memory, and the assistant needs "
+                   f'{MIN_RAM_GB} GB: with less, pyEMAPS and the model can run out of memory')
     return out
 
 
@@ -236,7 +239,8 @@ def check_ready(model):
     have = models()
     if have is None:
         raise AssistantError(f'No model server answers at {base_url()}. Start Ollama (from the '
-                             'Start menu), or, the first time, ' + INSTALL_OLLAMA)
+                             'Start menu), or, the first time, run pyemaps -a setup: it checks '
+                             'this computer and says what to install.')
     if _name(model) not in have:
         hint = ('Run pyemaps -a setup to download it.' if _name(model) in MODELS else
                 f"It has: {', '.join(sorted(have)) or 'no models'}.")
@@ -326,16 +330,24 @@ def create(name, base):
 
 def setup(model=DEFAULT_MODEL):
     '''
-    ``pyemaps -a setup``: check this computer and Ollama, download the model and make the
-    assistant's copy of it if they're missing (after asking), and ask a first question.
+    ``pyemaps -a setup``: check this computer, and stop if it's below the minimum; check
+    Ollama, download the model and make the assistant's copy of it if they're missing (after
+    asking), and ask a first question.
 
     :return: 0 if the assistant is ready, 1 if not.
     '''
     print('pyEMAPS assistant setup')
     hw = hardware()
     print(f'Computer: {describe(hw)}')
-    for w in warnings(hw):
-        print(f'  Warning: {w}.')
+    lacks = warnings(hw)
+    if lacks:
+        print("The assistant can't be set up on this computer:")
+        for w in lacks:
+            print(f'  - {w}.')
+        if not hw['gpu']:
+            print('If the computer has an NVIDIA GPU, install its current driver, then try again.')
+        print('Nothing was downloaded. Everything else in pyEMAPS works as usual.')
+        return 1
 
     try:
         base_url()

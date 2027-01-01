@@ -56,9 +56,10 @@ See :doc:`user_guide/stem4d/data`.
 
 To chat with the pyEMAPS assistant (experimental), a language model on your computer that
 answers by running pyEMAPS (pyEMAPS does the calculations; the model chooses and explains
-them), install the ``assistant`` extra and Ollama, then run
-``pyemaps -a setup``. It needs about 11 GB of free disk space for Ollama and the model, and an
-NVIDIA GPU with 8 GB of memory and 16 GB of RAM to answer in seconds; see
+them), install the ``assistant`` extra, then run ``pyemaps -a setup``. The assistant needs an
+NVIDIA GPU with 8 GB of memory, 16 GB of RAM, and about 11 GB of free disk space for Ollama and
+the model. Setup checks the GPU and the memory first and stops if the computer has less, before
+anything large is downloaded; the rest of pyEMAPS works without them. See
 :doc:`user_guide/assistant`.
 
 .. code-block:: console

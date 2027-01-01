@@ -26,7 +26,7 @@ computer: the model server must be on this one.
 import os
 
 #: The least that answers in seconds rather than minutes: an NVIDIA GPU with 8 GB of memory,
-#: and 16 GB of memory in the computer (pyEMAPS' trial, 2026-12-13).
+#: and 16 GB of memory in the computer (pyEMAPS' trial, 2026-12-13). Setup stops below it.
 MIN_GPU_GB = 8
 MIN_RAM_GB = 16
 

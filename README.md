@@ -118,7 +118,8 @@ runs on your computer and answers by running pyEMAPS: pyEMAPS does the calculati
 model chooses them and explains their results. Every calculation is listed as it runs and saved
 as code in a notebook, so you can check any number. It needs [Ollama](https://ollama.com), an
 NVIDIA GPU with 8 GB of memory, 16 GB of RAM and about 11 GB of free disk space for Ollama and
-the model:
+the model. `pyemaps -a setup` checks the GPU and the memory first, and stops if the computer has
+less; the rest of pyEMAPS works without them:
 
 ```
 pip install "pyemaps[assistant]"

@@ -48,9 +48,10 @@ What you need
 -------------
 
 The model is Qwen3.5 9B, a 6.6 GB download, run by `Ollama <https://ollama.com>`_, a free
-program (MIT license) that serves language models on your own computer. For answers in seconds:
+program (MIT license) that serves language models on your own computer. The assistant needs:
 
-* an **NVIDIA GPU with 8 GB of memory** or more, with a current NVIDIA driver;
+* an **NVIDIA GPU with 8 GB of memory** or more, with a current NVIDIA driver (GPUs from other
+  makers aren't recognized);
 * **16 GB of memory** in the computer;
 * about **11 GB of free disk space**: 6.6 GB for the model, and about 4 GB for Ollama, most of
   it GPU libraries. Both go on the drive with your user folder, usually C:, unless you
@@ -58,16 +59,28 @@ program (MIT license) that serves language models on your own computer. For answ
 * 64-bit Windows, as for pyEMAPS, and an internet connection once, to download Ollama and the
   model. After that, the assistant works offline.
 
-Below that, the assistant still runs, after a warning, but each answer takes minutes: the model
-then runs partly or wholly on the CPU. On a 2019 laptop with a 4 GB GPU, answers took about
-100 seconds. On a desktop with an NVIDIA GeForce RTX 5070 Ti (16 GB), most took 2 to 4 seconds,
-and the slowest under 20.
+``pyemaps -a setup`` checks the GPU and the memory first. **If the computer has less, setup
+stops**, before anything large is downloaded, and says what is missing. Only the assistant needs
+them: everything else in pyEMAPS installs and works as usual.
+
+On a desktop with an NVIDIA GeForce RTX 5070 Ti (16 GB), most answers took 2 to 4 seconds, and
+the slowest under 20. With too little GPU memory, the model runs partly or wholly on the CPU: on
+a 2019 laptop with a 4 GB GPU, answers took about 100 seconds.
 
 The 4D-STEM tools need an activated pyEMAPS license, like the 4D-STEM features themselves (see
 :doc:`../free_and_licensed`). The crystal tools are free.
 
 Install
 -------
+
+#. Check your computer, before you install anything else:
+
+   .. code-block:: console
+
+      pyemaps -a setup
+
+   If it has the GPU and the memory, setup asks you to install Ollama (step 3). If not, it says
+   what is missing and stops.
 
 #. Install the ``assistant`` extra, which formats the chat: a command-line prompt with
    examples and history, and answers with headings, lists and coloured code. It adds the
@@ -83,13 +96,13 @@ Install
 #. Install Ollama from https://ollama.com/download and start it. It runs in the background,
    with an icon in the notification area, and starts with Windows.
 
-#. Set up the model:
+#. Run setup again, to set up the model:
 
    .. code-block:: console
 
       pyemaps -a setup
 
-   It checks your computer and Ollama, asks before downloading the model (qwen3.5:9b, about
+   It finds Ollama, asks before downloading the model (qwen3.5:9b, about
    6.6 GB), makes the assistant's copy of it, *qwen3-5-9b-16k*, which reads up to 16,384 tokens
    of conversation at a time, and asks a first question to show that everything works. The copy
    shares the model's file, so it takes no more disk space. Setup warns if the model doesn't fit
@@ -275,8 +288,14 @@ Troubleshooting
 ---------------
 
 ``No model server answers at http://127.0.0.1:11434/v1``
-   Ollama isn't running. Start it from the Start menu; the first time, install it and run
-   ``pyemaps -a setup``.
+   Ollama isn't running. Start it from the Start menu; the first time, run
+   ``pyemaps -a setup``, which says what to install.
+
+``The assistant can't be set up on this computer``
+   The lines below it say what is missing. If it's the GPU and the computer has an NVIDIA one,
+   install its current driver; ``pyemaps --device`` shows the GPU pyEMAPS finds. If you install a
+   model in Ollama yourself, ``pyemaps -a --model <name>`` runs it on any computer, after a
+   warning, but answers can take minutes.
 
 ``The model server has no model named 'qwen3-5-9b-16k'``
    Run ``pyemaps -a setup``.
