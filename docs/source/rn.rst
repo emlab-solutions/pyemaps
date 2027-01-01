@@ -89,9 +89,15 @@ Databases of cubic crystals don't change.
 Camera constant, pattern center and peak width
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The 4D-STEM functions used fixed values when these weren't given, and the values
-fit almost no scan. Now they find them and print what they use, or stop and say
-what to give. Values you give are used as before. See :ref:`scan-calibration`.
+These three differ from scan to scan: they depend on the microscope, the camera and
+the size of the patterns. If you left them out, pyEMAPS used the same values for
+every scan: a camera constant of 23.75 pixels per 1/Å, a center at pixel (256, 256)
+and a peak width of 2 pixels. Few scans have those values, so the results could be
+wrong, and nothing warned you.
+
+Now pyEMAPS takes the values from the file or measures them on the patterns, and
+prints the ones it uses. If it can't find one, it stops and tells you which to give.
+Values you give are used as before. See :ref:`scan-calibration`.
 
 - **Camera constant:** without *cc*,
   :py:meth:`~pyemaps.stackimg.StackImage.indexImage`,
