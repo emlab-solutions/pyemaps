@@ -1,6 +1,146 @@
 Release Notes
 =============
 
+Version 2.20.0 Stable
+---------------------
+
+01-01-2027
+~~~~~~~~~~
+
+This release corrects the orientations in orientation and phase maps, stops
+assuming a camera constant, pattern center and peak width for 4D-STEM data, gives
+phase maps new ways to tell phases apart, and adds an experimental assistant that
+answers questions by running pyEMAPS. It requires emaps 2.17.0.
+
+**Results change for 4D-STEM indexing, orientation maps and phase maps. Before
+you compare with earlier results:**
+
+- Map scans again to get the corrected orientations and the mirror-image matches.
+- Generate the pattern databases of crystals that aren't cubic again.
+- Check scripts that leave out *cc*, *img_center*, *center* or *sigma*: they now
+  use values from the file or measured on the patterns, or stop with an error.
+
+Assistant (experimental)
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+- New: ``pyemaps -a`` starts a chat in the terminal with a local language model, one
+  that runs on your own computer: your questions, files and results stay there.
+  pyEMAPS does the calculations; the model chooses them and explains their results.
+  Each calculation is listed as it runs, and the chat is saved as a notebook with the
+  code.
+- It gives the d-spacings, diffraction patterns, structure factors and Bloch beams
+  of the built-in crystals. With a license, it also analyzes 4D-STEM scans, and it
+  shows the steps and code for pyEMAPS' 4D-STEM features.
+- A language model can make mistakes, so check its answers, for example by running
+  the notebook.
+- It needs an NVIDIA GPU with 8 GB of memory, 16 GB of RAM, and about 11 GB of free
+  disk space for Ollama and the model. Run ``pyemaps -a setup`` first: it checks the
+  computer, stops if it has less, and downloads the model. The rest of pyEMAPS works
+  without any of this. ``pip install --upgrade "pyemaps[assistant]"`` formats the
+  chat; without ``--upgrade``, pip installs nothing if you have an earlier pyEMAPS.
+  See :doc:`user_guide/assistant`.
+
+Orientations
+~~~~~~~~~~~~
+
+- Orientations were turned 180 degrees about the beam, which is wrong for every
+  tilted grain. They're now right. The fit of each pattern to the database is also
+  up to a degree more accurate.
+  :py:meth:`OrientationMap.load <pyemaps.orientmap.OrientationMap.load>` turns the
+  orientations of a map saved by an earlier version.
+- Patterns are also matched with the mirror images of the database's patterns.
+  Half of a crystal's orientations need this: their patterns got a wrong
+  orientation before, or none. The new
+  :py:class:`~pyemaps.orientmap.OrientationMap` field *mirror* tells which patterns
+  matched a mirror image. Indexing takes about 1.6 times as long.
+  :doc:`user_guide/stem4d/orientation` explains why two orientations often fit a
+  pattern equally well.
+- The Miller indices that
+  :py:meth:`~pyemaps.stackimg.StackImage.indexImage` prints have the opposite
+  signs, to agree with electrons traveling into the image as displayed.
+- Where several orientations score almost alike, the map takes the one that
+  explains the most peaks. If another one scored slightly higher, the pattern was
+  black in the map before, however clear its peaks were. The new field *lead* tells
+  how many more peaks the orientation explains than any rival, and
+  :py:meth:`OrientationMap.reliable <pyemaps.orientmap.OrientationMap.reliable>`
+  accepts a lead of 2 or more. ``reliable(min_lead=None)`` leaves such matches out,
+  as before.
+- New: :py:meth:`~pyemaps.stackimg.StackImage.mapOrientation` can group similar
+  patterns first and index only the average of each group, with ``group=0.5``. One
+  scan of large grains took about a fifteenth of the time. Every pattern of a group
+  gets the same orientation, and too low a value joins grains, so check the groups
+  with ``show('group')``.
+- Orientation maps are no longer marked experimental. Their accuracy has been
+  measured on simulated scans of cubic crystals, so check a map against patterns you
+  can index by hand. Phase maps are still experimental.
+
+Pattern databases of crystals that aren't cubic
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Databases of cubic crystals don't change.
+
+- The patterns that :py:meth:`~pyemaps.crystals.Crystal.generateDPDB` makes now
+  cover the region between the *vertices* evenly. Before, each pattern was for
+  another beam direction than intended, so part of the region was missing and the
+  rest was covered unevenly.
+- The colors and color key of orientation maps take the *vertices* as zone axes.
+  Earlier databases and saved maps keep the right colors.
+
+Camera constant, pattern center and peak width
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The 4D-STEM functions used fixed values when these weren't given, and the values
+fit almost no scan. Now they find them and print what they use, or stop and say
+what to give. Values you give are used as before. See :ref:`scan-calibration`.
+
+- **Camera constant:** without *cc*,
+  :py:meth:`~pyemaps.stackimg.StackImage.indexImage`,
+  :py:meth:`~pyemaps.stackimg.StackImage.mapOrientation` and
+  :py:meth:`~pyemaps.stackimg.StackImage.mapPhases` take it from the file's
+  calibration. The new
+  :py:attr:`StackImage.camera_constant <pyemaps.stackimg.StackImage.camera_constant>`
+  gives that value.
+- **Pattern center:** without one, these three and the other 4D-STEM functions that
+  take a center measure it on the direct beam.
+- **Peak width:** without *sigma*, the same three measure the width of the
+  diffraction spots.
+- To repeat an old index or map, pass
+  ``cc=23.75, img_center=(256, 256), sigma=2.0``. To repeat an old
+  :py:meth:`~pyemaps.stackimg.StackImage.generateBDF` image, pass
+  ``center=(0.0, 0.0)``.
+
+Phase maps (experimental)
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- New: ``mapPhases(..., orientations=False)`` maps only the phases, without indexing
+  the patterns. By default the orientations don't affect the phases, so the phases
+  are the same. It took 1.4 s instead of 18 s on the sample notebook's scan. See
+  :ref:`phase-only`.
+- New: ``mapPhases(..., spacing_score='corrected')`` takes out of each phase's
+  spacing score what it would get by chance. This helps where one phase has so many
+  reflection spacings that it scores high on every pattern. Maps now show each
+  phase's score by chance, and a warning says when the default score can't tell the
+  other phases from it. The default score is unchanged.
+- New: :py:meth:`PhaseMap.decide <pyemaps.phasemap.PhaseMap.decide>` tries other
+  settings on a finished phase map in seconds, without mapping the scan again.
+
+Saved maps
+~~~~~~~~~~
+
+- Fixed: orientation and phase maps saved with NumPy numbers among their settings,
+  such as a center computed with NumPy, couldn't be loaded. Files already saved this
+  way now load too.
+
+Several scans in one session
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- Fixed: when Python deleted a :py:class:`~pyemaps.stackimg.StackImage` that was no
+  longer used while another one was being analyzed, the analysis lost its data. This
+  happened rarely, mostly in notebooks and long scripts. An orientation or phase map
+  could then be missing patterns without an error, and other methods stopped with
+  one. If a map has an unexpected block of patterns that failed to index, map the
+  scan again.
+
 Version 2.19.0 Stable
 ---------------------
 
