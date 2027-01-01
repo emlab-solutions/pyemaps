@@ -64,7 +64,10 @@ anything large is downloaded; the rest of pyEMAPS works without them. See
 
 .. code-block:: console
 
-   pip install "pyemaps[assistant]"
+   pip install --upgrade "pyemaps[assistant]"
+
+You can add the assistant to a pyEMAPS you already have, at any time. ``--upgrade`` matters if
+that is version 2.19.0 or earlier, which has no assistant: without it, pip installs nothing.
 
 .. _install_gpu:
 

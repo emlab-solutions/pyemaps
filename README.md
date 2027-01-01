@@ -122,10 +122,13 @@ the model. `pyemaps -a setup` checks the GPU and the memory first, and stops if 
 less; the rest of pyEMAPS works without them:
 
 ```
-pip install "pyemaps[assistant]"
+pip install --upgrade "pyemaps[assistant]"
 pyemaps -a setup
 pyemaps -a
 ```
+
+You can add it to a pyEMAPS you already have; `--upgrade` gets version 2.20.0 or later, which has
+the assistant.
 
 See [Assistant](https://emlab-solutions.github.io/pyemaps/user_guide/assistant.html) for what it
 can and can't do.

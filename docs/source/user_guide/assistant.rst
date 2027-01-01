@@ -73,10 +73,12 @@ The 4D-STEM tools need an activated pyEMAPS license, like the 4D-STEM features t
 Install
 -------
 
-#. Check your computer, before you install anything else:
+#. Check your computer, before you install anything else. The assistant is part of pyEMAPS
+   2.20.0 and later, so upgrade first if you have an earlier version:
 
    .. code-block:: console
 
+      pip install --upgrade pyemaps
       pyemaps -a setup
 
    If it has the GPU and the memory, setup asks you to install Ollama (step 3). If not, it says
@@ -91,7 +93,10 @@ Install
 
    .. code-block:: console
 
-      pip install "pyemaps[assistant]"
+      pip install --upgrade "pyemaps[assistant]"
+
+   You can add it at any time after installing pyEMAPS. Keep ``--upgrade``: with pyEMAPS 2.19.0
+   or earlier and without it, pip says "Requirement already satisfied" and installs nothing.
 
 #. Install Ollama from https://ollama.com/download and start it. It runs in the background,
    with an icon in the notification area, and starts with Windows.
