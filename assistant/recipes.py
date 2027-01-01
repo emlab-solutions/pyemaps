@@ -63,8 +63,12 @@ FEATURES = {
         runs='pca (the shares)', sample='pca_map.py'),
     'cepstral_stem': dict(
         title='Cepstral STEM',
-        what='cepstra of the patterns and virtual images of them, which show lattice distortions',
-        runs=None, sample='cepstral_stem.py'),
+        what="images made from the patterns' cepstra, straight from the scan, which show lattice "
+             'distortions', runs=None, sample='cepstral_stem.py'),
+    'similar_patterns': dict(
+        title='Grain maps: groups of similar patterns',
+        what='groups the patterns that look alike, such as those of one grain, without a database, '
+             'then averages and labels them', runs=None, sample='adf.ipynb'),
     'strain_map': dict(
         title='Strain and rotation maps from diffracted disks',
         what="the g vector from the central beam to a disk in every pattern, and the lattice's "
@@ -101,7 +105,9 @@ GENERIC = {
     'shape': '(64, 64)                 # scan rows and columns, if the file doesn\'t record them',
     'beam': '(256.0, 256.0)           # roughly where the central beam is: (column, row), pixels',
     'search': '25', 'rmax': '10', 'radius': '8', 'adf_in': '50', 'adf_out': '200',
-    'past': '30', 'fem_rmax': '200', 'excl': '20',
+    'past': '30', 'fem_rmax': '200', 'excl': '20', 'mask_r': '12',
+    'cc': "None       # camera constant, pixels per 1/Å; None takes the file's calibration",
+    'center': 'None   # pattern center (column, row), pixels; None measures the direct beam',
     'rings': '[(64, 8), (113, 7)]   # each ring: its radius and a window either side, pixels',
 }
 
@@ -131,15 +137,22 @@ ONE_PATTERN = ('def one_pattern(scan, p):\n'
                '    labels[p] = 0\n'
                '    return scan.averageByLabel(labels)[0][0]')
 DATABASE = ("cr = Crystal.from_builtin('Aluminium')     # or Crystal.from_cif(r'C:\\data\\my_crystal.cif')\n"
+            '# for 200 kV; for another voltage, such as 300 kV, EMC(zone=(0, 0, 1), vt=300)\n'
             'ret, db = cr.generateDPDB(emc=EMC(zone=(0, 0, 1)), xa=(2, 0, 0), res=200)\n'
             'print(db)                                   # the database file')
-# indexing settings: the camera constant (pixels per 1/Å), spot width and pattern center are
-# the user's; these are the al_orientmap.py sample's
-INDEX = "cc=29.0, sigma=3.0, img_center=(99.5, 99.5), rmin=10, search_box=10.0"
+# what belongs to the user's microscope session: pyEMAPS takes the camera constant from the file's
+# calibration and measures the pattern center and the spots' width (sigma), and says so, or stops
+# and says which to give
+CALIBRATION = 'CC = $cc\nCENTER = $center'
+# the peak search settings are the al_orientmap.py sample's, for noisy scans
+SEARCH = 'cc=CC, img_center=CENTER, rmin=10, peak_threshold=0.6, min_snr=3.0'
 
 S_OPEN = 'Open the scan; give its shape if the file doesn\'t record it.'
 S_BEAM = ('Find the central beam in every pattern: a point near it, a search radius, and the '
           'radius to centroid within.')
+S_CALIBRATION = ("Give the camera constant (pixels per 1/Å) if the file's calibration doesn't, and the "
+                 "pattern center if the direct beam is blocked. pyEMAPS finds what is None, and the "
+                 "spots' width, and prints them: check the camera constant on a known crystal.")
 S_PLANE = ('Undo the descan: fit a plane to the beam positions across the scan and shift every '
            'pattern so the beam is in the same place.')
 
@@ -221,13 +234,28 @@ STEPS = {
          'rebuilt = result.reconstruct(8, patterns=0)     # pattern 0 from 8 components')],
     'cepstral_stem': [
         (S_OPEN, OPEN),
-        ("Take every pattern's differential cepstrum, against the scan's average pattern.",
-         "differential = scan.cepstrum('differential', size=256)   # (patterns, 256, 256), "
-         'origin at (128, 128)'),
-        ('Treat the cepstra as a scan and put a ring detector on them: a Cepstral ADF image.',
-         'cepstra = StackImage.from_array(differential, scan_shape=SCAN_SHAPE)\n'
-         'ret, adf = cepstra.generateBDF(center=(128, 128), rads=(10.0, 40.0))\n'
-         'adf = np.asarray(adf, float).reshape(SCAN_SHAPE)')],
+        ("Look at one pattern's cepstrum to choose a ring: its peaks sit at interatomic "
+         'distances.',
+         "power = scan.cepstrum('power', size=256, pattern=0)   # 256 x 256, origin at (128, 128)"),
+        ("Go straight from the scan to a Cepstral ADF image: every pattern's differential "
+         "cepstrum, against the scan's average pattern, summed over the ring. It runs on an "
+         'NVIDIA GPU where that is faster, with the gpu extra.',
+         "adf = scan.cepstralImage('differential', rads=(10, 40), size=256)   # rows x columns of "
+         'the scan')],
+    'similar_patterns': [
+        (S_OPEN, OPEN), (S_BEAM, FIND_BEAM),
+        ('Leave the central beam out with a mask, so that the patterns are compared by their '
+         'spots or rings.',
+         'c = np.nanmean(centers, axis=0)\nyy, xx = np.indices(scan.averagePattern().shape)\n'
+         'mask = np.hypot(xx - c[0], yy - c[1]) > $mask_r'),
+        ('Group the patterns that correlate with each other above a threshold; a lower one makes '
+         'fewer, larger groups.',
+         'labels, corr = scan.findSimilar(threshold=0.7, mask=mask)   '
+         "# each position's group, and how well it fits"),
+        ('Average each group, then label every pattern with the large group it matches best.',
+         'averages, groups, counts = scan.averageByLabel(labels)\n'
+         'big = averages[counts >= 0.5 * counts.max()]\n'
+         'classes, match = scan.classifyPatterns(big, mask=mask)')],
     'strain_map': [
         (S_OPEN, OPEN),
         ('Give two boxes, (column, row) and half side in pixels: one around the central beam, '
@@ -263,19 +291,26 @@ STEPS = {
     'index_pattern': [
         ('Generate a diffraction pattern database for the crystal.', DATABASE),
         ('Open the pattern.', OPEN_ONE),
-        ('Index it: give the camera constant (pixels per 1/Å), the spots\' width (sigma) and '
-         'the pattern center, in pixels.',
-         'scan.indexImage(db, cc=29.0, sigma=3.0, img_center=(99.923, 99.919), rmin=10, '
-         'search_box=10.0, scaling_option=(1, 2), filter_threshold=0.0, peak_threshold=0.8)\n'
+        (S_CALIBRATION, CALIBRATION),
+        ('Index it.',
+         'scan.indexImage(db, cc=CC, img_center=CENTER, rmin=10, peak_threshold=0.8)\n'
          'StackImage.showMatchedDBDP()                    # the best-matching database pattern')],
     'orientation_map': [
         ('Generate a diffraction pattern database for the crystal.', DATABASE),
         (S_OPEN, OPEN),
-        ('Index every pattern and map the orientation: give the camera constant (pixels per '
-         '1/Å), the spots\' width (sigma) and the pattern center.',
-         f'm = scan.mapOrientation(db, {INDEX}, peak_threshold=0.6, min_snr=3.0, '
-         'scan_shape=SCAN_SHAPE)\nprint(m)\n'
-         'print(m.beam_indices()[m.reliable()])          # zone axes of the reliable patterns')],
+        (S_CALIBRATION, CALIBRATION),
+        ('Index every pattern and map the orientation.',
+         f'm = scan.mapOrientation(\n    db, {SEARCH},\n    scan_shape=SCAN_SHAPE)\n'
+         'print(m)\n'
+         'print(m.beam_indices()[m.reliable()])          # zone axes of the reliable patterns\n'
+         "m.show()                                        # black where the orientation isn't "
+         'reliable'),
+        ('For a scan of large grains, index one average for each group of similar patterns '
+         'instead: seconds, not minutes, but changes inside a grain are lost. Check that no '
+         'group joins two grains.',
+         f'grouped = scan.mapOrientation(\n    db, {SEARCH},\n    group=0.5, '
+         'scan_shape=SCAN_SHAPE)\n'
+         "grouped.show('group')")],
     'phase_map': [
         ('Generate a database for each phase.',
          'databases = {}\n'
@@ -283,9 +318,17 @@ STEPS = {
          '    ret, databases[name] = Crystal.from_builtin(name).generateDPDB(\n'
          '        emc=EMC(zone=(0, 0, 1)), xa=(2, 0, 0), res=200)'),
         (S_OPEN, OPEN),
-        ('Map the phases: each pattern gets the phase whose database matches it best, with a '
-         'confidence.',
-         f'pm = scan.mapPhases(databases, {INDEX}, scan_shape=SCAN_SHAPE)\nprint(pm)')],
+        (S_CALIBRATION, CALIBRATION),
+        ('Map the phases: each pattern gets the phase whose reflection spacings match it best, '
+         "with a confidence. Without orientations=False it also maps each phase's orientations, "
+         'which takes much longer and gives the same phases.',
+         f'pm = scan.mapPhases(\n    databases, {SEARCH},\n    orientations=False, '
+         'scan_shape=SCAN_SHAPE)\nprint(pm)\n'
+         'pm.show()                                       # the phases; grey where undecided'),
+        ('Try other settings on the finished map, in seconds, such as the score corrected for '
+         'chance when one phase has many reflection spacings. Check the map where you know the '
+         'phase.',
+         "corrected = pm.decide(spacing_score='corrected')\nprint(corrected)")],
 }
 
 NAMES = ['EMC', 'Crystal', 'StackImage', 'radial_profile', 'symmetry_center', 'write_im3']

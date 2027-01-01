@@ -27,6 +27,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -73,7 +74,8 @@ def code_blocks(text):
 
 
 def run_code(code, name, imports):
-    '''Run a notebook cell, as the user would, in a temporary folder and without windows.'''
+    '''Run a notebook cell, as the user would, in a temporary folder and without windows; the
+    names it defined come back.'''
     code = code.replace('bShow=True', 'bShow=False').replace('StackImage.showMatchedDBDP()',
                                                              'pass')
     here = os.getcwd()
@@ -88,6 +90,7 @@ def run_code(code, name, imports):
             # the diffraction pattern databases the code made, in the pyEMAPS data folder
             dbs = list(ns['databases'].values()) if isinstance(ns.get('databases'), dict) else []
             remove_databases(dbs + [ns.get('db')])
+    return ns
 
 
 def remove_databases(paths):
@@ -586,6 +589,31 @@ def c_stem_user_scan():
             f'FEM peak {fem["strongest_variance_peaks"][0]["radius_px"]} px')
 
 
+def c_stem_calibration():
+    '''The steps for an orientation map of the user's own file: what they say about the camera
+    constant, with a calibration in the file and without one; and the tool itself declines.'''
+    st = stem()
+    st.forget_user_scans()
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, 'grains.im3')
+        shutil.copyfile(st._al_grains_path(), path)
+        try:
+            _, card = st.how_to('orientation_map', path, 12, 12)
+            assert 'CC = None       # CHANGE THIS' in card['markdown'], card['markdown']
+            st._scan('grains')._camera_constant = 29.0      # as from_file sets it from a file
+            res, card = st.how_to('orientation_map', 'grains')
+            assert '29.00 pixels per 1/' in res['values_in_the_code']['cc'], res
+            assert "CC = None       # camera constant; None takes the file's" in card['markdown']
+            try:
+                st.orientation_map('grains', 'Aluminium')
+                raise AssertionError("the tool mapped the user's own scan")
+            except ToolError as e:
+                assert "scan='grains'" in str(e), e
+        finally:
+            st.forget_user_scans()
+    return 'the camera constant of a file with and without a calibration'
+
+
 def c_stem_cells():
     st = stem()
     calls = [('list_scans', {}), ('scan_info', {'scan': 'al_pattern'}),
@@ -718,7 +746,7 @@ def c_recipes():
     except Skip:
         path = None
     on = {'database': None, 'index_pattern': 'al_pattern', 'orientation_map': 'al_grains',
-          'phase_map': 'al_grains'}
+          'phase_map': 'al_grains', 'cepstral_stem': 'al_grains', 'similar_patterns': 'al_grains'}
     ran, skipped = [], []
     try:
         if path:
@@ -729,8 +757,14 @@ def c_recipes():
                 skipped.append(topic)
                 continue
             _, card = st.how_to(topic, scan)
-            run_code(code_blocks(card['markdown']), f'how_to {topic}', '')
+            ns = run_code(code_blocks(card['markdown']), f'how_to {topic}', '')
             ran.append(topic)
+            if topic == 'orientation_map':      # with the center and the spots' width measured
+                assert ns['m'].reliable().sum() >= 100, ns['m']
+            elif topic == 'phase_map':          # the scan is all Aluminium
+                assert ns['pm'].fractions()['Aluminium'] > 0.95, ns['pm']
+            elif topic == 'similar_patterns':   # four grains
+                assert len(ns['big']) == 4, ns['counts']
     finally:
         st.forget_user_scans()
     note = f'; not run without adftest900: {", ".join(skipped)}' if skipped else ''
@@ -752,6 +786,7 @@ def main():
                      ('4D-STEM without a license', c_stem_no_license),
                      ('4D-STEM tools', c_stem_tools),
                      ("4D-STEM on a scan of the user's own", c_stem_user_scan),
+                     ("4D-STEM: the camera constant of the user's file", c_stem_calibration),
                      ('4D-STEM tools: the code runs', c_stem_cells),
                      ('4D-STEM pictures', c_stem_pictures),
                      ('4D-STEM steps and code (how_to)', c_recipes)):

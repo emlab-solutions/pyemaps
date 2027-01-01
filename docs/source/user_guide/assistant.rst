@@ -182,8 +182,10 @@ the answer is a short lead-in from the model, then the steps and the code from p
 the samples. Name your file, as in "My scan is C:\\data\\scan.mib, 64 x 64. How do I make an
 annular dark field image?", and the code opens that file, with the beam position and the
 detector radii found in it; otherwise the code has a placeholder file and numbers, marked with
-``#``, for you to change. Every 4D-STEM feature has its steps and code, including those the
-assistant can't run itself, such as strain, symmetry, phase maps and Cepstral STEM.
+``#``, for you to change. For indexing, orientation maps and phase maps, the code says whether
+your file's calibration gives the camera constant or you have to. The steps and code cover all of
+pyEMAPS' main 4D-STEM features, including those the assistant can't run itself, such as strain,
+symmetry, grain and phase maps and Cepstral STEM.
 
 Privacy
 -------
@@ -215,8 +217,10 @@ Limitations
 * **Only what its tools do.** Built-in crystals only, not CIF files; patterns and Bloch beams at
   a zone axis, not tilted; up to the 30 strongest Bloch beams, and up to ten named ones, for
   samples up to 1000 nm thick. Orientation maps run on the
-  sample scans only: your own need the camera constant, the spots' width and the pattern
-  centre, so ask how to make one instead. Anything else, ask for the steps and code.
+  sample scans only. For your own scan, ask how to make one, and check its settings: pyEMAPS
+  takes the camera constant from the file's calibration and measures the pattern centre and the
+  spots' width, or says which one to give (see :ref:`scan-calibration`). Anything else, ask for
+  the steps and code.
 * **A short memory.** The model reads up to 16,384 tokens, so in a long chat it loses the
   start; ``/new`` starts afresh.
 * **Speed depends on the GPU.** The model takes about 6 GB of GPU memory. Programs that use the

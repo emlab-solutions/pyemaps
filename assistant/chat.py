@@ -277,7 +277,7 @@ def _banner_lines(stem4d):
                   "rows and columns if the file doesn't record them). Beam centre, virtual",
                   'images, rings, FEM, PCA, orientation maps and indexing; virtual images,',
                   'maps and indexed patterns open in windows too. "how do I ..." gives the',
-                  'steps and the pyEMAPS code for every 4D-STEM feature.']
+                  "steps and the code for pyEMAPS' 4D-STEM features."]
     lines += ['',
               'pyEMAPS does every calculation, listed as it runs; the model chooses them and',
               'explains the results. The model has limitations and can make mistakes: always',

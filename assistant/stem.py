@@ -28,6 +28,7 @@ import numpy as np
 import pyemaps
 from pyemaps import EMC, StackImage, radial_profile, write_im3
 from pyemaps.fileutils import sample_data
+from pyemaps.orientmap import MIN_INDEXED, MIN_LEAD
 
 from . import recipes, state_folder
 from .tools import ToolError, _crystal, schema
@@ -577,9 +578,9 @@ def _nearest_zone(direction, basis, top=4):
 def orientation_map(scan, crystal):
     name = _scan_name(scan)
     if name in _user:
-        raise ToolError("orientation maps of the user's own scans need the camera constant, "
-                        "the spots' width and the pattern center, which this tool can't "
-                        "take yet; how_to('orientation_map') gives the steps and the code")
+        raise ToolError("this tool maps the sample scans only. For the user's own scan, how_to("
+                        f"'orientation_map', scan='{name}') gives the steps and the code; the "
+                        'user should check the settings, and a large scan takes minutes')
     if name not in _INDEX:
         raise ToolError(f'{name} has no spot patterns to index (orientation maps are for spot '
                         'patterns, such as al_grains and al_pattern). Tell the user so; do not '
@@ -609,8 +610,11 @@ def orientation_map(scan, crystal):
            'indexed': int(np.count_nonzero(m.status == pyemaps.OM_INDEXED)),
            'reliable': int(rel.sum()),
            'orientations_found': out,
-           'note': 'reliable = reliability index >= 5 and at least 3 peaks indexed; beam '
-                   'directions grouped by the nearest low-index zone axis (cubic families)'}
+           'note': f'reliable = at least {MIN_INDEXED} peaks indexed, and a reliability index of 5 '
+                   'or more or, where the orientation was chosen by the peaks it explains (its '
+                   f'index is then 0), at least {MIN_LEAD} more peaks explained than by any other '
+                   'orientation; beam directions grouped by the nearest low-index zone axis '
+                   '(cubic families)'}
     if SCANS[name]['scan_shape'] == (1, 1):     # one pattern: indexImage shows the indexing
         PICTURES['orientation_map'] = {'kind': 'indexing', 'image': _path(name),
                                        'database': db, 'params': dict(p)}
@@ -635,7 +639,9 @@ _ALIASES = {'bright_field': 'virtual_image', 'dark_field': 'virtual_image', 'bf'
             'centre_patterns': 'center_patterns', 'descan': 'center_patterns',
             'read_scan': 'open_scan', 'load_scan': 'open_scan', 'mask': 'masked_image',
             'radial_profile': 'ring_fit', 'rings': 'ring_fit', 'neighbors': 'average_neighbors',
-            'neighbours': 'average_neighbors', 'dpgen': 'database'}
+            'neighbours': 'average_neighbors', 'dpgen': 'database',
+            'similar': 'similar_patterns', 'grain': 'similar_patterns',
+            'group': 'similar_patterns', 'classif': 'similar_patterns'}
 
 
 def _topic(topic):
@@ -651,18 +657,37 @@ def _topic(topic):
                     + ', '.join(recipes.FEATURES))
 
 
+def _calibration(name):
+    """The camera constant and the pattern center for the code of a scan: a sample's are known;
+    for the user's file, what its calibration gives, with a comment saying so."""
+    if name in _INDEX:
+        v = {'cc': f"{_INDEX[name]['cc']}       # camera constant, pixels per 1/Å"}
+        if name == 'al_pattern':        # two of its spots are equally bright
+            v['center'] = f"{_INDEX[name]['img_center']}   # pattern center (column, row), pixels"
+        return v
+    cc = _scan(name).camera_constant
+    if cc:
+        return {'cc': "None       # camera constant; None takes the file's calibration, "
+                      f'{cc:.2f} pixels per 1/Å'}
+    return {'cc': 'None       # CHANGE THIS: the file has no calibration, so give the camera '
+                  'constant, pixels per 1/Å'}
+
+
 def _howto_values(name, raw):
     """A scan's values for the placeholders a recipe's code uses (raw: its unfilled code)."""
     sr, sc = SCANS[name]['scan_shape']
     v = {'path_code': _PATH_CODE[name], 'pattern_code': _PATH_CODE[name], 'shape': str((sr, sc))}
     if any(f'${k}' in raw for k in ('beam', 'search', 'rmax', 'radius', 'adf_in', 'adf_out',
-                                    'past', 'excl')):
+                                    'past', 'excl', 'mask_r')):
         _, radius, guess, search = _beam(name)
         rows, cols = np.asarray(_scan(name).averagePattern()).shape
         v.update(beam=str(tuple(round(x, 1) for x in guess)), search=f'{search:g}',
                  rmax=f'{_rmax(radius):g}', radius=f'{round(radius):g}',
                  adf_in=f'{round(3 * radius):g}', adf_out=f'{int(0.4 * min(rows, cols))}',
-                 past=f'{max(30.0, 1.2 * radius):g}', excl=f'{round(3 * radius):g}')
+                 past=f'{max(30.0, 1.2 * radius):g}', excl=f'{round(3 * radius):g}',
+                 mask_r=f'{round(1.5 * radius):g}')
+    if '$cc' in raw:
+        v.update(_calibration(name))
     if '$fem_rmax' in raw:
         v['fem_rmax'] = str(_fem_rmax(name))
     if '$rings' in raw and name not in _INDEX:
@@ -707,7 +732,9 @@ def how_to(topic, scan=None, scan_rows=None, scan_columns=None):
     raw = '\n'.join(c for _, c in recipes.STEPS[key])
     values = _howto_values(name, raw) if name else None
     steps, imports = recipes.render(key, values)
-    sample = f"pyEMAPS' sample {f['sample']} (the command pyemaps -cp samples copies the samples)"
+    kind = 'notebook' if f['sample'].endswith('.ipynb') else 'sample'
+    sample = (f"pyEMAPS' {kind} {f['sample']} (the command pyemaps -cp {kind}s copies the "
+              f'{kind}s)')
     res = {'topic': key, 'title': f['title'], 'what_it_does': f['what'],
            'steps': [{'step': i, 'do': text} for i, (text, _) in enumerate(steps, 1)],
            'full_example': sample,
