@@ -15,6 +15,11 @@ in *Advanced Transmission Electron Microscopy: Imaging and Diffraction in Nanosc
 
 [![DOI 10.5281/zenodo.25376879](https://zenodo.org/badge/DOI/10.5281/zenodo.25376879.svg)](https://doi.org/10.5281/zenodo.25376879)
 
+**New in 2.20.0: ask pyEMAPS in plain English (experimental).** `pyemaps -a` starts a chat with a
+language model that runs on your own computer and answers by running pyEMAPS. Your questions, files
+and results stay there. It needs an NVIDIA GPU with 8 GB of memory:
+[see what the assistant can do](https://emlab-solutions.github.io/pyemaps/user_guide/assistant.html).
+
 <p align="center">
   <a href="https://emlab-solutions.github.io/pyemaps/user_guide/kinematic.html"><img src="https://emlab-solutions.github.io/pyemaps/_static/images/cards/kinematic.png" alt="Kinematic diffraction pattern of silicon" width="180"></a>
   <a href="https://emlab-solutions.github.io/pyemaps/user_guide/dynamic.html"><img src="https://emlab-solutions.github.io/pyemaps/_static/images/cards/bloch.png" alt="Bloch-wave CBED pattern of silicon" width="180"></a>

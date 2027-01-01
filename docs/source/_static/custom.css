@@ -49,6 +49,9 @@ div.pe-gpu.container h3.rubric { font-size: 1.35rem; border-top: 1px solid var(-
                                  margin-top: 1.25rem; padding-top: 1.25rem; }
 .pe-gpu .pe-gpu-note { color: var(--pst-color-text-muted); font-size: .95rem; }
 .pe-gpu ol pre { margin: .35rem 0 .6rem; }
+/* the assistant's band: the same style, with an example chat whose long lines wrap */
+.pe-assistant .rubric .sd-badge { font-family: var(--pst-font-family-base); font-size: .8rem; vertical-align: middle; }
+.pe-assistant .pe-chat pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .pe-gpu-chart { margin: .5rem 0 0; }
 .pe-gpu-chart svg { width: 100%; max-width: 440px; height: auto; display: block; font-family: var(--pst-font-family-base); }
 .pe-gpu-chart figcaption { color: var(--pst-color-text-muted); font-family: var(--pst-font-family-base);

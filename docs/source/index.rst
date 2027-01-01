@@ -49,6 +49,58 @@
 
          API reference
 
+.. container:: pe-gpu pe-assistant
+
+   .. rubric:: New: ask pyEMAPS in plain English :bdg-info:`Experimental`
+      :heading-level: 2
+
+   .. grid:: 1 1 2 2
+      :gutter: 3
+
+      .. grid-item::
+
+         The pyEMAPS assistant is a chat with a language model that **runs on your own computer**:
+         your questions, files and results stay there. It answers by running pyEMAPS, lists each
+         calculation, and saves the chat as a notebook with the code.
+
+         .. code-block:: console
+
+            pip install --upgrade pyemaps
+            pyemaps -a setup
+
+         .. rst-class:: pe-gpu-note
+
+         Needs an NVIDIA GPU with 8 GB of memory, 16 GB of RAM, and about 11 GB of free disk space
+         for the model and Ollama, the free program that runs it; setup checks the GPU and the
+         memory first. Questions about crystals are free, and 4D-STEM analysis has a
+         :doc:`free trial <free_and_licensed>`. A language model can make mistakes, so check its
+         answers.
+
+         .. container:: pe-buttons
+
+            .. button-ref:: user_guide/assistant
+               :ref-type: doc
+               :color: primary
+               :shadow:
+
+               Meet the assistant
+
+      .. grid-item::
+
+         .. code-block:: text
+            :class: pe-chat
+
+            pyEMAPS> What is the d-spacing of the silicon (111) planes, in Å?
+              > pyEMAPS d_spacing(crystal='Silicon', hkl=[1, 1, 1])
+
+            Assistant · 2.4 s
+            The d-spacing of the silicon (111) planes is 3.13542 Å.
+
+         .. rst-class:: pe-gpu-note
+
+         The line starting with ``> pyEMAPS`` is the calculation pyEMAPS ran. Time on a desktop
+         with a GeForce RTX 5070 Ti.
+
 .. container:: pe-gpu
 
    .. rubric:: Large Bloch runs 5 to 11 times faster on an NVIDIA GPU
