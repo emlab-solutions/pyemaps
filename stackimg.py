@@ -2223,10 +2223,9 @@ class StackImage():
 
         .. note::
 
-           **Experimental.** Orientation mapping hasn't yet been validated against an
-           independent orientation map of real data, and its results depend on the peak search
-           settings. Check a map against patterns you can index by hand. Its parameters,
-           defaults and results may change in later releases.
+           Orientation mapping has been tested on simulated scans of cubic crystals, but not yet
+           validated against an independent orientation map of a real scan. Its results depend on
+           the peak search settings, so check a map against patterns you can index by hand.
 
         Each pattern is indexed as :py:meth:`~pyemaps.stackimg.StackImage.indexImage` indexes
         one, with the same parameters, but nothing is displayed or printed for each pattern.
@@ -2736,7 +2735,7 @@ class StackImage():
         """
         Map which of several crystal phases each pattern of a scan belongs to, with one
         diffraction pattern database per phase. This is a licensed feature, and it is
-        experimental, as :py:meth:`mapOrientation` is.
+        experimental.
 
         Every pattern is indexed against each phase's database, as :py:meth:`mapOrientation`
         indexes it against one, so it takes as long as one orientation map per phase. emaps then
