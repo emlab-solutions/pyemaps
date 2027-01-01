@@ -24,6 +24,7 @@ Exits 1 if any check fails.
 '''
 import builtins
 import contextlib
+import http.server
 import io
 import json
 import os
@@ -35,6 +36,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.request
 
 os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
 os.environ.setdefault('MPLBACKEND', 'Agg')
@@ -352,6 +354,54 @@ def c_local_only():
         if saved is not None:
             os.environ[agent.URL_VARIABLE] = saved
     return 'only servers on this computer'
+
+
+def c_no_proxy():
+    '''With a proxy set, as on many company networks, the requests still go straight to the model
+    server: two small servers on this computer stand in for the proxy and the model server.'''
+    seen = {'proxy': [], 'model': []}
+
+    def serve(name):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen[name].append(self.path)
+                self.rfile.read(int(self.headers.get('Content-Length') or 0))
+                body = json.dumps({'data': [], 'models': [], 'version': '1'}).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            do_POST = do_GET
+
+            def log_message(self, *args):
+                pass
+        s = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        return s
+
+    names = ('HTTP_PROXY', 'NO_PROXY', agent.URL_VARIABLE)
+    saved = {n: os.environ.pop(n, None) for n in names}
+    servers = [serve('proxy'), serve('model')]
+    try:
+        proxy, model = (f'http://127.0.0.1:{s.server_port}' for s in servers)
+        os.environ['HTTP_PROXY'], os.environ[agent.URL_VARIABLE] = proxy, model + '/v1'
+        with urllib.request.build_opener().open(model + '/plain', timeout=10):
+            assert len(seen['proxy']) == 1, 'the stand-in proxy is not used: nothing is tested'
+        seen['proxy'].clear()
+        agent.request('m', [{'role': 'user', 'content': 'a question'}], [])
+        ollama.ollama_version(), ollama.models(), ollama.is_remote('m'), ollama.speed_note('m')
+    finally:
+        for s in servers:
+            s.shutdown()
+            s.server_close()
+        for n, v in saved.items():
+            os.environ.pop(n, None)
+            if v is not None:
+                os.environ[n] = v
+    assert not seen['proxy'], f"went through the proxy: {seen['proxy']}"
+    assert seen['model'] == ['/v1/chat/completions', '/api/version', '/v1/models', '/api/show',
+                             '/api/ps'], seen['model']
+    return f"{len(seen['model'])} kinds of request, none through the proxy"
 
 
 def c_notebook():
@@ -833,6 +883,7 @@ def main():
                      ('conversation', c_conversation),
                      ('"how do I" questions and cards', c_howto),
                      ('only a model server on this computer', c_local_only),
+                     ('no proxy between pyEMAPS and the model', c_no_proxy),
                      ('saved notebook', c_notebook),
                      ('computer check', c_computer),
                      ('free disk space', c_disk),

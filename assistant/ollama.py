@@ -26,7 +26,7 @@ import urllib.error
 import urllib.request
 
 from . import MIN_GPU_GB, MIN_RAM_GB
-from .agent import DEFAULT_MODEL, AssistantError, Conversation, base_url
+from .agent import DEFAULT_MODEL, AssistantError, Conversation, base_url, open_local
 from .tools import Toolset
 
 GB = 1024 ** 3
@@ -179,14 +179,14 @@ def _server():
 
 
 def _get(url, timeout=10):
-    with urllib.request.urlopen(url, timeout=timeout) as r:
+    with open_local(url, timeout) as r:
         return json.load(r)
 
 
 def _post(path, body, timeout=60):
     req = urllib.request.Request(_server() + path, data=json.dumps(body).encode(),
                                  headers={'Content-Type': 'application/json'})
-    return urllib.request.urlopen(req, timeout=timeout)
+    return open_local(req, timeout)
 
 
 def ollama_version():

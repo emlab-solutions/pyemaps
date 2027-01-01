@@ -116,13 +116,23 @@ def base_url():
     return url.rstrip('/')
 
 
+#: Connects straight to the model server. urllib's own urlopen uses the proxy that Windows or
+#: HTTP_PROXY names even for 127.0.0.1, which would send the questions to another computer.
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def open_local(req, timeout):
+    '''Open *req*, an address of the model server or a request to it, without any proxy.'''
+    return _DIRECT.open(req, timeout=timeout)
+
+
 def request(model, messages, schemas, timeout=TIMEOUT):
     '''One request to the chat API: the reply as the API gives it.'''
     body = {'model': model, 'messages': messages, 'tools': schemas, 'max_tokens': MAX_TOKENS}
     req = urllib.request.Request(base_url() + '/chat/completions',
                                  data=json.dumps(body).encode(),
                                  headers={'Content-Type': 'application/json'})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with open_local(req, timeout) as r:
         return json.load(r)
 
 
