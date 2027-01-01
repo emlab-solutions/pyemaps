@@ -623,6 +623,87 @@ def check_grouped(dbfn):
     return [('similar patterns grouped', ok, line[7:] if line else child_failure(code, err))]
 
 
+def case_cleanup(dbfn, tmp):
+    '''
+    Another image deleted halfway through a method changes nothing. emaps holds one scan and one
+    database for the process, and deleting any image freed them (up to pyEMAPS 2.19.0): the
+    patterns after that weren't indexed, without an error. Python's garbage collector can delete
+    an unused image at any moment; here it goes at the third pattern.
+    '''
+    import numpy as np
+    from pyemaps import StackImage, stackimg
+    from pyemaps.orientmap import direct_basis, reciprocal_basis
+    from pyemaps.stackimg import stem4d
+
+    headless_plots()
+    StackImage.loadDPDB(dbfn)
+    ret, gmx = stem4d.getDPDBMetric(9)
+    A = direct_basis(gmx)
+    B = reciprocal_basis(A)
+    pats = np.array([synth_pattern(zone_orientation(z, a, A), B) for z, a in MAP_ZONES] * 2)
+    scan = StackImage.from_array(pats, (2, 4))
+    shifts = np.tile([1.25, -0.5], (len(pats), 1))
+    held, state = {}, {}
+
+    def hook(real):
+        def wrapper(*args, **kwargs):
+            state['calls'] = state.get('calls', 0) + 1
+            if state['calls'] == state.get('at'):
+                held.clear()                        # the old image is deleted here
+            return real(*args, **kwargs)
+        return wrapper
+
+    def arrays(m, names):
+        return [np.asarray(getattr(m, n)) for n in names]
+
+    indexing = dict(progress=False, **INDEX_PARAMS)
+    scoring = {k: v for k, v in indexing.items() if k not in ('scaling_option', 'filter_threshold')}
+    calls = {
+        'mapOrientation': (3, lambda: arrays(scan.mapOrientation(dbfn, **indexing),
+                                             ('status', 'dp', 'rotation', 'rindex', 'nindexed'))),
+        'mapPhases': (3, lambda: arrays(scan.mapPhases({'a': dbfn, 'b': dbfn}, orientations=False,
+                                                       **scoring), ('phase', 'best', 'spacing'))),
+        'shiftPatterns': (1, lambda: [scan.shiftPatterns(shifts)._stack]),
+    }
+    search, buffer = StackImage._search_pattern, stackimg._scan_buffer
+    bad = []
+    try:
+        StackImage._search_pattern = hook(search)
+        stackimg._scan_buffer = hook(buffer)
+        for name, (at, call) in calls.items():
+            state.clear()
+            want = call()
+            old = StackImage.from_array(pats[:4] * 0.5, (2, 2))
+            old.averagePattern()                    # it has used emaps' memory
+            held['old'] = old
+            del old
+            state.update(calls=0, at=at)
+            try:
+                got = call()
+            except Exception as e:
+                bad.append(f'{name}: {type(e).__name__}: {e}')
+                continue
+            if held:
+                bad.append(f'{name}: the old image wasn\'t deleted')
+            if not all(np.array_equal(g, w, equal_nan=True) for g, w in zip(got, want)):
+                bad.append(f'{name}: the results changed')
+            if name == 'mapOrientation' and (want[0] != 0).any():
+                bad.append(f'{name}: statuses {want[0].ravel()}')
+    finally:
+        StackImage._search_pattern, stackimg._scan_buffer = search, buffer
+    print(f'RESULT FAIL {bad}' if bad else
+          f'RESULT PASS {", ".join(calls)}: the same results when another image is deleted halfway')
+
+
+def check_cleanup(dbfn):
+    import tempfile
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        code, out, err = run_child('cleanup', dbfn, tmp)
+    line = next((l for l in out.splitlines() if l.startswith('RESULT')), None)
+    ok = code == 0 and line is not None and line.startswith('RESULT PASS')
+    return [('another image deleted halfway', ok, line[7:] if line else child_failure(code, err))]
+
+
 def case_peaksnr():
     '''
     Peak search on a lattice of spots over a noisy background: without min_snr a low
@@ -3001,6 +3082,7 @@ def run_indexing():
     results += check_orientmap(dbfn, ref)
     results += check_tilted(dbfn)
     results += check_grouped(dbfn)
+    results += check_cleanup(dbfn)
     results += check_phasemap(dbfn)
     results += check_firstpass(dbfn)
     results += check_rmaxreach(dbfn)
@@ -5138,6 +5220,8 @@ if __name__ == '__main__':
             case_tilted(*rest)
         elif kind == 'grouped':
             case_grouped(*rest)
+        elif kind == 'cleanup':
+            case_cleanup(*rest)
         elif kind == 'phasemap':
             case_phasemap(*rest)
         elif kind == 'phasechance':
