@@ -49,150 +49,119 @@
 
          API reference
 
-.. container:: pe-gpu pe-assistant
+What's new
+----------
 
-   .. rubric:: New: ask pyEMAPS in plain English :bdg-info:`Experimental`
-      :heading-level: 2
+.. container:: pe-news
 
-   .. grid:: 1 1 2 2
+   .. grid:: 1
       :gutter: 3
 
-      .. grid-item::
+      .. grid-item-card::
+         :class-card: pe-news-main
 
-         The pyEMAPS assistant is a chat with a language model that **runs on your own computer**:
-         your questions, files and results stay there. It answers by running pyEMAPS, lists each
-         calculation, and saves the chat as a notebook with the code.
+         .. grid:: 1 1 2 2
+            :gutter: 3
 
-         .. code-block:: console
+            .. grid-item::
 
-            pip install --upgrade pyemaps
-            pyemaps -a setup
+               .. rubric:: Ask pyEMAPS in plain English :bdg-info:`Experimental`
+                  :heading-level: 3
 
-         .. rst-class:: pe-gpu-note
+               The pyEMAPS assistant is a chat with a language model that **runs on your own
+               computer**: your questions, files and results stay there. It answers by running
+               pyEMAPS, lists each calculation, and saves the chat as a notebook with the code.
 
-         Needs an NVIDIA GPU with 8 GB of memory, 16 GB of RAM, and about 11 GB of free disk space
-         for the model and Ollama, the free program that runs it; setup checks the GPU and the
-         memory first. Questions about crystals are free, and 4D-STEM analysis has a
-         :doc:`free trial <free_and_licensed>`. A language model can make mistakes, so check its
-         answers.
+               .. code-block:: console
 
-         .. container:: pe-buttons
+                  pip install --upgrade pyemaps
+                  pyemaps -a setup
 
-            .. button-ref:: user_guide/assistant
-               :ref-type: doc
-               :color: primary
-               :shadow:
+               .. container:: pe-buttons
 
-               Meet the assistant
+                  .. button-ref:: user_guide/assistant
+                     :ref-type: doc
+                     :color: primary
+                     :shadow:
 
-      .. grid-item::
+                     Meet the assistant
 
-         .. code-block:: text
-            :class: pe-chat
+            .. grid-item::
 
-            pyEMAPS> What is the d-spacing of the silicon (111) planes, in Å?
-              > pyEMAPS d_spacing(crystal='Silicon', hkl=[1, 1, 1])
+               .. code-block:: text
+                  :class: pe-chat
 
-            Assistant · 2.4 s
-            The d-spacing of the silicon (111) planes is 3.13542 Å.
+                  pyEMAPS> What is the d-spacing of the silicon (111) planes, in Å?
+                    > pyEMAPS d_spacing(crystal='Silicon', hkl=[1, 1, 1])
 
-         .. rst-class:: pe-gpu-note
+                  Assistant · 2.4 s
+                  The d-spacing of the silicon (111) planes is 3.13542 Å.
 
-         The line starting with ``> pyEMAPS`` is the calculation pyEMAPS ran. Time on a desktop
-         with a GeForce RTX 5070 Ti.
+               .. rst-class:: pe-note
 
-.. container:: pe-gpu
+               Needs an NVIDIA GPU with 8 GB of memory, 16 GB of RAM and about 11 GB of free disk
+               space; setup checks the GPU and the memory first. Questions about crystals are free,
+               and 4D-STEM analysis has a :doc:`free trial <free_and_licensed>`. A language model
+               can make mistakes, so check its answers. Time shown: GeForce RTX 5070 Ti.
 
-   .. rubric:: Large Bloch runs 5 to 11 times faster on an NVIDIA GPU
-      :heading-level: 2
+         .. card-footer::
 
-   .. grid:: 1 1 2 2
+            Version 2.20.0
+
+   .. grid:: 1 1 3 3
       :gutter: 3
 
-      .. grid-item::
+      .. grid-item-card:: Orientation maps, corrected
+         :link: user_guide/stem4d/orientation
+         :link-type: doc
 
-         Dynamical (Bloch wave) simulations with hundreds to thousands of strong beams run on
-         an NVIDIA GPU, free in every tier, with no change to your scripts:
+         Tilted grains are no longer turned by 180°, and the half of all orientations that only
+         match a mirror image of a database pattern are now found. Map earlier scans again.
 
-         #. Check that pyEMAPS can use your GPU:
+         .. card-footer::
 
-            .. code-block:: console
+            Version 2.20.0 · Free trial
 
-               pyemaps --device
+      .. grid-item-card:: Cepstral STEM images
+         :link: user_guide/stem4d/cepstral
+         :link-type: doc
 
-         #. Install NVIDIA's libraries, about 1 GB:
+         One call turns a 4D-STEM scan into an image of its lattice distortions. An NVIDIA GPU
+         makes the images of large scans 3 to 6 times faster.
 
-            .. code-block:: console
+         .. card-footer::
 
-               pip install "pyemaps[gpu]"
+            Version 2.19.0 · Free trial
 
-         #. Run your scripts as before. With ``device='auto'``, the default, large runs go to
-            the GPU and the rest stay on the CPU.
+      .. grid-item-card:: Large Bloch runs on an NVIDIA GPU
+         :link: bloch_gpu
+         :link-type: ref
 
-         .. rst-class:: pe-gpu-note
+         Dynamic diffraction with hundreds to thousands of strong beams runs 5 to 11 times faster,
+         with no change to your scripts.
 
-         NVIDIA GeForce GTX 16 or RTX 20 series or newer, with driver 580 or newer. The GPU's
-         images match the CPU's to within 1e-5 of the brightest pixel.
+         .. card-footer::
 
-         .. container:: pe-buttons
+            Version 2.12.0 · Free
 
-            .. button-ref:: install_gpu
-               :ref-type: ref
-               :color: primary
-               :shadow:
+   .. dropdown:: Earlier features
 
-               Set up the GPU
+      * **4D-STEM scan analysis** (2.15.0): centering, :doc:`strain maps <user_guide/stem4d/strain>`,
+        :doc:`pattern symmetry <user_guide/stem4d/symmetry>`,
+        :doc:`principal components <user_guide/stem4d/pca>` and
+        :doc:`fluctuation microscopy <user_guide/stem4d/fem>`, for scans of up to 1024 × 1024 patterns.
+      * **Plot windows** (2.14.0) that fit the screen, step through a run's images, and list the
+        controls beside them.
+      * **Thick crystals** (2.9.0) by the :doc:`multislice method <user_guide/probe/multislice>`, and
+        the first :doc:`phase maps <user_guide/stem4d/phase>` (experimental).
+      * **Electron probes, Ronchigrams, CTF and HREM images** (2.8.0) of a
+        :doc:`lens with aberrations <user_guide/probe/index>`.
+      * **Microscope and detector files** (2.4.0): DigitalMicrograph, Velox, MRC, Merlin, TIFF and
+        others, :doc:`read directly <user_guide/stem4d/data>`.
+      * **Jupyter notebooks** (2.2.0) that go through the :doc:`samples <examples>` step by step.
+      * **Python 3.12 to 3.15** (2.0.0), with NumPy 2.
 
-            .. button-ref:: bloch_gpu
-               :ref-type: ref
-               :color: primary
-               :outline:
-
-               How it works
-
-      .. grid-item::
-
-         .. raw:: html
-            :file: _static/gpu_speedup.html
-
-   .. rubric:: Cepstral STEM images 3 to 6 times faster too
-      :heading-level: 3
-
-   .. grid:: 1 1 2 2
-      :gutter: 3
-
-      .. grid-item::
-
-         Cepstral STEM maps lattice distortions from a 4D-STEM scan. With the same setup, one call
-         takes a large scan straight to its image on the GPU:
-
-         .. code-block:: python
-
-            adf = scan.cepstralImage(
-                'differential', rads=(10, 40))
-
-         The cepstra themselves aren't kept: those of a 256 × 256 scan would fill 16 GB. The GPU's
-         images match the CPU's to a few millionths of their contrast.
-
-         .. rst-class:: pe-gpu-note
-
-         Needs pyEMAPS 2.19.0 or newer: update with ``pip install --upgrade "pyemaps[gpu]"``.
-         Cepstral STEM is an advanced feature, with a
-         :doc:`free trial <free_and_licensed>`.
-
-         .. container:: pe-buttons
-
-            .. button-ref:: user_guide/stem4d/cepstral
-               :ref-type: doc
-               :color: primary
-               :outline:
-
-               Cepstral STEM
-
-      .. grid-item::
-
-         .. raw:: html
-            :file: _static/cepstral_speedup.html
+      The :doc:`Release Notes <rn>` list every change in each version.
 
 What you can simulate
 ---------------------

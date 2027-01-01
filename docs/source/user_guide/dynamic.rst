@@ -113,8 +113,15 @@ beams at each of 197 sampling points) took 1.7 seconds instead of 13 on a 24-thr
 a 2019 laptop GPU, a GeForce GTX 1650 with 4 GB, made it in 8.8 seconds instead of 93 on that
 laptop's 12 CPU threads. Two samples run such simulations to show the speed-up:
 *paracetamol_gpu.py* and *sialona_gpu.py* (see :doc:`../examples`); with ``--device cpu``, they
-run on the CPU, for comparison. The *device* argument of :py:meth:`~pyemaps.crystals.Crystal.generateBloch` and
-:py:meth:`~pyemaps.crystals.Crystal.getBlochImages` says where:
+run on the CPU, for comparison.
+
+How many times faster three large runs were on the GPU than on the same computer's CPU:
+
+.. raw:: html
+   :file: ../_static/gpu_speedup.html
+
+The *device* argument of :py:meth:`~pyemaps.crystals.Crystal.generateBloch` and
+:py:meth:`~pyemaps.crystals.Crystal.getBlochImages` says where the images are made:
 
 * ``'auto'``, the default: the GPU, if it can make the images and the timing point above
   estimates 2 seconds or more on the CPU; the CPU otherwise. Runs with fewer than 400 strong
@@ -140,6 +147,12 @@ can differ by up to about 2e-4 of the brightest pixel, as the CPU's own two meth
 
 :py:func:`~pyemaps.gpu.gpu_info`, or ``pyemaps --device`` on the command line, says whether the
 GPU can make Bloch images, and if not, why. Intel and AMD GPUs aren't used.
+
+The GPU also makes the Cepstral STEM images of large 4D-STEM scans, with the same setup; see
+:doc:`stem4d/cepstral`. The time for one image on a laptop, on its CPU and on its GPU:
+
+.. raw:: html
+   :file: ../_static/cepstral_speedup.html
 
 Simulating a series of CBED patterns
 ------------------------------------
