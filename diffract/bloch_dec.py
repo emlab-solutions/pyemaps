@@ -621,8 +621,9 @@ def add_bloch(target):
             if bloch.openimgfile(det_size, nslices, bfn, l) != 0:
                 raise BlochError('Error opening file for write, check if you have write permission')
 
-       bimg = farray(np.zeros((det_size, det_size, nslices), dtype=np.float32))
-       thl = farray(np.array(thlist), dtype=int)
+       # in Fortran order from the start: farray would copy the array, needing twice the memory
+       bimg = np.zeros((det_size, det_size, nslices), dtype=np.float32, order='F')
+       thl = np.array(thlist, dtype=np.int32)
 
        def images(bimg):
             return bloch.getimage(thl,
@@ -889,9 +890,9 @@ def add_bloch(target):
         if RET != 0 or scmdim <= 0:
             raise BlochError("Error finding corresponding scattering matrix")
 
-        scm = farray(np.zeros((scmdim, scmdim)), dtype=np.complex64)
-        ev = farray(np.zeros(scmdim), dtype=np.complex64)
-        bms = farray(np.zeros((3, scmdim), dtype=int))
+        scm = np.zeros((scmdim, scmdim), dtype=np.complex64, order='F')
+        ev = np.zeros(scmdim, dtype=np.complex64)
+        bms = np.zeros((3, scmdim), dtype=np.int32, order='F')
         scm, ev, bms, ret = bloch.getscm(sample_thickness, rvec, scm, ev, bms)
         if ret != 0:
             raise BlochError('Error retieving scattering matrix, input matrix dimension too small, use getIBDetails to find extact dimentsion')
