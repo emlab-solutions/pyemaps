@@ -11,19 +11,6 @@
 .. Author:             EMLab Solutions, Inc.
 .. Date Created:       May 07, 2022  
 '''
-import weakref
-
-# The simulation backend holds one crystal at a time for the whole process. This records which
-# Crystal is in it, as a weak reference, so that loading another crystal can mark the previous
-# one as unloaded: otherwise the previous one would skip its next load and simulate with the
-# other crystal's data. A crystal's _loaded flag is therefore True only while its data is in
-# the backend.
-_in_backend = {'crystal': None}
-
-
-def _crystal_in_backend():
-    ref = _in_backend['crystal']
-    return ref() if ref is not None else None
 
 
 def _backend_key(crystal, cty):
@@ -41,6 +28,7 @@ def add_dif(target):
     from numpy import asfortranarray as farray
 
     from . import dif
+    from . import _backend
     from .. import EMC, DP
     from .. import DEF_MODE, DEF_XAXIS
     from .. import EMCError,DPListError,CrystalClassError,DPError
@@ -78,9 +66,7 @@ def add_dif(target):
             uses the crystal as it was at :py:meth:`~pyemaps.crystals.Crystal.beginBloch`.
         """
         key = _backend_key(self, cty)
-        # A deep copy of a loaded crystal also says it's loaded, so check which one is.
-        if self.loaded() and _crystal_in_backend() is self and \
-                key == getattr(self, '_lkey', None):
+        if self.loaded() and key == _backend.loaded_key():
             return
 
         diff_cell = self._cell.prepare() #cell constant
@@ -113,37 +99,17 @@ def add_dif(target):
         
         diff_spg = self._spg.prepare()
 
-        # This crystal's data replaces whichever crystal is in the backend now.
-        previous = _crystal_in_backend()
-        if previous is not None and previous is not self:
-            previous._loaded = False
-        _in_backend['crystal'] = None
-
         # Atom.prepare() includes occupancy, defaulting to 1 when omitted.
         # Older emaps versions ignore that column unless nocc=0 is explicit.
-        ret = dif.loadcrystal(diff_cell, diff_atoms, atn, diff_spg,
-                              ndw=ndw, nocc=0, cty=cty)
-
-        if ret != 0:
-            dif.crystaldelete() #remove any memory from backend module
-            self._loaded = False
-            raise CrystalClassError('Failed to load crystal')
-
-        self._loaded = True
-        self._ltype = cty
-        self._lkey = key
-        _in_backend['crystal'] = weakref.ref(self)
+        _backend.load(self, key, dict(cel=diff_cell, att=diff_atoms, aarr=atn, spg=diff_spg,
+                                      ndw=ndw, nocc=0, cty=cty))
 
     def unload(self):
         """
         Remove the crystal's data from the simulation backend's memory. It does nothing if
         another crystal has been loaded since, so the other crystal's data stays.
         """
-        if self.loaded():
-            dif.crystaldelete()
-            if _crystal_in_backend() is self:
-                _in_backend['crystal'] = None
-        self._loaded = False
+        _backend.unload(self)
 
     def generateDP(self, mode = None, dsize = None, em_controls = None):
         """
@@ -242,6 +208,7 @@ def add_dif(target):
         if mode != DEF_MODE and mode != DEF_MODE + 1:
             raise EMCError('Simulation mode is invalid: 1 = normal (default), 2 = CBED')
 
+        _backend.replace_session(self, 'generateDP')
         dif.initcontrols()
         # mode defaults to DEF_MODE, in which dsize is not used
         # Electron Microscope controls defaults - DEF_CONTROLS

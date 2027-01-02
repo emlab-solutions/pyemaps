@@ -774,6 +774,7 @@ from .diffract.stereo_dec import add_stereo
 
 #---Kinematic Diffraction Simulations---
 from .diffract.dif_dec import add_dif
+from .diffract._backend import loaded_crystal
 
 #---Dynamic Diffraction Simulations---
 from .diffract.bloch_dec import add_bloch
@@ -891,10 +892,6 @@ class Crystal:
             }
         """
          
-        # initially nothing is loaded, no rvec and no load type
-        self._loaded = False
-        self._ltype = -1
-
         setattr(self, 'name', name)
 
         if data is None:
@@ -1039,8 +1036,7 @@ class Crystal:
 
     def __del__(self):
 
-        if getattr(self, '_loaded', False):
-            self.unload()
+        self.unload()
 
     def __eq__(self, other):
 
@@ -1112,7 +1108,7 @@ class Crystal:
         :return: ``True`` if loaded, otherwise ``False``.
         :rtype: bool
         """
-        return self._loaded
+        return loaded_crystal() is self
 
     @classmethod
     def from_builtin(cls, cn='Diamond'):

@@ -13,7 +13,7 @@
 '''
 def add_dpgen(target):
     try:
-        from . import dif, dpgen
+        from . import _backend, dif, dpgen
 
     except ImportError as e:             
         # return an empty target if non-extant
@@ -109,6 +109,7 @@ def add_dpgen(target):
         if emc is None:
             emc = EMC()
 
+        _backend.replace_session(self, 'generateDPDB')
         self.load()
         dif.initcontrols()
 
