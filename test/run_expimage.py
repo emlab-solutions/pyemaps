@@ -355,6 +355,33 @@ def c_dm_bad(tmp):
     assert not problems, '; '.join(problems)
 
 
+@check('a DigitalMicrograph datacube has its pattern axes in 1/nm, mrad or degrees, stored first or '
+       'last')
+def c_dm_cube_units(tmp):
+    from pyemaps import read_image
+    sys.path.insert(0, str(DM))
+    try:
+        from make_fixtures import Writer, image, thumbnail
+    finally:
+        sys.path.remove(str(DM))
+    cube = np.random.default_rng(5).integers(0, 999, (3, 2, 9, 11), dtype=np.int16)  # ry rx qy qx
+    for units in ('1/nm', 'nm^-1', 'mrad', 'rad', 'deg'):
+        for last in (False, True):
+            data = cube.transpose(2, 3, 0, 1) if last else cube
+            dims = (2, 3, 11, 9) if last else (11, 9, 2, 3)
+            names = ['nm', 'nm', units, units] if last else [units, units, 'nm', 'nm']
+            scales = [2.0, 2.0, 0.25, 0.25] if last else [0.25, 0.25, 2.0, 2.0]
+            root = {'ImageList': [thumbnail(), image(data, dims, 'cube', names, scales)],
+                    'Thumbnails': [{'ImageIndex': 0}]}
+            fn = os.path.join(tmp, 'cube.dm4')
+            Path(fn).write_bytes(Writer(4).file(root))
+            img = read_image(fn)
+            what = f'{units}, pattern axes {"last" if last else "first"}'
+            assert tuple(img.scan_shape) == (3, 2), f'{what}: scan {img.scan_shape}'
+            assert np.array_equal(img.data, cube.reshape(-1, 9, 11)), f'{what}: pixels differ'
+            assert all(a['units'] == units and a['scale'] == 0.25 for a in img.axes), img.axes
+
+
 @check('DigitalMicrograph options: image choice, scan_roi on a stack and a datacube, closed files')
 def c_dm_options(tmp):
     from pyemaps import read_image
@@ -443,6 +470,72 @@ def c_img_bad(tmp):
             if 'truncated' not in str(e):
                 problems.append(f'truncated {name}: {e}')
     assert not problems, '; '.join(problems)
+
+
+def png16(a, colour, interlace=0):
+    '''A 16-bit PNG file's bytes: *a* is (rows, columns, channels); each row has the next of the
+    five filters.'''
+    import struct
+    import zlib
+    rows, cols, channels = a.shape
+    step, packed = 2 * channels, b''
+    lines = [[0] * (cols * step)] + [list(r.astype('>u2').tobytes()) for r in a]
+    for k in range(rows):
+        up, line, kind = lines[k], lines[k + 1], k % 5
+        out = bytearray([kind])
+        for i, v in enumerate(line):
+            left, corner = (line[i - step], up[i - step]) if i >= step else (0, 0)
+            p = left + up[i] - corner
+            nearest = min((left, up[i], corner), key=lambda q: abs(p - q))
+            out.append((v - (0, left, up[i], (left + up[i]) // 2, nearest)[kind]) % 256)
+        packed += bytes(out)
+
+    def chunk(name, data):
+        return struct.pack('>I', len(data)) + name + data + struct.pack('>I', zlib.crc32(name + data))
+    half = len(packed) // 2
+    z = zlib.compress(packed)
+    return (b'\x89PNG\r\n\x1a\n' +
+            chunk(b'IHDR', struct.pack('>IIBBBBB', cols, rows, 16, colour, 0, 0, interlace)) +
+            chunk(b'IDAT', z[:half // 4]) + chunk(b'IDAT', z[half // 4:]) + chunk(b'IEND', b''))
+
+
+@check('16-bit PNG files with equal colour channels, or transparency, keep all 16 bits; different '
+       'channels and interlacing are refused')
+def c_png16(tmp):
+    from pyemaps import read_image
+    rng = np.random.default_rng(7)
+    # smooth and noisy parts, so that every filter has both small and wrapped differences
+    want = (np.add.outer(np.arange(23) * 2100, np.arange(17) * 900) +
+            rng.integers(0, 500, (23, 17))).astype(np.uint16)
+    fn = os.path.join(tmp, 'gray.png')
+    for colour, channels in ((2, 3), (4, 2), (6, 4)):
+        a = np.repeat(want[..., None], channels, axis=2)
+        if colour != 2:
+            a[..., -1] = rng.integers(0, 65536, want.shape)         # the transparency
+        Path(fn).write_bytes(png16(a, colour))
+        got = read_image(fn).data[0]
+        assert np.array_equal(got, as_read_image(want)), f'colour type {colour}: pixels differ'
+    a = np.repeat(want[..., None], 3, axis=2)
+    Path(fn).write_bytes(png16(a, 2, interlace=1))
+    raises(ValueError, lambda: read_image(fn), 'interlaced')
+    a[4, 5, 1] += 1         # a difference that 8 bits would hide
+    Path(fn).write_bytes(png16(a, 2))
+    raises(ValueError, lambda: read_image(fn), 'different red, green and blue')
+
+
+@check('NumPy files cut short anywhere raise ValueError, and say so')
+def c_npy_cut(tmp):
+    from pyemaps import read_image
+    fn = os.path.join(tmp, 'cut.npy')
+    np.save(fn, np.arange(600.0).reshape(20, 30))
+    whole = Path(fn).read_bytes()
+    for size in (7, 9, 50, 128, 129, 500, len(whole) - 1):
+        Path(fn).write_bytes(whole[:size])
+        raises(ValueError, lambda: read_image(fn), "can't be read as a NumPy array")
+    text = raises(ValueError, lambda: read_image(fn), 'cut short')
+    assert 'emory' not in text, text
+    Path(fn).write_bytes(whole)
+    assert read_image(fn).data.shape == (1, 20, 30), 'the whole file'
 
 
 @check('Merlin scan_shape and scan_roi, the .hdr settings, MRC and NumPy scan_roi, closed files')
@@ -1040,9 +1133,12 @@ def main():
         c_readers()
         c_dm_good()
         c_dm_bad(tmp)
+        c_dm_cube_units(tmp)
         c_dm_options(tmp)
         c_img_good()
         c_img_bad(tmp)
+        c_png16(tmp)
+        c_npy_cut(tmp)
         c_img_options(tmp)
         c_default_dataset()
         c_unit_kinds()
