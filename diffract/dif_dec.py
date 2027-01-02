@@ -45,10 +45,15 @@ def add_dif(target):
     from .. import DEF_MODE, DEF_XAXIS
     from .. import EMCError,DPListError,CrystalClassError,DPError
     from ._resources import BEAM_LIMIT_MESSAGE
+    from ._special import special_positions
 
     def load(self, cty=0):
         """
         Load the crystal's data into the simulation backend.
+
+        Coordinates that are a special position rounded to 3 or more decimals, such as 0.3333
+        for 1/3, go to the backend as that position. As written, the site's symmetry copies
+        would be separate atoms. The crystal's own atoms don't change.
 
         The backend uses each atom's occupancy, including zero. An omitted
         occupancy means a fully occupied site. Editing the crystal after it's
@@ -103,6 +108,8 @@ def add_dif(target):
             atn[i] = an.ljust(10)
 
         diff_atoms = farray([at.prepare() for at in self._atoms], dtype=float)
+        # 0.3333 for 1/3: put rounded coordinates back on their special position
+        diff_atoms[:, :3] = special_positions(diff_atoms[:, :3], self._spg)
         ndw = self._dw
         if ndw == 2:
             # Send CIF B as U. Native mode 2 expects dimensionless beta
