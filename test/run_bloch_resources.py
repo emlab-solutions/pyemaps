@@ -12,7 +12,7 @@ Checks for the memory checks and the long-run warning of dynamic diffraction (Bl
 (pyemaps/diffract/_resources.py, used by beginBloch and getBlochImages): a run that needs more
 memory than is free stops with BlochError before allocating it, a long run gets a warning, and
 the session is freed either way. The free memory and the time limit are faked, so the checks
-run on Silicon in seconds.
+run on Silicon in seconds. The images' own array must take their memory once, not twice.
 
 It also checks the images' device argument (device='auto', 'cpu' or 'gpu'), gpu_info() and
 pyemaps --device, which pass with or without a GPU that can make the images: on one, the GPU
@@ -26,6 +26,7 @@ import io
 import os
 import subprocess
 import sys
+import tracemalloc
 import warnings
 from contextlib import contextmanager, redirect_stdout
 
@@ -161,6 +162,21 @@ def c_images():
     after, _ = bloch()
     assert not isinstance(after, Exception), after
     return 'images bigger than the free memory: BlochError before they are made'
+
+
+def c_images_once():
+    # the images' array was made in C order and copied to Fortran order: twice their memory
+    tracemalloc.start()
+    try:
+        result, _ = bloch(sample_thickness=(100, 1000, 100), det_size=512)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert not isinstance(result, Exception), result
+    size = sum(image.nbytes for _, image in result.blochList)
+    assert size == 10 * 512 * 512 * 4, size
+    assert peak < 1.5 * size, f'{peak / 2**20:.1f} MB at the peak for {size / 2**20:.1f} MB of images'
+    return f'{size / 2**20:.0f} MB of images, at most {peak / 2**20:.1f} MB of arrays'
 
 
 def c_half():
@@ -300,6 +316,7 @@ def main():
                      ('a normal run', c_normal),
                      ('beam matrix bigger than the free memory', c_beam_matrix),
                      ('images bigger than the free memory', c_images),
+                     ("the images' memory", c_images_once),
                      ('more than half the free memory', c_half),
                      ('the long-run warning', c_long_run),
                      ('short runs skip the timing point', c_short_run),
