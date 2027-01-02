@@ -54,6 +54,19 @@ class DataFolderTest(unittest.TestCase):
                     self.assertEqual(self.home(path), (path, os.path.join(path, 'bloch'), []))
                     self.assertTrue(os.path.isdir(os.path.join(path, 'bloch')))
 
+    def test_made_by_another_program_meanwhile(self):
+        # the folder isn't there when pyEMAPS looks, and is when it makes it
+        path = os.path.join(self.folder, 'new')
+        os.mkdir(path)
+        seen = []
+
+        def is_dir(p):
+            seen.append(str(p))
+            return len(seen) > 1 and os.path.isdir(p)
+        with mock.patch.object(fileutils.Path, 'is_dir', is_dir):
+            self.assertEqual(self.home(path), (path, os.path.join(path, 'bloch'), []))
+        self.assertEqual(seen[0], path)
+
     def test_file(self):
         path = os.path.join(self.folder, 'notes.txt')
         with open(path, 'w') as f:

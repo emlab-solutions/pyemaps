@@ -67,7 +67,7 @@ def find_datahome():
             datahome = pyemaps_home
         else:
             try:
-                os.makedirs(pyemaps_home)
+                os.makedirs(pyemaps_home, exist_ok=True)
 
             except OSError as e:
                 # can't create the directory, fall back to current directory
