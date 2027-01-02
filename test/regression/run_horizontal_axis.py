@@ -170,6 +170,29 @@ class HorizontalAxisTest(unittest.TestCase):
                 _, caught = self.axis_warnings(call, emc)
                 self.assertEqual(len(caught), 1)
 
+    def test_reused_controls_choose_again(self):
+        # An axis chosen for one zone axis or crystal can be perpendicular to the next zone axis
+        # too. It was kept then, so the result depended on what the controls were used for before.
+        zones = [(0, 0, 1), (0, 1, 1), (1, 1, 1), (1, 1, 0), (1, 0, 0), (1, 1, 2), (0, 1, 2)]
+        zinc = Crystal.from_builtin('Zinc_HCP')
+        for name, call in (('generateDP', lambda c, e: c.generateDP(em_controls=e)[1]),
+                           ('generateStereo', lambda c, e: c.generateStereo(em_controls=e))):
+            fresh = {}
+            for zone in zones:
+                emc = EMC(zone=zone)
+                fresh[zone] = call(self.si, emc), emc.xaxis
+            for crystal in (self.si, zinc):
+                for before in zones:
+                    emc = EMC(zone=before)
+                    for zone in zones:
+                        with self.subTest(name, first=crystal.name, before=before, zone=zone):
+                            emc.zone = before
+                            call(crystal, emc)
+                            emc.zone = zone
+                            result = call(self.si, emc)
+                            self.assertEqual(emc.xaxis, fresh[zone][1])
+                            self.assertEqual(result, fresh[zone][0])
+
     def dpdb(self, **kw):
         """A call to generateDPDB that stops short of making the database, which needs a license,
         when it asks for the file name: the axis is settled by then. It returns the axis the

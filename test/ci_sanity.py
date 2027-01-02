@@ -58,6 +58,7 @@ SUITES = [
     ('horizontal axis', 'regression/run_horizontal_axis.py', r'(?m)^OK$', 1),
     ('whole numbers', 'regression/run_whole_numbers.py', r'(?m)^OK$', 1),
     ('controls values', 'regression/run_controls_values.py', r'(?m)^OK$', 1),
+    ('crystal data', 'regression/run_crystal_data.py', r'(?m)^OK$', 1),
     ('scan cleanup', 'regression/run_scan_cleanup.py', r'(?m)^OK$', 1),
     # OK (skipped=1) with an emaps that doesn't yet say when a run is over the beam limit
     ('size limits', 'regression/run_size_limits.py', r'(?m)^OK( \(skipped=1\))?$', 1),

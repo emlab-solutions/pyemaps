@@ -8,8 +8,8 @@ Environment Variables
 
 The *PYEMAPS_DATA* environment variable names pyEMAPS' data folder: one place for your own
 crystal files and for the results pyEMAPS saves. pyEMAPS creates the folder if it doesn't exist.
-If *PYEMAPS_DATA* isn't set, or its folder can't be created, the current working directory is
-the data folder.
+If *PYEMAPS_DATA* isn't set, the current working directory is the data folder. It also is if the
+folder can't be created, and a warning says so.
 
 When you give a crystal file name without a folder, pyEMAPS looks for it:
 

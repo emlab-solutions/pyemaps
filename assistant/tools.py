@@ -91,11 +91,11 @@ def crystal_info(crystal):
     cell = [float(x) for x in str(cr.cell).split(':')[1].split()]
     spg = int(str(cr.spg).split(':')[1].split()[0])
     atoms = []
-    for line in str(cr).splitlines():
-        p = line.split()
-        if len(p) == 6 and p[0].isalpha() and not line.startswith(('cell', 'spg')):
-            atoms.append({'element': p[0].capitalize(), 'x': float(p[1]), 'y': float(p[2]),
-                          'z': float(p[3]), 'occupancy': float(p[5])})
+    for atom in cr.atoms:
+        symbol = re.match('[A-Za-z]*', atom.symb.strip())[0]        # Cd of cd#1, O of O2-
+        values = atom.prepare()     # x, y, z, one or six displacement values, the occupancy
+        atoms.append({'element': symbol.capitalize(), 'x': values[0], 'y': values[1],
+                      'z': values[2], 'occupancy': values[-1]})
     res = {'crystal': name, 'a_angstrom': cell[0], 'b_angstrom': cell[1],
            'c_angstrom': cell[2], 'alpha_deg': cell[3], 'beta_deg': cell[4],
            'gamma_deg': cell[5], 'space_group_number': spg,

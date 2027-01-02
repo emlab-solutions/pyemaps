@@ -42,8 +42,9 @@ def find_datahome():
     Return the pyEMAPS data folder.
 
     That's the folder named by the ``PYEMAPS_DATA`` environment variable, or by the older
-    ``PYEMAPS_CRYSTALS`` if it's set. The folder is created if it doesn't exist. If neither
-    variable is set, or the folder can't be created, the current working directory is used.
+    ``PYEMAPS_CRYSTALS`` if it's set. The folder is created if it doesn't exist, with the folders
+    above it. If neither variable is set, the current working directory is used, and also, with a
+    warning, if the folder can't be created, for example because it's the name of a file.
     See :ref:`Environment Variables <Environment Variables>`.
 
     :return: the folder's path.
@@ -62,15 +63,18 @@ def find_datahome():
     if env_name in os.environ:
         pyemaps_home = os.getenv(env_name)
         
-        if Path(pyemaps_home).exists(): 
+        if Path(pyemaps_home).is_dir():
             datahome = pyemaps_home
         else:
             try:
-                os.mkdir(pyemaps_home)
+                os.makedirs(pyemaps_home, exist_ok=True)
 
-            except OSError:
+            except OSError as e:
                 # can't create the directory, fall back to current directory
-                pass
+                why = 'it is a file' if os.path.exists(pyemaps_home) else e.strerror or str(e)
+                warnings.warn(f"{env_name} is {pyemaps_home}, which can't be the data folder "
+                              f'({why}), so pyEMAPS uses the current folder, {datahome}.',
+                              PyemapsWarning, stacklevel=2)
             else:
                 datahome = pyemaps_home
                    
@@ -121,7 +125,7 @@ def find_pyemaps_datahome(home_type='crystals'):
     
     pyemaps_home = os.path.join(pyemaps_datahome, home_type)
 
-    if Path(pyemaps_home).exists():
+    if Path(pyemaps_home).is_dir():
         return pyemaps_home
 
     try:

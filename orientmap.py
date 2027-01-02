@@ -103,17 +103,30 @@ def _params_text(params):
 
 def _read_params(text):
     '''
-    The settings :py:func:`_params_text` wrote. pyEMAPS 2.19.0 and earlier wrote NumPy numbers as
-    they are, such as ``np.float64(29.0)``; those are read too.
+    The settings :py:func:`_params_text` wrote. They're Python values, among them ``nan`` and
+    ``inf``, which aren't literals. pyEMAPS 2.19.0 and earlier wrote NumPy numbers as they are,
+    such as ``np.float64(29.0)``; those are read too. Nothing else is evaluated.
     '''
     import ast
-    import re
-    text = str(text)
-    try:
-        return ast.literal_eval(text)
-    except ValueError:
-        text = re.sub(r'\bnp\.\w+\(([^()]*)\)', r'\1', text)
-        return ast.literal_eval(re.sub(r'\bnp\.(True|False)_', r'\1', text))
+
+    def is_np(node):
+        return (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and
+                node.value.id == 'np')
+
+    class Plain(ast.NodeTransformer):
+        def visit_Name(self, node):
+            return ast.Constant(float(node.id)) if node.id in ('nan', 'inf') else node
+
+        def visit_Attribute(self, node):
+            known = {'True_': True, 'False_': False, 'nan': np.nan, 'inf': np.inf}
+            return ast.Constant(known[node.attr]) if is_np(node) and node.attr in known else node
+
+        def visit_Call(self, node):
+            if is_np(node.func) and len(node.args) == 1 and not node.keywords:
+                return self.visit(node.args[0])
+            return node                     # refused below
+
+    return ast.literal_eval(Plain().visit(ast.parse(str(text).strip(), mode='eval')))
 
 
 def _blank_fields(npat):
@@ -204,17 +217,29 @@ def _corner_order(corners):
 _CORNER_COLOURS = np.array([[1.0, 0.0, 0.0], [0.0, 0.8, 0.0], [0.0, 0.0, 1.0], [1.0, 0.85, 0.0]])
 
 
+def _tangent_axes(corner_dirs):
+    '''The region's centre, a unit vector, and two axes perpendicular to it.'''
+    m = corner_dirs.mean(axis=0)
+    m = m / np.linalg.norm(m)
+    e1 = corner_dirs[0] - (corner_dirs[0] @ m) * m
+    e1 = e1 / np.linalg.norm(e1)
+    return m, e1, np.cross(m, e1)
+
+
+def _around(corner_dirs):
+    '''The order of the region's corners going round it, counterclockwise about its centre.'''
+    _, e1, e2 = _tangent_axes(corner_dirs)
+    return np.argsort(np.arctan2(corner_dirs @ e2, corner_dirs @ e1), kind='stable')
+
+
 def _region_weights(dirs, corner_dirs):
     '''
     Weights of the unit vectors *dirs* (..., 3) with respect to the region's corner unit
     vectors (n, 3): barycentric for a triangle, mean value coordinates for a quadrilateral,
-    on the gnomonic projection about the region's centre. Clipped to >= 0; rows sum to 1.
+    on the gnomonic projection about the region's centre. Clipped to >= 0; rows sum to 1. The
+    corners can be in any order.
     '''
-    m = corner_dirs.mean(axis=0)
-    m /= np.linalg.norm(m)
-    e1 = corner_dirs[0] - (corner_dirs[0] @ m) * m
-    e1 /= np.linalg.norm(e1)
-    e2 = np.cross(m, e1)
+    m, e1, e2 = _tangent_axes(corner_dirs)
 
     def project(v):
         v = np.asarray(v, float)
@@ -231,19 +256,29 @@ def _region_weights(dirs, corner_dirs):
         ab = np.linalg.solve(T, (P - C[2]).reshape(-1, 2).T).T.reshape(P.shape)
         w = np.concatenate([ab, 1.0 - ab.sum(-1, keepdims=True)], axis=-1)
     else:
-        d = C[None, :, :] - P.reshape(-1, 1, 2)                     # (k, n, 2)
+        order = _around(corner_dirs)        # the formula needs neighbours next to each other
+        d = C[None, order, :] - P.reshape(-1, 1, 2)                 # (k, n, 2)
         r = np.linalg.norm(d, axis=-1)
         r = np.maximum(r, 1e-12)
-        nxt = np.roll(d, -1, axis=1)
+        nxt, rnxt = np.roll(d, -1, axis=1), np.roll(r, -1, axis=1)
         cross = d[..., 0] * nxt[..., 1] - d[..., 1] * nxt[..., 0]
         dot = (d * nxt).sum(-1)
         ang = np.arctan2(cross, dot)                                 # angle at P, corner i to i+1
         tanh = np.tan(ang / 2.0)
         w = (np.roll(tanh, 1, axis=1) + tanh) / r
+        total = w.sum(axis=1, keepdims=True)                         # negative outside
+        w = w / np.where(total == 0, 1.0, total)
+        # on the side between two corners, the tangent is infinite: they share the weight
+        side = (np.abs(cross) <= 1e-9 * r * rnxt) & (dot < 0)
+        on = side.any(axis=1)
+        k, i = np.flatnonzero(on), side[on].argmax(axis=1)
+        w[on] = 0.0
+        w[k, i], w[k, (i + 1) % n] = rnxt[k, i], r[k, i]
         # at a corner itself the formula is 0/0: that corner gets all the weight
         at = r < 1e-9
         hit = at.any(axis=1)
         w[hit] = at[hit].astype(float)
+        w[:, order] = w.copy()
         w = w.reshape(P.shape[:-1] + (n,))
     w = np.clip(w, 0.0, None)
     s = w.sum(-1, keepdims=True)
@@ -454,7 +489,7 @@ class OrientationMap:
         else:
             a, b = np.meshgrid(t, t)
             wts = np.stack([(1 - a) * (1 - b), a * (1 - b), a * b, (1 - a) * b], -1).reshape(-1, 4)
-        dirs = wts @ cs
+        dirs = wts @ (cs if k == 3 else cs[_around(cs)])
         dirs /= np.linalg.norm(dirs, axis=1, keepdims=True)
         w = _region_weights(dirs, cs)
         rgb = w @ _CORNER_COLOURS[:k]

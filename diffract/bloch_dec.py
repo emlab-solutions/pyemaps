@@ -207,8 +207,8 @@ def add_bloch(target):
         dif.setemcontrols(cl, vt)        
         dif.setzone(z[0], z[1], z[2])
         
-        if em_controls.xaxis != DEF_XAXIS:
-            xa = em_controls.xaxis
+        xa = em_controls._given_xaxis()
+        if xa != DEF_XAXIS:
             dif.set_xaxis(1, xa[0], xa[1], xa[2])
         
         ret = dif.diffract(1)

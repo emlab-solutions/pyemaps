@@ -179,9 +179,8 @@ def add_dif(target):
         cl, vt = em_controls.cl, em_controls.vt
         zone = em_controls.zone
         sc = em_controls.simc
-        if em_controls.xaxis != DEF_XAXIS:
-            xa = em_controls.xaxis
-        else:
+        xa = em_controls._given_xaxis()
+        if xa == DEF_XAXIS:
             xa = None
 
         # the arguments, or else what the caller set in the controls, or else the defaults
