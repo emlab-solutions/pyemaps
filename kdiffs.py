@@ -50,10 +50,15 @@ class Point:
         """
         :param p: the coordinates ``(x, y)``.
         :type p: tuple of float, optional
-        :raise ~pyemaps.errors.PointError: if a coordinate isn't numeric.
+        :raise ~pyemaps.errors.PointError: if *p* doesn't have two coordinates, or one isn't
+            numeric.
         """
-        setattr(self, 'x', p[0])
-        setattr(self, 'y', p[1])
+        try:
+            x, y = p[0], p[1]
+        except (TypeError, IndexError, KeyError):
+            raise PointError('a point needs two coordinates, (x, y)') from None
+        setattr(self, 'x', x)
+        setattr(self, 'y', y)
 
     @property
     def x(self):
@@ -76,7 +81,7 @@ class Point:
         
         try:
             self._x=float(v)
-        except ValueError as e:
+        except (TypeError, ValueError, OverflowError):
             raise PointError("Point component must be floating point nuberic type")
 
     @y.setter
@@ -84,7 +89,7 @@ class Point:
         
         try:
             self._y=float(v)
-        except ValueError as e:
+        except (TypeError, ValueError, OverflowError):
             raise PointError("Point component must be floating point nuberic type")
     
     def __lt__(self, other):
@@ -1098,22 +1103,15 @@ class Diffraction:
         if len(self._diffList) != len(other.diffList):
             return False
 
-        found = False
-        for c, d in self:
-            found = False
-            
-            for oc, od in other.diffList:
-                if c == oc:
-                    found = (d==od)
-                    if not found:
-                        break
-            if found:
-                continue
-            else:
-                break
-        
-        return found
-            
+        # each pattern with one of the other list's, in any order
+        left = list(other.diffList)
+        for c, d in self._diffList:
+            k = next((k for k, (oc, od) in enumerate(left) if c == oc and d == od), None)
+            if k is None:
+                return False
+            del left[k]
+        return True
+
     def __getitem__(self, key):
 
         """

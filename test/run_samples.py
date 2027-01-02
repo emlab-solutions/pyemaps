@@ -49,7 +49,11 @@ def compare_samples_baseline(feature):
     if feature == 'lacbed':
         from pyemaps.samples.dynamic.si_lacbed import generate_lacbed_images
         imgs = generate_lacbed_images()
-        if imgs != bdata:
+        if not (
+            imgs.matches(bdata, compare_beams=False)
+            if not hasattr(bdata, '_beams')
+            else imgs == bdata
+        ):
             report_failure(f'--------Baseline match FAILED  for LACBED sample test.')
             return
         print(f'++++++Baseline match SUCCEEDED for LACBED sample test.')

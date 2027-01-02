@@ -12,6 +12,10 @@
 .. Date:       July 17, 2022    
 '''
 
+from numbers import Integral
+
+import numpy as np
+
 from . import EMC
 from . import BlochListError
 
@@ -81,9 +85,11 @@ class BlochImgs:
     @property
     def blochList(self):
         """
-        The images, as a list of ``(controls, image)`` tuples; each image is a 2-D numpy array.
+        The images, as a shallow copy of the list of ``(controls, image)`` tuples.
+        Each image is a 2-D numpy array. Use :meth:`add` to append images;
+        assigning a new list resets its beam indices. The arrays and controls are shared.
         """
-        return self._blochList
+        return list(self._blochList)
 
     @name.setter
     def name(self, n):
@@ -97,14 +103,19 @@ class BlochImgs:
         if not isinstance(bl, list):
             raise BlochListError('invalid input DP list')
 
-        for emc, b in bl:
-            if not isinstance(emc, EMC) or \
-                not hasattr(b, "__len__") or \
-                b.ndim != 2:
-                raise BlochListError('invalid data found in bloch imgage list')
+        validated = []
+        for item in bl:
+            try:
+                emc, b = item
+            except (TypeError, ValueError) as exc:
+                raise BlochListError('invalid Bloch image pair') from exc
+            if not isinstance(emc, EMC) or not isinstance(b, np.ndarray) or b.ndim != 2:
+                raise BlochListError('invalid data found in bloch image list')
+            validated.append((emc, b))
 
-        self._blochList = bl
-        self._beams = [None] * len(bl)
+        beams = [None] * len(validated)
+        self._blochList = validated
+        self._beams = beams
 
     @property
     def beams(self):
@@ -113,7 +124,14 @@ class BlochImgs:
         order of :py:attr:`blochList`; ``None`` for an image that isn't one beam's, such as a
         CBED image.
         """
-        return list(self._beams)
+        return list(self._beam_list())
+
+    def _beam_list(self):
+        '''Each image's beam. Lists pickled before pyEMAPS kept the beams have none.'''
+        return self.__dict__.get('_beams', [None] * len(self._blochList))
+
+    # for lists pickled before pyEMAPS recorded the device
+    _device, _gpu_name, _device_note = None, None, ''
 
     # Adding new diffraction patterns
     def add(self, emc, b, beam=None):
@@ -126,16 +144,32 @@ class BlochImgs:
         :type b: 2-D numpy.ndarray, required
         :param beam: for a LACBED image, the Miller indices of its diffracted beam.
         :type beam: tuple of 3 int, optional
-        :raise ~pyemaps.errors.BlochListError: if *emc* isn't an EMControl or *b* isn't a 2-D array.
+        :raise ~pyemaps.errors.BlochListError: if *emc* isn't an EMControl, *b* isn't a
+            2-D array, or *beam* isn't None or a sequence of three integer indices.
         """
-        if not isinstance(emc, EMC) or \
-           not hasattr(b, "__len__") or \
-           b.ndim != 2:
+        if not isinstance(emc, EMC) or not isinstance(b, np.ndarray) or b.ndim != 2:
             raise BlochListError('failed to add Bloch image object')
 
+        if beam is not None:
+            try:
+                beam = tuple(beam)
+            except TypeError as exc:
+                raise BlochListError('invalid Miller indices') from exc
+            if len(beam) != 3 or any(
+                    isinstance(i, (bool, np.bool_)) or not isinstance(i, Integral)
+                    for i in beam):
+                raise BlochListError('beam must contain three integer Miller indices')
+            beam = tuple(int(i) for i in beam)
+
+        # Validate the entire record before changing either list.
+        self._beams = self._beam_list()
         self._blochList.append((emc, b))
-        self._beams.append(None if beam is None else tuple(int(i) for i in beam))
-    
+        try:
+            self._beams.append(beam)
+        except BaseException:
+            self._blochList.pop()
+            raise
+
     def sort(self):
 
         """
@@ -143,8 +177,9 @@ class BlochImgs:
         """
         # stable, as before; each image keeps its beam
         order = sorted(range(len(self._blochList)), key=lambda i: self._blochList[i][0])
+        beams = self._beam_list()
         self._blochList = [self._blochList[i] for i in order]
-        self._beams = [self._beams[i] for i in order]
+        self._beams = [beams[i] for i in order]
                 
     def __getitem__(self, key):
 
@@ -157,18 +192,15 @@ class BlochImgs:
     def __contains__(self, item):
         """
         ``(emc, b) in bimgs``: return ``True`` if the list has an image with controls equal to
-        *emc* and pixels within 1e-4 of *b*. Used by ``==``.
+        *emc* and pixels matching *b* under the existing NumPy tolerance.
+        Membership does not compare beam indices.
         """
         if not isinstance(item, tuple) or len(item) != 2:
             raise BlochListError('invalid Bloch image object: expected an (emc, image) tuple')
 
         emc, b = item
-        if not isinstance(emc, EMC) or \
-           not hasattr(b, "__len__") or \
-           b.ndim != 2:
+        if not isinstance(emc, EMC) or not isinstance(b, np.ndarray) or b.ndim != 2:
             raise BlochListError('invalid Bloch image object')
-        
-        import numpy as np
         
         shape_given = b.shape
         
@@ -182,24 +214,94 @@ class BlochImgs:
     
     def __eq__(self, other):
         """
-        Return ``True`` if both lists have the same name and matching images.
+        Compare controls, beam indices and image pixels.
         """
         if not isinstance(other, BlochImgs):
             return NotImplemented
+        return self.matches(other)
 
-        if len(self._blochList) != len(other.blochList):
-            print(f'Dimension of bloch image differs')
+    def matches(self, other, *, compare_beams=True):
+        """
+        Compare images one-to-one, independent of list order.
+
+        Set compare_beams=False only when comparing image data
+        without beam identity, such as historical baselines
+        created before beam metadata was stored.
+        """
+        if not isinstance(other, BlochImgs):
             return False
-        
+
+        n = len(self._blochList)
+        if n != len(other._blochList):
+            print('Dimension of bloch image differs')
+            return False
         if self._name != other._name:
-            print(f'Name of bloch image differs')
+            print('Name of bloch image differs')
             return False
-        
-        if len(self._blochList) != len(other.blochList):
+
+        # Old pickled CBED lists may predate beam metadata. Treat missing
+        # metadata as None, not as a wildcard for a known LACBED beam.
+        left_beams = getattr(self, '_beams', [None] * n)
+        right_beams = getattr(other, '_beams', [None] * n)
+        if len(left_beams) != n or len(right_beams) != n:
             return False
-        
-        for (e,b) in self._blochList:
-            if (e, b) not in other:
-                print(f'Current bloch image differs from baseline')
+
+        # Cache candidate edges on demand. Checking allclose in both directions
+        # retains its existing absolute and relative tolerances while making
+        # the matching predicate symmetric.
+        candidates = {}
+
+        def close(b, c):
+            # A few pixels tell most different images apart, much faster than all of them.
+            some = (slice(None, None, 29),) * 2
+            return all(np.allclose(x[part], y[part], atol=BLOCH_TOLERANCE)
+                       for part in (some, slice(None)) for x, y in ((b, c), (c, b)))
+
+        def matches(i):
+            if i not in candidates:
+                e, b = self._blochList[i]
+                candidates[i] = [
+                    j for j, (f, c) in enumerate(other._blochList)
+                    if (not compare_beams or
+                        left_beams[i] == right_beams[j])
+                    and b.shape == c.shape and close(b, c)
+                    and e == f and f == e
+                ]
+            return candidates[i]
+
+        # Find a perfect bipartite matching using iterative augmenting paths.
+        # Unlike greedy matching, this can reassign an earlier match when
+        # approximate pixel equality gives multiple possible partners.
+        left_match = [-1] * n
+        right_match = [-1] * n
+        for root in range(n):
+            queue = [root]
+            seen_left = {root}
+            parent = {}
+            free = -1
+            for i in queue:
+                for j in matches(i):
+                    if j in parent:
+                        continue
+                    parent[j] = i
+                    if right_match[j] == -1:
+                        free = j
+                        break
+                    k = right_match[j]
+                    if k not in seen_left:
+                        seen_left.add(k)
+                        queue.append(k)
+                if free != -1:
+                    break
+            if free == -1:
+                print('Current bloch image differs from baseline')
                 return False
+
+            while free != -1:
+                i = parent[free]
+                previous = left_match[i]
+                left_match[i] = free
+                right_match[free] = i
+                free = previous
+
         return True
