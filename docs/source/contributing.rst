@@ -30,6 +30,10 @@ How to contribute a change
 4. If you change the documentation, build it and check that it has no warnings.
 5. Open a pull request that explains what you changed and why.
 
+You can use AI coding tools. `CONTRIBUTING.md <https://github.com/emlab-solutions/pyemaps/blob/main/CONTRIBUTING.md#using-ai-coding-tools>`_
+has a few rules for that: say so in the pull request, read the whole change, and run the tests
+yourself.
+
 Agreements
 ----------
 
