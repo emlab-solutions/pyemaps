@@ -64,6 +64,7 @@ def add_bloch(target):
     import os
     import time
     import warnings
+    from . import _backend
     from . import _resources as _res
     from .. import gpu as _gpu
 
@@ -128,6 +129,11 @@ def add_bloch(target):
 
         To get images in one call, use :py:meth:`~pyemaps.crystals.Crystal.generateBloch` instead.
 
+        The backend holds one session at a time. :py:meth:`~pyemaps.crystals.Crystal.generateDP`,
+        :py:meth:`~pyemaps.crystals.Crystal.generateStereo`, :py:meth:`~pyemaps.crystals.Crystal.generateDPDB` and another Bloch simulation, for this
+        or any other crystal, take its place, so they end it: the calls above then raise
+        ``BlochError``. Other calculations leave it running.
+
         Without *aperture*, *omega*, *sampling* or *dbsize*, the value set in *em_controls*
         (``aperture`` and ``dsize``, and ``omega`` and ``sampling`` in its ``simc``) is used, or
         else the default below.
@@ -187,6 +193,7 @@ def add_bloch(target):
         if (2 * sampling + 1) ** 2 > MAX_GRID_VALUES:
             raise _samplingError(sampling)
 
+        _backend.replace_session(self, 'beginBloch')
         dif.initcontrols()
         dif.setmode(CBED_MODE) # alway in CBED mode
 
@@ -286,6 +293,7 @@ def add_bloch(target):
         em_controls._record_xaxis(dif.get_xaxis())
 
         self.session_controls=em_controls
+        _backend.start_session(self)
         return nsampling, sp
 
     class _CpuTime:
@@ -509,13 +517,13 @@ def add_bloch(target):
        thickness) is used, or else the default below.
 
        :param sample_thickness: ``(start, end, step)``, in Å. Images are made at *start*,
-           *start* + *step*, ... below *end*, and at *end*. At most *MAX_DEPTH* (200) thicknesses.
-           Defaults to *DEF_THICKNESS*, ``(200, 200, 100)``: one image at 200 Å.
+           *start* + *step*, ... below *end*, and at *end*. At most *MAX_DEPTH* (200) thicknesses,
+           none negative. Defaults to *DEF_THICKNESS*, ``(200, 200, 100)``: one image at 200 Å.
        :type sample_thickness: tuple of int, optional
-       :param pix_size: detector pixel size, in µm. Defaults to *DEF_PIXSIZE* (25).
+       :param pix_size: detector pixel size, in µm, at least 1. Defaults to *DEF_PIXSIZE* (25).
        :type pix_size: int, optional
-       :param det_size: detector size in pixels; each image is *det_size* × *det_size*. Defaults
-           to *DEF_DETSIZE* (512).
+       :param det_size: detector size in pixels, at least 1; each image is *det_size* ×
+           *det_size*. Defaults to *DEF_DETSIZE* (512).
        :type det_size: int, optional
        :param nType: ``TY_NORMAL`` (0) for normal images, or ``TY_LACBED`` (1) for large-angle
            CBED images.
@@ -535,9 +543,9 @@ def add_bloch(target):
        :rtype: :py:class:`~pyemaps.ddiffs.BlochImgs`
        :raise ~pyemaps.errors.BlochListError: if *sample_thickness*, *pix_size* or *det_size* is invalid, or there
            are too many thicknesses.
-       :raise ~pyemaps.errors.BlochError: if the images need more memory than is free, they can't be made, the
-           file can't be written, *device* isn't one of the three, or it's ``'gpu'`` and the GPU
-           can't make them.
+       :raise ~pyemaps.errors.BlochError: if the crystal has no session running, the images need more memory
+           than is free, they can't be made, the file can't be written, *device* isn't one of the
+           three, or it's ``'gpu'`` and the GPU can't make them.
 
        .. warning::
 
@@ -556,19 +564,19 @@ def add_bloch(target):
        """
        from copy import deepcopy
 
+       _backend.use_session(self)
+
        # the arguments, or else what the caller set in the controls, or else the defaults
-       session = self.session_controls or EMC()
+       session = self.session_controls
        pix_size = session._setting('pix_size', pix_size)
        det_size = session._setting('det_size', det_size)
        if sample_thickness is None:
             sth = _whole(session.simc._setting('sth'))
             sample_thickness = (sth, sth, DEF_THICKNESS[2])
 
-       if not isinstance(pix_size, int):
-            raise BlochListError(f'pix_size must be a whole number, not {pix_size!r}')
-
-       if not isinstance(det_size, int):
-            raise BlochListError(f'det_size must be a whole number, not {det_size!r}')
+       for name, v in (('pix_size', pix_size), ('det_size', det_size)):
+            if not isinstance(v, int) or v < 1:
+                raise BlochListError(f'{name} must be a whole number of at least 1, not {v!r}')
 
        if not all(isinstance(v, int) for v in sample_thickness) or \
           len(sample_thickness) !=3:
@@ -577,8 +585,9 @@ def add_bloch(target):
 
        th_start, th_end, th_step = sample_thickness
 
-       if th_start > th_end or th_step <= 0:
-            raise BlochListError('Sample thickness input must be valid integers range')               
+       if th_start < 0 or th_start > th_end or th_step <= 0:
+            raise BlochListError(f'The sample thickness must have 0 <= start <= end and a '
+                                 f'positive step, not {sample_thickness!r}')
 
        thlist = []
        if th_start == th_end:
@@ -715,8 +724,11 @@ def add_bloch(target):
             the keys ``ib``, the point as an ``(i, j)`` tuple, and ``tilt``, the beam tilt in
             reciprocal space as three numbers.
         :rtype: tuple
-        :raise ~pyemaps.errors.BlochError: if the session has no sampling points or they can't be retrieved.
+        :raise ~pyemaps.errors.BlochError: if the crystal has no session running, or the sampling points
+            can't be retrieved.
         """
+        _backend.use_session(self)
+
         nib = bloch.get_nsampling()
         if nib <=0:
             raise BlochError("Failed to retrieve number of incidental beams")
@@ -770,8 +782,11 @@ def add_bloch(target):
         :type bPrint: bool, optional
         :return: ``(n, beams)``: the number of beams, and their Miller indices as an n × 3 array.
         :rtype: tuple
-        :raise ~pyemaps.errors.BlochError: if the beams can't be retrieved.
+        :raise ~pyemaps.errors.BlochError: if the crystal has no session running, or the beams can't be
+            retrieved.
         """
+        _backend.use_session(self)
+
         ncalcbeams = bloch.getncalcbeams()
         if ncalcbeams <= 0:
             raise BlochError("failed to retrieve diffracted beams info")
@@ -852,8 +867,8 @@ def add_bloch(target):
 
         :param ib_coords: the sampling point, as an ``(i, j)`` tuple of integers.
         :type ib_coords: tuple, optional
-        :param sample_thickness: sample thickness, in Å. Defaults to ``sth`` in the simulation
-            controls if it was set there, or else 200.
+        :param sample_thickness: sample thickness, in Å, not negative. Defaults to ``sth`` in the
+            simulation controls if it was set there, or else 200.
         :type sample_thickness: int, optional
         :param rvec: the R vector, three numbers between 0.0 and 1.0, that shifts the atom
             positions in the crystal.
@@ -861,7 +876,8 @@ def add_bloch(target):
         :return: ``(n, scm, ev, beams)``: the matrix dimension; the n × n complex scattering matrix;
             the n complex eigenvalues; and the diffracted beams' Miller indices as an n × 3 array.
         :rtype: tuple
-        :raise ~pyemaps.errors.BlochError: if an input is invalid, or there's no scattering matrix for that point.
+        :raise ~pyemaps.errors.BlochError: if the crystal has no session running, an input is invalid, or
+            there's no scattering matrix for that point.
 
         Example eigenvalues:
 
@@ -872,13 +888,15 @@ def add_bloch(target):
              ...]
         """
 
+        _backend.use_session(self)
+
         #  validate the input values
         ib_coords = whole_numbers(ib_coords, (2,), 'ib_coords', BlochError)
 
-        session = self.session_controls or EMC()
-        sample_thickness = _whole(session.simc._setting('sth', sample_thickness))
-        if not isinstance(sample_thickness, int):
-            raise BlochError(f'sample_thickness must be a whole number, not {sample_thickness!r}')
+        sample_thickness = _whole(self.session_controls.simc._setting('sth', sample_thickness))
+        if not isinstance(sample_thickness, int) or sample_thickness < 0:
+            raise BlochError(f'sample_thickness must be a whole number, 0 or more, not '
+                             f'{sample_thickness!r}')
 
         if rvec is None or not all(isinstance(v, (int,float)) for v in rvec) or len(rvec) != 3:
             raise BlochError("Invalid R-vector input, must be tuple of three floats")
@@ -901,10 +919,9 @@ def add_bloch(target):
     def endBloch(self):
        """
        End the dynamic diffraction session started by :py:meth:`~pyemaps.crystals.Crystal.beginBloch`, and free the
-       backend's memory for it.
+       backend's memory for it. It does nothing while another crystal's session is running.
        """
-       dif.diff_delete()
-       bloch.free_bloch()
+       _backend.end_session(self)
         
     def generateBloch(self, aperture = None,
                             omega = None,
@@ -934,17 +951,17 @@ def add_bloch(target):
             *DEF_SAMPLING* (8). Its upper limit depends on the beams in the aperture; see
             :py:meth:`~pyemaps.crystals.Crystal.beginBloch`.
         :type sampling: int, optional
-        :param pix_size: detector pixel size, in µm. Defaults to *DEF_PIXSIZE* (25).
+        :param pix_size: detector pixel size, in µm, at least 1. Defaults to *DEF_PIXSIZE* (25).
         :type pix_size: int, optional
-        :param det_size: detector size in pixels; each image is *det_size* × *det_size*. Defaults
-            to *DEF_DETSIZE* (512).
+        :param det_size: detector size in pixels, at least 1; each image is *det_size* ×
+            *det_size*. Defaults to *DEF_DETSIZE* (512).
         :type det_size: int, optional
         :param disk_size: diffracted beam (disk) size, within *DEF_DSIZE_LIMITS* (0.01 to 1.0).
             Defaults to *DEF_CBED_DSIZE* (0.16).
         :type disk_size: float, optional
-        :param sample_thickness: ``(start, end, step)``, in Å: one image at *start*,
-            *start* + *step*, ... below *end*, and at *end*. Defaults to *DEF_THICKNESS*,
-            ``(200, 200, 100)``.
+        :param sample_thickness: ``(start, end, step)``, in Å, none negative: one image at
+            *start*, *start* + *step*, ... below *end*, and at *end*. Defaults to
+            *DEF_THICKNESS*, ``(200, 200, 100)``.
         :type sample_thickness: tuple of int, optional
         :param em_controls: microscope and simulation controls. Defaults to a camera length of
             200 mm, ``gmax`` 1.0 and excitation error limits (0.3, 1.0).

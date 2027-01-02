@@ -48,7 +48,8 @@ def add_stereo(target):
 
         :rtype: list of dict
         :raise ~pyemaps.errors.StereodiagramError: if the calculation fails, *xa* or *zone* isn't
-            three whole numbers, or *em_controls* is given together with *xa*, *tilt* or *zone*.
+            three whole numbers, *zone* is (0, 0, 0), or *em_controls* is given together with
+            *xa*, *tilt* or *zone*.
         :raise ~pyemaps.errors.EMCError: if *em_controls* isn't an
             :py:class:`~pyemaps.emcontrols.EMControl`.
 
@@ -59,7 +60,7 @@ def add_stereo(target):
             emc = EMC(zone=(1, 1, 1))
             showStereo([(emc, si.generateStereo(em_controls=emc))], name='Silicon')
         """
-        from . import dif, stereo
+        from . import _backend, dif, stereo
 
         import numpy as np
         from numpy import asfortranarray as farray
@@ -82,7 +83,10 @@ def add_stereo(target):
             # (the controls check theirs)
             xa, zone = (tuple(whole_numbers(v, (3,), name, StereodiagramError).tolist())
                         for v, name in ((xa, 'xa'), (zone, 'zone')))
+            if zone == (0, 0, 0):       # emaps would never return
+                raise StereodiagramError("zone can't be (0, 0, 0)")
 
+        _backend.replace_session(self, 'generateStereo')
         dif.initcontrols()
         dif.setzone(zone[0], zone[1], zone[2])        
         

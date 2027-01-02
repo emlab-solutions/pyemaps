@@ -446,8 +446,8 @@ class SIMControl:
     
     @sth.setter
     def sth(self, sv):
-        if sv is None or not isinstance(sv, (int, float)):
-                raise EMCError("Sample thickness must be a number")
+        if sv is None or not isinstance(sv, (int, float)) or sv < 0:
+            raise EMCError(f'Sample thickness must be a number, 0 or more, not {sv!r}')
             
         self._sth = sv
 
@@ -962,8 +962,9 @@ class EMControl:
        if pv is None:
             self._pix_size = DEF_PIXSIZE
        else:
-            if not isinstance(pv, int):
-                raise EMCError('Detector pixel size in microns must be an integer')
+            if not isinstance(pv, int) or pv < 1:
+                raise EMCError(f'Detector pixel size in microns must be a whole number of at '
+                               f'least 1, not {pv!r}')
        
             self._pix_size = pv
 
@@ -972,8 +973,8 @@ class EMControl:
        if dv is None:
             self._det_size = DEF_DETSIZE
        else:
-            if not isinstance(dv, int):
-                    raise EMCError('Detector size must be integer')
+            if not isinstance(dv, int) or dv < 1:
+                raise EMCError(f'Detector size must be a whole number of at least 1, not {dv!r}')
             
             self._det_size = dv   
 

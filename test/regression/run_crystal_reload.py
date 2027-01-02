@@ -26,6 +26,7 @@ import unittest
 os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
 
 from pyemaps import Atom, Cell, Crystal, SPG
+from pyemaps.diffract import _backend
 
 
 def length(crystal):
@@ -101,10 +102,10 @@ class CrystalReloadTest(unittest.TestCase):
         si = Crystal.from_builtin('Silicon')
         self.addCleanup(si.unload)
         si.vlen((1, 0, 0))
-        key = si._lkey
+        key = _backend.loaded_key()
         si.vlen((1, 1, 0))
         si.generatePowder()
-        self.assertIs(si._lkey, key)
+        self.assertIs(_backend.loaded_key(), key)
 
     def test_copy_of_loaded_crystal(self):
         si = Crystal.from_builtin('Silicon')

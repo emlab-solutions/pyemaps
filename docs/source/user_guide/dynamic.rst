@@ -63,6 +63,10 @@ shows the images.
    :py:meth:`~pyemaps.crystals.Crystal.getSCMatrix`, and end the session with
    :py:meth:`~pyemaps.crystals.Crystal.endBloch`.
 
+   Only one session runs at a time, and a diffraction pattern, a stereodiagram, a pattern
+   database or another Bloch simulation, for any crystal, ends it. Get the session's results
+   first: reading them afterwards raises a :py:class:`~pyemaps.errors.BlochError`.
+
 See :doc:`crystals` for the built-in crystals you can simulate.
 
 Large crystals: memory and time

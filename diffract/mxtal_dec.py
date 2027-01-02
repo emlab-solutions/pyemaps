@@ -63,7 +63,6 @@ def _check_mxtal(tm, xz, volume):
 
 
 def add_mxtal(target):
-    from . import dif
     from .. import (ID_MATRIX, MLEN, DEF_CELLBOX, 
                    DEF_XZ, DEF_ORSHIFT, DEF_TRSHIFT,
                    DEF_LOCASPACE)
@@ -188,8 +187,6 @@ def add_mxtal(target):
         tm = _numbers(trMatrix, (3, 3), 'trMatrix')
         pxz0 = _numbers(xz, (2, 3), 'xz')
         cellbox = whole_numbers(cellbox, (2, 3), 'cellbox', MxtalError)
-
-        dif.initcontrols()
 
         self.load(cty=1)
         _check_mxtal(tm, pxz0, _cell_volume(self._cell.prepare()))
