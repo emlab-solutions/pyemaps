@@ -281,7 +281,29 @@ def c_region4():
     centre = c.mean(0) / np.linalg.norm(c.mean(0))
     wc = _region_weights(centre[None], c)[0]
     assert np.allclose(wc.sum(), 1) and (wc > 0.15).all(), f'centre {wc}'
-    return 'four-corner regions: each corner is its own colour'
+
+    # the same weights whatever the corners' order, round the region either way or across it
+    rng = np.random.default_rng(2)
+    inside = rng.dirichlet(np.ones(4), 200) @ c
+    inside /= np.linalg.norm(inside, axis=1, keepdims=True)
+    want = _region_weights(inside, c)
+    m = c.mean(0) / np.linalg.norm(c.mean(0))
+    plane = lambda v: v / (v @ m)[:, None]
+    # mean value coordinates give back the point they're for
+    assert np.allclose(want @ plane(c), plane(inside), atol=1e-9), 'not the points'
+    for order in ([3, 2, 1, 0], [1, 2, 3, 0], [0, 2, 1, 3], [2, 0, 3, 1]):
+        w = _region_weights(inside, c[order])
+        assert np.allclose(w, want[:, order]), f'order {order}'
+        # on a side, its two corners share the weight, by distance
+        for i in range(4):
+            a, b = plane(c)[[i, (i + 1) % 4]]
+            for t in (0.0, 1e-6, 0.1, 0.25, 0.5, 0.77, 1.0):
+                p = (1 - t) * a + t * b
+                w = _region_weights(p[None] / np.linalg.norm(p), c[order])[0]
+                expect = np.zeros(4)
+                expect[order.index(i)], expect[order.index((i + 1) % 4)] = 1 - t, t
+                assert np.allclose(w, expect, atol=1e-6), f'side {i} at {t}: {w}, not {expect}'
+    return 'four-corner regions: each corner is its own colour, and a side is a mix of its two'
 
 
 def c_beam_indices():
@@ -533,7 +555,33 @@ def c_numpy_params():
         np.savez(fn, **old)
         got = OrientationMap.load(fn).params
         assert got == {k: v for k, v in want.items() if k != 'databases'}, got
-    return 'settings given as NumPy numbers load as plain ones, also from an older file'
+        # settings that aren't numbers, or not finite ones; and text that looks like a NumPy number
+        odd = dict(sigma=float('nan'), rmax=np.float64('inf'), low=-np.inf, pair=(1.0, np.nan),
+                   note='nan, inf and np.float64(2.0)')
+        m.params = pm.params = odd
+        for obj in (m, pm):
+            obj.save(fn)
+            got = type(obj).load(fn).params
+            assert repr(got) == ("{'sigma': nan, 'rmax': inf, 'low': -inf, 'pair': (1.0, nan), "
+                                 "'note': 'nan, inf and np.float64(2.0)'}"), got
+        old['params'] = np.array("{'sigma': np.float64(nan), 'rmax': np.float64(-inf), "
+                                 "'note': 'np.float64(2.0)', 'on': np.False_}")
+        np.savez(fn, **old)
+        got = OrientationMap.load(fn).params
+        assert repr(got) == ("{'sigma': nan, 'rmax': -inf, 'note': 'np.float64(2.0)', "
+                             "'on': False}"), got
+        # nothing in the file is run
+        for text in ("{'a': np.load('x')()}", "__import__('os').getcwd()", "{'a': open('x')}",
+                     "{'a': np.load('x', allow_pickle=True)}", "{'a': nan.real}"):
+            old['params'] = np.array(text)
+            np.savez(fn, **old)
+            try:
+                got = OrientationMap.load(fn).params
+            except ValueError:
+                continue
+            raise AssertionError(f'{text} was read as {got}')
+    return ('settings given as NumPy numbers load as plain ones, also from an older file; NaN and '
+            'infinity too')
 
 
 def c_show():

@@ -113,6 +113,15 @@ def c_crystal_tools():
     assert abs(r['wavelength_angstrom'] - Crystal.wavelength(200)) < 1e-6, r
     r, _ = tools.crystal_info('Silicon')
     assert r['space_group_number'] == 227 and abs(r['a_angstrom'] - 5.4307) < 1e-3, r
+    # every atom of every crystal: with a tensor, and with symbols such as zn#0
+    for name in Crystal.list_all_builtin_crystals():
+        atoms = tools.crystal_info(name)[0]['atoms_in_asymmetric_unit']
+        listed = Crystal.from_builtin(name).atoms
+        assert len(atoms) == len(listed) > 0, f'{name}: {len(atoms)} of {len(listed)} atoms'
+        for a, b in zip(atoms, listed):
+            assert a['element'].isalpha() and b.symb.lower().startswith(a['element'].lower()), a
+            assert [a['x'], a['y'], a['z'], a['occupancy']] == \
+                [float(b.loc[i]) for i in (0, 1, 2, -1)], (name, a, b.loc)
     r, _ = tools.kinematic_pattern('Silicon', [1, 1, 0])
     first = r['nearest_to_centre'][0]
     assert sorted(abs(x) for x in first['hkl']) == [1, 1, 1], first

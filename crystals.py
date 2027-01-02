@@ -1368,10 +1368,10 @@ class Crystal:
         except:
             raise CrystalClassError('Failed to open the json file')
         else:
-            if 'name' not in data:
+            if not isinstance(data, dict) or 'name' not in data:
                 raise CrystalClassError('Json data must have name field')
 
-            return cls(name = data['name'], data = data)
+            return cls._from_data(data)
 
     @classmethod
     def from_dict(cls, cdict):
@@ -1400,11 +1400,23 @@ class Crystal:
             }
         """
 
-        if 'name' not in cdict:
+        if not isinstance(cdict, dict) or 'name' not in cdict:
             raise CrystalClassError('Failed to create crystal object with input dictionary')
-        
-        name = cdict["name"]
-        return cls(name=name, data = cdict)           
+
+        return cls._from_data(cdict)
+
+    @classmethod
+    def _from_data(cls, data):
+        '''The crystal *data* describes, with its name; any invalid value is a
+        CrystalClassError.'''
+        try:
+            return cls(name=data['name'], data=data)
+        except CrystalClassError:
+            raise
+        except (CellError, UCError, SPGError) as e:
+            raise CrystalClassError(e.message) from e
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            raise CrystalClassError(f'invalid crystal data: {e}') from e
 
     @staticmethod
     def list_all_builtin_crystals():

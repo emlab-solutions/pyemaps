@@ -734,6 +734,14 @@ class EMControl:
                 continue
             setattr(self, k, v)
 
+    def _given_xaxis(self):
+        """
+        The horizontal axis for a simulation to use: the caller's, or (0, 0, 0), for the
+        simulation to choose one. An axis that an earlier simulation chose isn't the caller's: it
+        was for that one's crystal and zone axis.
+        """
+        return DEF_XAXIS if self._xaxis_chosen else self.xaxis
+
     def _record_xaxis(self, used):
         """
         Record *used*, the horizontal axis a simulation ran with, as the simulation methods do.

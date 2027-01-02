@@ -74,7 +74,7 @@ def add_stereo(target):
             if xa is not None or tilt is not None or zone is not None:
                 raise StereodiagramError('give the orientation as em_controls or as xa, tilt '
                                          'and zone, not both')
-            xa, tilt, zone = em_controls.xaxis, em_controls.tilt, em_controls.zone
+            xa, tilt, zone = em_controls._given_xaxis(), em_controls.tilt, em_controls.zone
         else:
             xa = (0, 2, 0) if xa is None else xa
             tilt = (0.0, 0.0) if tilt is None else tilt
