@@ -39,7 +39,12 @@ def compare_unittest_baseline(feature):
 
     if dl is None:
         report_failure(f'++++++ Baseline comparison FAILED for {feature} unit test: no results +++++++')
-    elif not (dl == bdata):
+    elif not (
+        dl.matches(bdata, compare_beams=False)
+        if feature == 'lacbed'
+        and not hasattr(bdata, '_beams')
+        else dl == bdata
+    ):
         report_failure(f'++++++ Baseline comparison FAILED for {feature} unit test +++++++')
     else:
         print(f'++++++ Baseline comparison SUCCEEDED for {feature} unit test +++++++')

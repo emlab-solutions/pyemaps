@@ -57,6 +57,8 @@ SUITES = [
     ('stereo axis', 'regression/run_stereo_axis.py', r'(?m)^OK$', 1),
     ('horizontal axis', 'regression/run_horizontal_axis.py', r'(?m)^OK$', 1),
     ('whole numbers', 'regression/run_whole_numbers.py', r'(?m)^OK$', 1),
+    ('bloch image lists', 'regression/run_bloch_robustness.py', r'(?m)^OK$', 1),
+    ('lists and points', 'regression/run_lists_points.py', r'(?m)^OK$', 1),
     ('controls values', 'regression/run_controls_values.py', r'(?m)^OK$', 1),
     ('crystal data', 'regression/run_crystal_data.py', r'(?m)^OK$', 1),
     ('scan cleanup', 'regression/run_scan_cleanup.py', r'(?m)^OK$', 1),
