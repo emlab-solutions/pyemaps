@@ -26,7 +26,7 @@ import struct
 
 import numpy as np
 
-from .readerbase import calibration_kind, default_dataset
+from .readerbase import DIFFRACTION, calibration_kind, default_dataset, unit_kind
 
 
 class DMError(ValueError):
@@ -277,10 +277,11 @@ class DMFile:
         '''
         The data is stored row by row, x fastest: Dimensions list x (width) first. A 3-D image
         is a stack of 2-D patterns (x, y, pattern). A 4-D image is a datacube; its pattern axes
-        are the two whose units are reciprocal (1/nm …), the first two otherwise.
+        are the two whose units are reciprocal lengths or angles (1/nm, mrad …), the first two
+        otherwise.
         '''
         tags = img.get('ImageTags', {}) if isinstance(img.get('ImageTags'), dict) else {}
-        recip = [u.strip().startswith('1/') for u in units]
+        recip = [unit_kind(u) == DIFFRACTION for u in units]
         transpose = len(dims) == 4 and recip[2] and recip[3] and not (recip[0] and recip[1])
         if transpose:
             pat, nav_dims = (2, 3), (0, 1)          # pattern axes stored slowest
