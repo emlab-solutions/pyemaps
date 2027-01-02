@@ -34,16 +34,18 @@ def add_dpgen(target):
 
     def _getDPDBFN(self):
         """
-        Compose the output file name for a diffraction pattern database, without the ``.bin``
-        extension. See :ref:`Environment Variables <Environment Variables>`.
+        Make a new, empty file for a diffraction pattern database, and return its path without
+        the ``.bin`` extension. See :ref:`Environment Variables <Environment Variables>`.
         """
-        
-        from ..fileutils import compose_ofn
 
-        cfn = compose_ofn(None, self.name, ty='dpdb')
+        from ..fileutils import _new_file, _discard_empty
+
+        fp = _new_file(self.name, 'dpdb', '.' + DPDB_EXT)
+        cfn = fp[:-len('.' + DPDB_EXT)]
 
         l = len(cfn)
         if l > MAX_DPDBFN:
+            _discard_empty(fp)
             raise DPError('Diffraction database file name must not excced 256')
 
         return cfn
@@ -96,6 +98,7 @@ def add_dpgen(target):
         import os
         
         from ._inputs import whole_numbers
+        from ..fileutils import _discard_empty
 
         if (res > HIGH_RES) or (res < LOW_RES):
             print(f'Resolution input {res} is out of range: ({LOW_RES}, {HIGH_RES})')
@@ -152,6 +155,8 @@ def add_dpgen(target):
         #release the memory
         dpgen.cleanup()
 
+        if ret != 0:
+            _discard_empty(final_fp)
         if ret in (-5, -7):
             # -5 no license, -7 expired (a trial that has ended, from emaps 2.8.0)
             from ..errors import LicenseError, license_message, LICENSE_NONE, LICENSE_EXPIRED

@@ -48,6 +48,7 @@ from pyemaps import BlochListError
 from pyemaps import DP
 
 from .fileutils import *
+from .fileutils import _new_file
 
 import time
 
@@ -449,9 +450,9 @@ class DifPlotter:
     def _saveFigure(self, suffix=''):
         if self.save:
             save_type = _get_feature(self.type)
-            save_to = compose_ofn(None, self.name, ty=save_type) + suffix
+            save_to = _new_file(self.name, save_type, suffix + '.png')
             if self.save_size is None:
-                self.fig.savefig(save_to + '.png')
+                self.fig.savefig(save_to)
             else:
                 # a plot window: the file at the size the plot was designed for (setup), at
                 # SAVE_DPI, whatever the window's size, then the window's size back
@@ -460,11 +461,11 @@ class DifPlotter:
                                          self.save_size[1] / SAVE_DPI, forward=False)
                 self.spaceRows()
                 self._relayout()        # the panel's type and the title fitted to it
-                self.fig.savefig(save_to + '.png', dpi=SAVE_DPI)
+                self.fig.savefig(save_to, dpi=SAVE_DPI)
                 self.fig.set_size_inches(*shown, forward=False)
                 self.spaceRows()
                 self._relayout()
-            print(f'image saved to: {save_to}.png')
+            print(f'image saved to: {save_to}')
    
     def spaceRows(self):
         '''

@@ -44,6 +44,7 @@ SUITES = [
     ('features', 'run_features.py', r'Baseline comparison SUCCEEDED \+\+\+', 8),
     ('unittests', 'run_unittests.py', r'Unit tests SUCCEEDED', 1),
     ('im3 header', 'regression/run_im3_header.py', r'(?m)^OK$', 1),
+    ('output names', 'regression/run_output_names.py', r'(?m)^OK$', 1),
     ('switching', 'run_crystal_switch.py', r'Crystal switching checks SUCCEEDED', 1),
     ('occupancy', 'regression/run_occupancy.py', r'(?m)^OK$', 1),
     ('displacements', 'regression/run_displacements.py', r'(?m)^OK$', 1),
