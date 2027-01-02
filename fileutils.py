@@ -321,6 +321,40 @@ def compose_ofn(fn, name, ty='diffraction'):
 
     # left with both path not empty and exists, then go with the input
     return fn
+
+
+def _new_file(name, ty, ext):
+    """
+    Make a new, empty output file, and return its path: compose_ofn's for *name* and *ty*, and
+    then *ext*. If there is such a file, ``_2``, ``_3`` and so on go before *ext*.
+
+    The time in the name is in whole seconds, so a second save in the same second used to
+    overwrite the first. Making the file, rather than looking for it, keeps the name from
+    another process too. If it can't be made, the path is returned all the same, and the
+    caller's own write gives the error.
+    """
+    stem = compose_ofn(None, name, ty=ty)
+    path, n = stem + ext, 1
+    while True:
+        try:
+            open(path, 'x').close()
+            return path
+        except FileExistsError:
+            n += 1
+            path = f'{stem}_{n}{ext}'
+        except OSError:
+            return path
+
+
+def _discard_empty(path):
+    """Remove a _new_file that is still empty, after a save that failed before it wrote."""
+    try:
+        if os.path.getsize(path) == 0:
+            os.remove(path)
+    except OSError:
+        pass
+
+
 # -----------------crystal data loading and saving -----------------
 #                  from/to data files on disks
 #       

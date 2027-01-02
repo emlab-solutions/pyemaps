@@ -24,10 +24,14 @@ subfolder when it's first needed:
     %PYEMAPS_DATA%            the data folder, which needs read and write permission
     %PYEMAPS_DATA%\crystals   your crystal files (.xtl, .cif, .json)
     %PYEMAPS_DATA%\dif        kinematic diffraction plots
-    %PYEMAPS_DATA%loch      dynamic diffraction images and plots
+    %PYEMAPS_DATA%\bloch      dynamic diffraction images and plots
     %PYEMAPS_DATA%\stereo     stereodiagram plots
     %PYEMAPS_DATA%\mxtal      crystal structures (.xyz)
     %PYEMAPS_DATA%\dpdb       diffraction pattern databases
+
+Unless you name the file yourself, a result is named after the crystal and the time it's saved, to
+the second, as in *Silicon-20270102093015.im3*. If there is already a file with that name, *_2*,
+*_3* and so on go after the time, so results saved in the same second don't overwrite each other.
 
 .. note::
 

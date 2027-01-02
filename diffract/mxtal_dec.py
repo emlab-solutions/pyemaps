@@ -68,7 +68,7 @@ def add_mxtal(target):
                    DEF_XZ, DEF_ORSHIFT, DEF_TRSHIFT,
                    DEF_LOCASPACE)
     from .. import MxtalError
-    from ..fileutils import compose_ofn
+    from ..fileutils import compose_ofn, _new_file
     from ..xtal import Xtal
     
     @staticmethod
@@ -103,9 +103,10 @@ def add_mxtal(target):
 
         :param mx: the crystal structure.
         :type mx: :py:class:`~pyemaps.xtal.Xtal`, required
-        :param fn: file name, without the ``.xyz`` extension, which is added. If omitted, a name is
-            composed from the crystal name. Without a directory, the file goes in the ``mxtal``
-            folder of the pyEMAPS data folder; see :ref:`Environment Variables <Environment Variables>`.
+        :param fn: file name, without the ``.xyz`` extension, which is added. A file with that
+            name is replaced. If omitted, a new name is made from the crystal name and the time.
+            Without a directory, the file goes in the ``mxtal`` folder of the pyEMAPS data folder;
+            see :ref:`Environment Variables <Environment Variables>`.
         :type fn: str, optional
         :return: 0 on success, -1 if the file can't be written.
         :rtype: int
@@ -116,7 +117,10 @@ def add_mxtal(target):
             raise MxtalError("The print object is not valid atomic structure object.")
         
 
-        xyzfn = compose_ofn(fn, self.name, ty='mxtal') +'.xyz'
+        if fn:
+            xyzfn = compose_ofn(fn, self.name, ty='mxtal') +'.xyz'
+        else:
+            xyzfn = _new_file(self.name, 'mxtal', '.xyz')
         
         try:
             with open(xyzfn, 'w') as f:

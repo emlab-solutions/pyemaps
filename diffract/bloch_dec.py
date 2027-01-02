@@ -55,7 +55,8 @@ def add_bloch(target):
         return EMC(cl=200, # set smaller that 1000 default value
                    simc = SIMC(gmax=1.0, excitation=(0.3,1.0)))
 
-    from ..fileutils import compose_ofn
+    from ..fileutils import _new_file, _discard_empty
+    from ._inputs import whole_numbers
     from .. import BlochError, BlochListError, PyemapsWarning
     import numpy as np
     from numpy import asfortranarray as farray
@@ -94,12 +95,13 @@ def add_bloch(target):
         for how this file name is constructed.
 
         '''
-        cfn = compose_ofn(None, self.name, ty='bloch')+BIMG_EXT
+        cfn = _new_file(self.name, 'bloch', BIMG_EXT)
 
         l = len(cfn)
-        if l > MAX_BIMGFN:
-            raise BlochError('Bloch image file name too long, it cant excced 256')
-        
+        if l > MAX_BIMGFN-1:
+            _discard_empty(cfn)
+            raise BlochError(f'File name must not exceed {MAX_BIMGFN-1}')
+
         ffn = farray(np.empty((256), dtype='c'))
         for i in range(l):
             ffn[i] = cfn[i]
@@ -615,10 +617,8 @@ def add_bloch(target):
                                  f'holds at most {MAX_IM3_IMAGES:,}. Use fewer thicknesses '
                                  f'or beams, or save the returned images yourself.')
             imgfn, bfn, l = self._getBlochFN()
-            if l > MAX_BIMGFN-1:
-                raise BlochError(f'File name must not exceed {MAX_BIMGFN-1}')
-
             if bloch.openimgfile(det_size, nslices, bfn, l) != 0:
+                _discard_empty(imgfn)
                 raise BlochError('Error opening file for write, check if you have write permission')
 
        # in Fortran order from the start: farray would copy the array, needing twice the memory
@@ -750,7 +750,7 @@ def add_bloch(target):
         for i in range(1, nib+1, 1):
             net1, net2 = ibnet[i-1]
             t1,t2,t3 = ibtilt[i-1]
-            ibs_list.append(dict(ib=(net1, net2), tilt=ibtilt[i-1]))
+            ibs_list.append(dict(ib=(int(net1), int(net2)), tilt=ibtilt[i-1]))
             if bPrint:
                 sn1 = '{0: < #06d}'. format(int(net1))
                 sn2 = '{0: < #06d}'. format(int(net2))
@@ -873,8 +873,7 @@ def add_bloch(target):
         """
 
         #  validate the input values
-        if ib_coords is None or len(ib_coords) != 2 or not all(isinstance(v, int) for v in ib_coords):  
-            raise BlochError("Invalid incident beam coordinates input, must be tuple of two integers2")   
+        ib_coords = whole_numbers(ib_coords, (2,), 'ib_coords', BlochError)
 
         session = self.session_controls or EMC()
         sample_thickness = _whole(session.simc._setting('sth', sample_thickness))
