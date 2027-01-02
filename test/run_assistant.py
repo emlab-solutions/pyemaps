@@ -119,6 +119,22 @@ def c_crystal_tools():
     r200, _ = tools.structure_factor('Silicon', [2, 0, 0])
     r111, _ = tools.structure_factor('Silicon', [1, 1, 1])
     assert r200['kinematically_forbidden'] and not r111['kinematically_forbidden'], (r200, r111)
+    # the same indices in another order can be another reflection
+    def volts(name, *hkl):
+        return tools.structure_factor(name, list(hkl))[0]['electron_amplitude_volts']
+    weak, strong = volts('FeS2_Pyrite', 1, 2, 0), volts('FeS2_Pyrite', 2, 1, 0)
+    assert weak < 0.1 and strong > 4, (weak, strong)
+    # CoSb3 is Im-3: cyclic orders and signs are the same reflection, a swap is another one
+    one = [volts('CoSb3_Skutterudite', *h) for h in ((1, 2, 3), (2, 3, 1), (3, 1, 2), (-1, 2, 3))]
+    two = [volts('CoSb3_Skutterudite', *h) for h in ((2, 1, 3), (1, 3, 2), (3, 2, 1), (2, -1, 3))]
+    assert max(one) - min(one) < 1e-5 and max(two) - min(two) < 1e-5, (one, two)
+    assert abs(one[0] - two[0]) > 0.1, (one[0], two[0])
+    listed = {tuple(int(v) for v in e['hkl']): e['amp_re'] for e in
+              Crystal.from_builtin('CoSb3_Skutterudite').generateCSF(
+                  kv=200, smax=0.3, sftype=2, aptype=1)[1:]}
+    for hkl, v in listed.items():           # every listed reflection gives its own value
+        if max(map(abs, hkl)) < 5:
+            assert abs(volts('CoSb3_Skutterudite', *hkl) - v) < 1e-5, (hkl, v)
     r, _ = tools.bloch_beams('Silicon', [0, 0, 1], 50)
     # below 1: the absorption takes some of the electrons
     assert 0.5 < r['total_intensity'] <= 1, r['total_intensity']
