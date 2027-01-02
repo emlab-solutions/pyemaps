@@ -144,6 +144,17 @@ def kinematic_pattern(crystal, zone, kv=200):
     return res, code
 
 
+def _equivalents(cr, hkl):
+    '''The reflections that the crystal's symmetry relates to *hkl*, which have the same
+    amplitude, and their opposites (Friedel's law), as a set of tuples.'''
+    from pyemaps.fileutils import _space_group_settings
+    images = [hkl]
+    for s in _space_group_settings():
+        if (s.number, s.setting) == (cr.spg.number, cr.spg.setting) and s.operators:
+            images = [np.array(hkl) @ np.array(r) for r, _ in s.operators]
+    return {tuple(sign * int(v) for v in h) for h in images for sign in (1, -1)}
+
+
 def structure_factor(crystal, hkl, kv=200):
     name, cr = _crystal(crystal)
     hkl = _ints(hkl, 'hkl')
@@ -154,11 +165,14 @@ def structure_factor(crystal, hkl, kv=200):
         raise ToolError('that reflection is beyond the structure factor range (d < 0.25 Å)')
     el = cr.generateCSF(kv=kv, smax=smax, sftype=2, aptype=1)[1:]
     xr = cr.generateCSF(kv=kv, smax=smax, sftype=1, aptype=1)[1:]
-    same_d = [i for i, e in enumerate(el) if abs(e['ds'] - d) < 2e-3]
-    if not same_d:
-        raise ToolError(f'no reflection with d = {d:.4f} Å was listed')
-    key = sorted(abs(x) for x in hkl)
-    pick = next((i for i in same_d if sorted(abs(x) for x in el[i]['hkl']) == key), same_d[0])
+    # One reflection of each set related by symmetry is listed. The same indices in another order
+    # can be another set: in FeS2_Pyrite, (1, 2, 0) is weak and (2, 1, 0) is strong.
+    same = _equivalents(cr, hkl)
+    pick = next((i for i, e in enumerate(el) if tuple(int(v) for v in e['hkl']) in same), None)
+    if pick is None:
+        raise ToolError(f'no reflection equivalent to {tuple(hkl)}, d = {d:.4f} Å, was listed: '
+                        "the crystal's lattice centring forbids some, such as (1, 0, 0) in "
+                        'a face-centred lattice')
     e, x = el[pick], xr[pick]
     biggest = max(abs(v['amp_re']) for v in el)
     res = {'crystal': name, 'hkl': list(hkl), 'listed_as': list(e['hkl']),
